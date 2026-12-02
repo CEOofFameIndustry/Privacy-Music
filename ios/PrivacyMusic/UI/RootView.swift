@@ -1,0 +1,39 @@
+import SwiftUI
+
+struct RootView: View {
+    @EnvironmentObject private var player: PlayerController
+    @State private var showNowPlaying = false
+
+    var body: some View {
+        TabView {
+            tab { LibraryView() }
+                .tabItem { Label(T("Медіатека"), systemImage: "music.note.list") }
+            tab { QueueView() }
+                .tabItem { Label(T("Черга"), systemImage: "list.bullet") }
+            tab { SettingsView() }
+                .tabItem { Label(T("Налаштування"), systemImage: "gearshape") }
+        }
+        .sheet(isPresented: $showNowPlaying) {
+            NowPlayingView()
+        }
+        .alert(T("Не вдалося відтворити"), isPresented: failureShown, presenting: player.failure) { _ in
+            Button(T("Пропустити")) { player.skipFailed() }
+            Button(T("Закрити"), role: .cancel) {}
+        } message: { failure in
+            Text(verbatim: failure.track.displayTitle + "\n" + failure.message)
+        }
+    }
+
+    private func tab<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        NavigationStack { content() }
+            .safeAreaInset(edge: .bottom) {
+                if player.current != nil {
+                    MiniPlayer { showNowPlaying = true }
+                }
+            }
+    }
+
+    private var failureShown: Binding<Bool> {
+        Binding(get: { player.failure != nil }, set: { shown in if !shown { player.failure = nil } })
+    }
+}

@@ -1,0 +1,134 @@
+# Builds the iOS/iPadOS app on a GitHub macOS runner (the project is developed on Linux, so this is the only
+# place it is compiled). Runs the unit tests on a simulator, then builds an unsigned Release IPA for sideloading.
+# No signing secrets: Sideloadly signs the IPA with the tester's own Apple ID.
+name: iOS
+
+on:
+  push:
+    branches: [main]
+    paths: ["ios/**", "app/src/main/assets/i18n/**", ".github/workflows/ios.yml"]
+  pull_request:
+    paths: ["ios/**", "app/src/main/assets/i18n/**", ".github/workflows/ios.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned Xcode. To move to a newer one, change both lines together and check the runner image's list:
+  # https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md
+  XCODE_VERSION: "16.4"
+  DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+  BUILD_NUMBER: ${{ github.run_number }}
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select Xcode ${{ env.XCODE_VERSION }}
+        run: |
+          set -euo pipefail
+          mkdir -p build/logs
+          if [ ! -d "$DEVELOPER_DIR" ]; then
+            echo "::error::Xcode $XCODE_VERSION is not on this runner. Installed:"; ls -d /Applications/Xcode*.app; exit 1
+          fi
+          xcodebuild -version | tee build/logs/xcode-version.txt
+          sw_vers | tee -a build/logs/xcode-version.txt
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          brew install xcodegen
+          xcodegen --version | tee -a build/logs/xcode-version.txt
+
+      - name: Generate project
+        run: |
+          set -euo pipefail
+          python3 scripts/sync_i18n.py
+          xcodegen generate --spec project.yml 2>&1 | tee build/logs/xcodegen.log
+
+      - name: Unit tests (simulator)
+        run: |
+          set -euo pipefail
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          devices = json.load(sys.stdin)["devices"]
+          def version(runtime):
+              m = re.search(r"iOS-(\d+)-(\d+)", runtime)
+              return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+          phones = [(version(rt), d["udid"]) for rt, ds in devices.items() if "iOS" in rt for d in ds if d["name"].startswith("iPhone")]
+          print(max(phones)[1] if phones else "")')
+          if [ -z "$UDID" ]; then echo "::error::No iPhone simulator available"; xcrun simctl list devices available; exit 1; fi
+          xcrun simctl list devices available | grep "$UDID" | tee build/logs/simulator.txt
+          xcodebuild test \
+            -project PrivacyMusic.xcodeproj -scheme PrivacyMusic \
+            -destination "id=$UDID" \
+            -derivedDataPath build/DerivedData-test \
+            -resultBundlePath build/logs/tests.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            2>&1 | tee build/logs/test.log
+
+      - name: Build unsigned Release IPA
+        run: |
+          set -euo pipefail
+          xcodebuild build \
+            -project PrivacyMusic.xcodeproj -scheme PrivacyMusic \
+            -configuration Release -sdk iphoneos -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            2>&1 | tee build/logs/build.log
+          APP=build/DerivedData/Build/Products/Release-iphoneos/PrivacyMusic.app
+          PLIST="$APP/Info.plist"
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$PLIST")
+          plutil -p "$PLIST" | tee build/logs/Info.plist.txt
+          # Guard the privacy rules: background audio on, no local-network prompt, no tracking prompt.
+          /usr/libexec/PlistBuddy -c "Print UIBackgroundModes" "$PLIST" | grep -q audio
+          if plutil -p "$PLIST" | grep -E "NSLocalNetworkUsageDescription|NSBonjourServices|NSUserTrackingUsageDescription"; then
+            echo "::error::Info.plist asks for a permission stage 1 must not ask for"; exit 1
+          fi
+          mkdir -p build/ipa/Payload
+          cp -R "$APP" build/ipa/Payload/
+          NAME="PrivacyMusic-$VERSION-$BUILD_NUMBER-unsigned.ipa"
+          (cd build/ipa && zip -qry "$NAME" Payload && shasum -a 256 "$NAME" > "$NAME.sha256")
+          {
+            echo "version=$VERSION"
+            echo "build=$BUILD_NUMBER"
+            echo "bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$PLIST")"
+            echo "commit=$GITHUB_SHA"
+            echo "xcode=$XCODE_VERSION"
+            echo "sha256=$(cut -d' ' -f1 "build/ipa/$NAME.sha256")"
+          } | tee build/ipa/build-info.txt
+          echo "### Privacy Music iOS $VERSION ($BUILD_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"; cat build/ipa/build-info.txt >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrivacyMusic-ios-${{ github.run_number }}
+          path: |
+            ios/build/ipa/*.ipa
+            ios/build/ipa/*.sha256
+            ios/build/ipa/build-info.txt
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: PrivacyMusic-ios-logs-${{ github.run_number }}
+          path: ios/build/logs
+          if-no-files-found: warn
+          retention-days: 14
