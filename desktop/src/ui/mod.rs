@@ -180,6 +180,11 @@ pub fn App() -> Element {
         let icon = dioxus::desktop::icon_from_memory(include_bytes!("../../assets/icon-64.png")).ok();
         dioxus::desktop::trayicon::init_tray_icon(menu, icon);
     });
+    // macOS: clicking the Dock icon (or opening the app again) brings back a window hidden by the close button.
+    #[cfg(target_os = "macos")]
+    dioxus::desktop::use_wry_event_handler(|e, _| {
+        if let dioxus::desktop::tao::event::Event::Reopen { .. } = e { let w = dioxus::desktop::window(); w.set_visible(true); w.set_focus(); }
+    });
     // Dioxus registers the shared muda menu dispatcher before the tray dispatcher.
     dioxus::desktop::use_muda_event_handler(|e| match e.id.0.as_str() {
         "show" => { let w = dioxus::desktop::window(); w.set_visible(true); w.set_focus(); }
@@ -292,10 +297,12 @@ pub fn App() -> Element {
             onkeydown: move |e: KeyboardEvent| {
                 // Space = play / pause, unless typing in a field.
                 if e.key() == Key::Character(" ".into()) && !e.modifiers().ctrl() { player::space_pressed() }
-                if e.modifiers().ctrl() && e.key() == Key::Character("q".into()) { quit() }
+                // ⌘ on a Mac, Ctrl elsewhere.
+                let cmd = if cfg!(target_os = "macos") { e.modifiers().meta() } else { e.modifiers().ctrl() };
+                if cmd && e.key() == Key::Character("q".into()) { quit() }
                 if e.key() == Key::Escape { if *FULL.peek() { *FULL.write() = false } else if MENU.peek().is_some() { *MENU.write() = None } }
                 // Ctrl + / − / 0: interface scale (always reachable, even when a big scale hides the settings).
-                if e.modifiers().ctrl() {
+                if cmd {
                     match e.key() { Key::Character(c) if c == "=" || c == "+" => zoom_step(1), Key::Character(c) if c == "-" || c == "_" => zoom_step(-1), Key::Character(c) if c == "0" => zoom_step(0), _ => {} }
                 }
                 if e.modifiers().alt() { match e.key() { Key::ArrowLeft => back(), Key::ArrowRight => forward(), _ => {} } }

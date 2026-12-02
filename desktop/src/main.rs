@@ -116,8 +116,11 @@ fn main() -> anyhow::Result<()> {
         // wry's own file-drop handler swallows drag events inside the window, which breaks drag-to-reorder
         // (home blocks, queue, playlists). Nothing here accepts dropped files, so let the page handle drags.
         .with_disable_drag_drop_handler(true)
-        .with_disable_context_menu(true)
-        .with_menu(None)
+        .with_disable_context_menu(true);
+    // macOS keeps its standard menu bar: ⌘Q, ⌘H and the Edit menu (⌘C / ⌘V in text fields) work through it.
+    #[cfg(not(target_os = "macos"))]
+    let cfg = cfg.with_menu(None);
+    let cfg = cfg
         .with_custom_head(head)
         .with_navigation_handler(|url: &str| url.starts_with("dioxus://") || url.starts_with("http://dioxus.") || url.starts_with("about:"))
         .with_asynchronous_custom_protocol("pmimg", move |_id, req, responder| {

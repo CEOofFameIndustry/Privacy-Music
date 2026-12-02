@@ -1,0 +1,70 @@
+# Builds the desktop app for macOS (universal: Apple Silicon + Intel) on a GitHub macOS runner, the only place it is
+# compiled (the project is developed on Linux). Output: Privacy Music.app as a zip (for install-macos.sh) and a dmg.
+name: macOS
+
+on:
+  push:
+    branches: [main]
+    paths: ["desktop/**", "app/src/main/assets/i18n/**", ".github/workflows/macos.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: desktop
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc --version
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: macos-cargo-${{ hashFiles('desktop/Cargo.lock') }}
+
+      - name: Unit tests
+        run: CMAKE_POLICY_VERSION_MINIMUM=3.5 OPUS_STATIC=1 OPUS_NO_PKG=1 cargo test --release --locked
+
+      - name: Build the app
+        run: packaging/build-macos.sh
+
+      - name: Check the bundle
+        run: |
+          app="$RUNNER_TEMP/Privacy Music.app"
+          ditto -x -k packaging/PrivacyMusic-macos.zip "$RUNNER_TEMP"
+          file "$app/Contents/MacOS/privacy-music"
+          lipo -archs "$app/Contents/MacOS/privacy-music"
+          "$app/Contents/Resources/yt-dlp/yt-dlp" --version
+          "$app/Contents/Resources/deno" --version | head -1
+          codesign --verify --deep --strict "$app" && echo "signature OK"
+
+      - name: Checksums
+        run: shasum -a 256 packaging/PrivacyMusic-macos.zip packaging/PrivacyMusic-macos.dmg | tee packaging/macos-sha256.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PrivacyMusic-macos-${{ github.run_number }}
+          path: |
+            desktop/packaging/PrivacyMusic-macos.zip
+            desktop/packaging/PrivacyMusic-macos.dmg
+            desktop/packaging/macos-sha256.txt
+          if-no-files-found: error

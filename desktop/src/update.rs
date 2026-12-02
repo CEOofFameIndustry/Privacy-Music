@@ -41,6 +41,7 @@ pub async fn run() {
 /// The one command that installs / updates the app on this system.
 pub fn install_command() -> &'static str {
     if cfg!(windows) { "irm https://raw.githubusercontent.com/CEOofFameIndustry/Privacy-Music/main/install.ps1 | iex" }
+    else if cfg!(target_os = "macos") { "curl -fsSL https://raw.githubusercontent.com/CEOofFameIndustry/Privacy-Music/main/install-macos.sh | bash" }
     else { "curl -fsSL https://raw.githubusercontent.com/CEOofFameIndustry/Privacy-Music/main/install.sh | bash" }
 }
 
