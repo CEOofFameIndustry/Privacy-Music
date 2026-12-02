@@ -1,6 +1,6 @@
 # Privacy Music
 
-A private music player for **Android**, **Windows** and **Linux** (and an early **iPhone / iPad** preview), with the YouTube Music catalogue.
+A private music player for **Android**, **Windows**, **macOS** and **Linux** (and an early **iPhone / iPad** preview), with the YouTube Music catalogue.
 No account, no ads, no tracking: your library, likes, playlists and history live only on your device.
 
 ---
@@ -26,6 +26,21 @@ No administrator rights needed. If Privacy Music is already installed (or runnin
 that copy is updated in place; otherwise it goes to `%LOCALAPPDATA%\Programs\Privacy Music` with a Start menu shortcut.
 Run the same command to update. Manual download: [PrivacyMusic-windows-x64.zip](https://github.com/CEOofFameIndustry/Privacy-Music/releases/latest/download/PrivacyMusic-windows-x64.zip) — unpack it and start `privacy-music.exe`.
 
+### 🍏 macOS 11 or newer (Apple Silicon and Intel)
+
+Open **Terminal** (Launchpad → type “Terminal”) and paste:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/CEOofFameIndustry/Privacy-Music/main/install-macos.sh | bash
+```
+
+It puts **Privacy Music** into Applications (yt-dlp and deno are inside the app) and opens it. Run the same command to update.
+
+Manual download: [PrivacyMusic-macos.dmg](https://github.com/CEOofFameIndustry/Privacy-Music/releases/latest/download/PrivacyMusic-macos.dmg) — drag the app to Applications.
+The app isn't notarized by Apple (that needs a paid developer account), so the first time macOS says it “can't be opened”:
+open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Privacy Music
+(on macOS 14 and older you can also right-click the app → **Open**). Only once; the Terminal command above avoids this step.
+
 ### 🐧 Linux (x86_64)
 
 ```bash
@@ -39,7 +54,7 @@ curl -fsSL https://raw.githubusercontent.com/CEOofFameIndustry/Privacy-Music/mai
 Run the same command to update. Uninstall: `rm -rf ~/.local/lib/privacy-music ~/.local/bin/privacy-music ~/.local/share/applications/privacy-music.desktop`
 (on Arch: `sudo pacman -R privacy-music`).
 
-Your data stays where it is on every install and update: `~/.local/share/privacy-music` (Linux), `%APPDATA%\privacy-music` (Windows).
+Your data stays where it is on every install and update: `~/.local/share/privacy-music` (Linux), `%APPDATA%\privacy-music` (Windows), `~/Library/Application Support/privacy-music` (macOS).
 
 ### 🍎 iPhone / iPad (preview)
 
@@ -75,7 +90,8 @@ This first version plays your own music files (added from the Files app) and res
 * Android: `./gradlew :app:assembleRelease` (JDK 21, Kotlin 2.4).
 * iPhone / iPad: built on GitHub Actions (`.github/workflows/ios.yml`, Xcode on macOS) from `ios/` — see [ios/README.md](ios/README.md).
 * Desktop (Rust + Dioxus): `cd desktop && cargo build --release` — needs webkit2gtk-4.1, gtk3, opus, alsa, libayatana-appindicator;
-  yt-dlp and deno at runtime. Packaging scripts: `desktop/packaging/` (`PKGBUILD`, `build-linux.sh`, `build-windows.sh`).
+  yt-dlp and deno at runtime. Packaging scripts: `desktop/packaging/` (`PKGBUILD`, `build-linux.sh`, `build-windows.sh`, `build-macos.sh`;
+  macOS is built on GitHub Actions, `.github/workflows/macos.yml`).
 
 ## Support the author
 
