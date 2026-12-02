@@ -924,5 +924,10 @@
  "pn": "Playlista • {0} utworów",
  "po": "Ostatnio słuchane",
  "pp": "Playlista",
- "pq": "Album • {0}"
+ "pq": "Album • {0}",
+ "pr": "Dynamic Island i baner na ekranie blokady",
+ "ps": "Pokazuj podczas odtwarzania",
+ "pt": "Ukrywaj tytuł i okładkę",
+ "pu": "Po ukryciu baner pokazuje tylko „Privacy Music” bez okładki. Zwykłe przyciski na ekranie blokady i w centrum sterowania nadal pokazują utwór.",
+ "pv": "iOS nie pozwala teraz tej aplikacji pokazywać takich banerów. Włącz je w Ustawienia → Privacy Music."
 }

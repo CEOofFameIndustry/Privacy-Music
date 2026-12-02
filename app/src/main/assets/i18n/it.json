@@ -924,5 +924,10 @@
  "pn": "Playlist • {0} brani",
  "po": "Ascoltati di recente",
  "pp": "Playlist",
- "pq": "Album • {0}"
+ "pq": "Album • {0}",
+ "pr": "Dynamic Island e banner della schermata di blocco",
+ "ps": "Mostra durante la riproduzione",
+ "pt": "Nascondi titolo e copertina",
+ "pu": "Se nascosto, il banner mostra solo «Privacy Music», senza copertina. I normali controlli della schermata di blocco e del Centro di Controllo mostrano comunque il brano.",
+ "pv": "Al momento iOS non consente questi banner per l’app. Attivali in Impostazioni → Privacy Music."
 }

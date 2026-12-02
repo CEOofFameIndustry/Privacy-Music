@@ -1,7 +1,10 @@
 import SwiftUI
 
 struct SettingsView: View {
+    @EnvironmentObject private var player: PlayerController
     @AppStorage(I18n.defaultsKey) private var language = I18n.defaultLanguage
+    @AppStorage(LiveActivity.enabledKey) private var liveActivity = true
+    @AppStorage(LiveActivity.hideDetailsKey) private var hideDetails = false
 
     var body: some View {
         Form {
@@ -13,6 +16,22 @@ struct SettingsView: View {
                     }
                 }
             }
+            Section {
+                Toggle(T("Показувати під час відтворення"), isOn: $liveActivity)
+                Toggle(T("Приховувати назву й обкладинку"), isOn: $hideDetails)
+                    .disabled(!liveActivity)
+            } header: {
+                Text(T("Dynamic Island і банер на екрані блокування"))
+            } footer: {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(T("Коли приховано, банер показує лише «Privacy Music» без обкладинки. Звичайні кнопки керування на екрані блокування й у Пункті керування все одно показують пісню."))
+                    if !LiveActivity.systemAllows {
+                        Text(T("iOS зараз забороняє такі банери для цього застосунку. Увімкніть їх у Параметри → Privacy Music."))
+                    }
+                }
+            }
+            .onChange(of: liveActivity) { _, _ in player.publishState() }
+            .onChange(of: hideDetails) { _, _ in player.publishState() }
             Section(T("Резервні копії")) {
                 NavigationLink {
                     BackupImportView()

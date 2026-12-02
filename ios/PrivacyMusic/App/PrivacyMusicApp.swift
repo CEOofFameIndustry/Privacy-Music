@@ -12,8 +12,11 @@ struct PrivacyMusicApp: App {
     init() {
         Storage.prepare()
         let library = LibraryStore()
+        // Created right away (not lazily by StateObject): a Live Activity button can launch the app in the
+        // background, and its intent needs the controller before any window exists.
+        let player = PlayerController(library: library)
         _library = StateObject(wrappedValue: library)
-        _player = StateObject(wrappedValue: PlayerController(library: library))
+        _player = StateObject(wrappedValue: player)
     }
 
     var body: some Scene {
@@ -25,7 +28,12 @@ struct PrivacyMusicApp: App {
                 .id(language)
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { player.saveState() }
+            if phase == .active {
+                // Starts the Live Activity if playback began while the app was in the background.
+                player.publishState()
+            } else {
+                player.saveState()
+            }
         }
     }
 }

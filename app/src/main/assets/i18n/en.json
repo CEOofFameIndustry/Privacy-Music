@@ -924,5 +924,10 @@
  "pn": "Playlist • {0} songs",
  "po": "Recently played",
  "pp": "Playlist",
- "pq": "Album • {0}"
+ "pq": "Album • {0}",
+ "pr": "Dynamic Island and lock screen banner",
+ "ps": "Show while playing",
+ "pt": "Hide title and cover",
+ "pu": "When hidden, the banner shows only “Privacy Music” with no cover. The regular controls on the lock screen and in Control Center still show the song.",
+ "pv": "iOS currently doesn’t allow these banners for this app. Turn them on in Settings → Privacy Music."
 }

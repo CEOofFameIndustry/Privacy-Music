@@ -6,3 +6,4 @@ PrivacyMusic/Resources/i18n/*.json
 build/
 DerivedData/
 xcuserdata/
+PrivacyMusicWidgets/Info.plist

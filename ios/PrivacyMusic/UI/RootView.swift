@@ -16,6 +16,12 @@ struct RootView: View {
         .sheet(isPresented: $showNowPlaying) {
             NowPlayingView()
         }
+        // Tapping the Live Activity (Dynamic Island or lock screen) opens the player.
+        .onOpenURL { url in
+            if url.scheme == PlayerActivityAttributes.openURL.scheme, url.host == "player", player.current != nil {
+                showNowPlaying = true
+            }
+        }
         .alert(T("Не вдалося відтворити"), isPresented: failureShown, presenting: player.failure) { _ in
             Button(T("Пропустити")) { player.skipFailed() }
             Button(T("Закрити"), role: .cancel) {}

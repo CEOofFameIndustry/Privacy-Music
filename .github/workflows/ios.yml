@@ -96,16 +96,32 @@ jobs:
           # Guard the privacy rules: background audio on, no local-network prompt, no tracking prompt.
           /usr/libexec/PlistBuddy -c "Print UIBackgroundModes" "$PLIST" | grep -q audio
           if plutil -p "$PLIST" | grep -E "NSLocalNetworkUsageDescription|NSBonjourServices|NSUserTrackingUsageDescription"; then
-            echo "::error::Info.plist asks for a permission stage 1 must not ask for"; exit 1
+            echo "::error::Info.plist asks for a permission the app must not ask for"; exit 1
           fi
+          # The Live Activity extension must be embedded, with the same version as the app (installd refuses
+          # a mismatch), and the app must declare Live Activities.
+          APPEX="$APP/PlugIns/PrivacyMusicWidgets.appex"
+          if [ ! -x "$APPEX/PrivacyMusicWidgets" ]; then
+            echo "::error::PrivacyMusicWidgets.appex is missing from PrivacyMusic.app/PlugIns"; ls -la "$APP" "$APP/PlugIns" || true; exit 1
+          fi
+          plutil -p "$APPEX/Info.plist" | tee build/logs/Widgets-Info.plist.txt
+          [ "$(/usr/libexec/PlistBuddy -c 'Print NSExtension:NSExtensionPointIdentifier' "$APPEX/Info.plist")" = com.apple.widgetkit-extension ]
+          [ "$(/usr/libexec/PlistBuddy -c 'Print NSSupportsLiveActivities' "$PLIST")" = true ]
+          for key in CFBundleShortVersionString CFBundleVersion; do
+            [ "$(/usr/libexec/PlistBuddy -c "Print $key" "$APPEX/Info.plist")" = "$(/usr/libexec/PlistBuddy -c "Print $key" "$PLIST")" ] \
+              || { echo "::error::$key differs between the app and the extension"; exit 1; }
+          done
           mkdir -p build/ipa/Payload
           cp -R "$APP" build/ipa/Payload/
           NAME="PrivacyMusic-$VERSION-$BUILD_NUMBER-unsigned.ipa"
           (cd build/ipa && zip -qry "$NAME" Payload && shasum -a 256 "$NAME" > "$NAME.sha256")
+          unzip -l "build/ipa/$NAME" | tee build/logs/ipa-contents.txt | grep -q "Payload/PrivacyMusic.app/PlugIns/PrivacyMusicWidgets.appex/PrivacyMusicWidgets" \
+            || { echo "::error::the IPA does not contain the widget extension"; exit 1; }
           {
             echo "version=$VERSION"
             echo "build=$BUILD_NUMBER"
             echo "bundle_id=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$PLIST")"
+            echo "extension=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APPEX/Info.plist")"
             echo "commit=$GITHUB_SHA"
             echo "xcode=$XCODE_VERSION"
             echo "sha256=$(cut -d' ' -f1 "build/ipa/$NAME.sha256")"

@@ -27,7 +27,12 @@ final class PlayerController: ObservableObject {
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     var hasNext: Bool { index + 1 < queue.count }
 
+    /// The controller the Live Activity buttons drive (see PlaybackIntentHandler).
+    private(set) static weak var shared: PlayerController?
+
     private let player = AVPlayer()
+    private let nowPlaying = NowPlaying()
+    private let liveActivity = LiveActivity()
     private let library: LibraryStore
     private var timeObserver: Any?
     private var statusObservation: NSKeyValueObservation?
@@ -42,6 +47,9 @@ final class PlayerController: ObservableObject {
         configureSession()
         observePlayer()
         restoreState()
+        Self.shared = self
+        NowPlaying.registerCommands(for: self)
+        publishState()
     }
 
     // MARK: Audio session
@@ -80,8 +88,14 @@ final class PlayerController: ObservableObject {
             let waitingForData = status == .waitingToPlayAtSpecifiedRate && player.reasonForWaitingToPlay != .noItemToPlay
             Task { @MainActor in
                 guard let self else { return }
+                let wasPlaying = self.isPlaying
                 self.isBuffering = waitingForData
                 self.isPlaying = status != .paused
+                if wasPlaying != self.isPlaying {
+                    let now = player.currentTime().seconds
+                    if self.pendingSeek == nil, player.currentItem != nil, now.isFinite { self.position = now }
+                    self.publishState()
+                }
             }
         }
     }
@@ -104,12 +118,14 @@ final class PlayerController: ObservableObject {
         guard let track = current else {
             player.replaceCurrentItem(with: nil)
             saveState()
+            publishState()
             return
         }
         guard let url = track.fileURL, FileManager.default.fileExists(atPath: url.path) else {
             player.replaceCurrentItem(with: nil)
             report(track, T("Файл не знайдено. Можливо, його видалено."))
             saveState()
+            publishState()
             return
         }
         let item = AVPlayerItem(url: url)
@@ -134,6 +150,7 @@ final class PlayerController: ObservableObject {
             player.pause()
         }
         saveState()
+        publishState()
     }
 
     private func itemStatusChanged(_ status: AVPlayerItem.Status, duration seconds: Double, track: Track) {
@@ -146,6 +163,7 @@ final class PlayerController: ObservableObject {
                     Task { @MainActor in self?.pendingSeek = nil }
                 }
             }
+            publishState()
         case .failed:
             report(track, T("Файл пошкоджено або цей формат не підтримується."))
         default:
@@ -164,11 +182,13 @@ final class PlayerController: ObservableObject {
             index += 1
             loadCurrent(autoplay: true)
         } else {
-            // End of the queue: stop at the start of the last track.
+            // End of the queue: stop at the start of the last track, and close the Live Activity.
             player.pause()
             player.seek(to: .zero)
             position = 0
             saveState()
+            publishState()
+            liveActivity.end()
         }
     }
 
@@ -226,6 +246,7 @@ final class PlayerController: ObservableObject {
             pendingSeek = target
         }
         saveState()
+        publishState()
     }
 
     /// Skip button on the error alert.
@@ -238,6 +259,8 @@ final class PlayerController: ObservableObject {
             player.replaceCurrentItem(with: nil)
             position = 0
             saveState()
+            publishState()
+            liveActivity.end()
         }
     }
 
@@ -253,12 +276,14 @@ final class PlayerController: ObservableObject {
         if queue.isEmpty { play([track], startAt: 0); return }
         queue.insert(track, at: index + 1)
         saveState()
+        publishState()
     }
 
     func enqueue(_ track: Track) {
         if queue.isEmpty { queue = [track]; index = 0; loadCurrent(autoplay: false); return }
         queue.append(track)
         saveState()
+        publishState()
     }
 
     /// Removes rows other than the current one (the queue view does not offer deleting the playing track).
@@ -268,6 +293,7 @@ final class PlayerController: ObservableObject {
         queue.remove(atOffsets: IndexSet(removable))
         index -= before
         saveState()
+        publishState()
     }
 
     func move(from offsets: IndexSet, to destination: Int) {
@@ -280,6 +306,7 @@ final class PlayerController: ObservableObject {
         index = order.firstIndex(of: currentIndex) ?? 0
         assert(current?.id == currentID)
         saveState()
+        publishState()
     }
 
     /// Called when a track is deleted from the library.
@@ -293,7 +320,22 @@ final class PlayerController: ObservableObject {
         queue.removeAll { $0.id == track.id }
         index = max(0, index - before)
         if index >= queue.count { index = max(0, queue.count - 1) }
-        if wasCurrent { loadCurrent(autoplay: false) } else { saveState() }
+        if wasCurrent {
+            loadCurrent(autoplay: false)
+        } else {
+            saveState()
+            publishState()
+        }
+    }
+
+    // MARK: Lock screen, Control Center, Dynamic Island
+
+    /// Tells the system Now Playing (lock screen, Control Center, AirPods, CarPlay) and the Live Activity what is
+    /// playing. Called on track changes, play/pause, seeks and queue edits only, never per second.
+    func publishState() {
+        nowPlaying.update(track: current, isPlaying: isPlaying, position: position, duration: duration,
+                          index: index, count: queue.count, hasNext: hasNext)
+        liveActivity.update(track: current, isPlaying: isPlaying, position: position, duration: duration, hasNext: hasNext)
     }
 
     // MARK: Saving and restoring the queue

@@ -924,5 +924,10 @@
  "pn": "Playlist • {0} Titel",
  "po": "Zuletzt gehört",
  "pp": "Playlist",
- "pq": "Album • {0}"
+ "pq": "Album • {0}",
+ "pr": "Dynamic Island und Banner auf dem Sperrbildschirm",
+ "ps": "Während der Wiedergabe anzeigen",
+ "pt": "Titel und Cover ausblenden",
+ "pu": "Wenn ausgeblendet, zeigt das Banner nur „Privacy Music“ ohne Cover. Die normalen Steuerelemente auf dem Sperrbildschirm und im Kontrollzentrum zeigen den Titel trotzdem an.",
+ "pv": "iOS erlaubt diese Banner für die App gerade nicht. Aktiviere sie unter Einstellungen → Privacy Music."
 }

@@ -924,5 +924,10 @@
  "pn": "Playlist • {0} músicas",
  "po": "Tocadas recentemente",
  "pp": "Playlist",
- "pq": "Álbum • {0}"
+ "pq": "Álbum • {0}",
+ "pr": "Dynamic Island e banner da tela bloqueada",
+ "ps": "Mostrar durante a reprodução",
+ "pt": "Ocultar título e capa",
+ "pu": "Quando oculto, o banner mostra só “Privacy Music”, sem capa. Os controles normais da tela bloqueada e da Central de Controle continuam mostrando a música.",
+ "pv": "O iOS não permite esses banners para este app no momento. Ative-os em Ajustes → Privacy Music."
 }

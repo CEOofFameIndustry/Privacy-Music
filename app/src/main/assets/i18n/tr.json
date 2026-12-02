@@ -924,5 +924,10 @@
  "pn": "Çalma listesi • {0} şarkı",
  "po": "Son dinlenenler",
  "pp": "Çalma listesi",
- "pq": "Albüm • {0}"
+ "pq": "Albüm • {0}",
+ "pr": "Dynamic Island ve kilit ekranı kartı",
+ "ps": "Çalarken göster",
+ "pt": "Başlığı ve kapağı gizle",
+ "pu": "Gizlendiğinde kart yalnızca “Privacy Music” yazısını kapaksız gösterir. Kilit ekranındaki ve Denetim Merkezi’ndeki normal denetimler şarkıyı yine gösterir.",
+ "pv": "iOS şu anda bu uygulamanın bu kartları göstermesine izin vermiyor. Ayarlar → Privacy Music bölümünden açın."
 }

@@ -10,7 +10,7 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
@@ -35,6 +35,11 @@ targets:
       - path: PrivacyMusic/Resources/i18n
         type: folder
         buildPhase: resources
+      # Live Activity types and its App Intents, compiled into the app and the widget extension.
+      - path: Shared
+    dependencies:
+      # Embedded as PrivacyMusic.app/PlugIns/PrivacyMusicWidgets.appex.
+      - target: PrivacyMusicWidgets
     preBuildScripts:
       - name: Sync i18n strings
         script: python3 "${SRCROOT}/scripts/sync_i18n.py"
@@ -54,6 +59,13 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         # Keeps playing with the screen locked. Nothing else runs in the background.
         UIBackgroundModes: [audio]
+        # The playing song in the Dynamic Island and on the lock screen (widget extension). Local updates only:
+        # no push notifications, so no aps-environment entitlement.
+        NSSupportsLiveActivities: true
+        # privacymusic://player: tapping the Live Activity opens the player.
+        CFBundleURLTypes:
+          - CFBundleURLName: io.github.ceooffameindustry.privacymusic
+            CFBundleURLSchemes: [privacymusic]
         UILaunchScreen: {}
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
@@ -72,11 +84,37 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension: [pmbackup]
         # Deliberately absent: NSLocalNetworkUsageDescription / NSBonjourServices (no local-network prompt),
-        # NSAppTransportSecurity exceptions, any tracking keys. Stage 1 makes no network connections.
+        # NSAppTransportSecurity exceptions, any tracking keys. The app makes no network connections.
     scheme:
       testTargets:
         - PrivacyMusicTests
       gatherCoverageData: false
+
+  # The Live Activity (Dynamic Island + lock screen). Needs no App Group: the app sends everything, including a small
+  # cover thumbnail, inside the activity. Sideloadly signs it together with the app (one more App ID).
+  PrivacyMusicWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: PrivacyMusicWidgets
+        excludes:
+          - "Info.plist"
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.ceooffameindustry.privacymusic.widgets
+        PRODUCT_NAME: PrivacyMusicWidgets
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: PrivacyMusicWidgets/Info.plist
+      properties:
+        CFBundleDisplayName: Privacy Music
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 
   PrivacyMusicTests:
     type: bundle.unit-test
