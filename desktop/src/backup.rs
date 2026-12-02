@@ -1,5 +1,6 @@
-//! Moving data from the phone: opens the phone's encrypted backup (.pmbackup — AES-256-GCM, "PMBACKUP1" header,
-//! 52-symbol recovery key) and loads its library into this computer's library. Everything happens locally.
+//! Encrypted backups (.pmbackup — AES-256-GCM, "PMBACKUP1" header, 52-symbol recovery key), the same format as
+//! the phone's: opens a phone's or another computer's backup into this library, and writes this computer's library
+//! (for another computer or the phone). Everything happens locally.
 use crate::model::{Item, Ref, Song};
 use aes_gcm::{aead::{Aead, KeyInit, Payload}, Aes256Gcm, Nonce};
 use anyhow::{anyhow, Result};
@@ -18,6 +19,78 @@ fn parse_key(text: &str) -> Result<[u8; 32]> {
     let mut key = [0u8; 32];
     key.copy_from_slice(&out[..32]);
     Ok(key)
+}
+
+fn format_key(raw: &[u8; 32]) -> String {
+    let (mut s, mut buf, mut bits) = (String::new(), 0u32, 0u32);
+    for b in raw { buf = (buf << 8) | *b as u32; bits += 8; while bits >= 5 { s.push(ALPHABET.as_bytes()[((buf >> (bits - 5)) & 31) as usize] as char); bits -= 5 } buf &= (1 << bits) - 1 }
+    if bits > 0 { s.push(ALPHABET.as_bytes()[((buf << (5 - bits)) & 31) as usize] as char) }
+    s.as_bytes().chunks(4).map(|c| String::from_utf8_lossy(c).to_string()).collect::<Vec<_>>().join("-")
+}
+
+/// The phone's song JSON for a song of this library.
+fn song_json(s: &Song) -> Value {
+    let r = |x: &Ref| serde_json::json!({ "n": x.name, "i": x.id });
+    serde_json::json!({ "id": s.id, "title": s.title, "artists": s.artists.iter().map(r).collect::<Vec<_>>(),
+        "album": s.album.as_ref().map(r), "duration": s.duration.unwrap_or(0), "thumb": s.thumbnail })
+}
+
+/// Writes this computer's whole library as an encrypted backup. Returns the file bytes and the new recovery key.
+/// Tables use the phone's column names, so the phone and other computers can open it.
+pub fn create() -> Result<(Vec<u8>, String)> {
+    let lib = crate::db::with(|db| -> rusqlite::Result<Value> {
+        let rows = |sql: &str, f: &dyn Fn(&rusqlite::Row) -> rusqlite::Result<Value>| -> rusqlite::Result<Vec<Value>> {
+            let mut st = db.prepare(sql)?; let v = st.query_map([], |r| f(r))?.filter_map(|x| x.ok()).collect(); Ok(v)
+        };
+        let songs = rows("SELECT s.id, s.json, l.at, (SELECT 1 FROM dislikes d WHERE d.song_id=s.id) FROM songs s LEFT JOIN likes l ON l.song_id=s.id", &|r| {
+            let song: Option<Song> = serde_json::from_str(&r.get::<_, String>(1)?).ok();
+            Ok(serde_json::json!({ "id": r.get::<_, String>(0)?, "json": song.as_ref().map(|s| song_json(s).to_string()).unwrap_or_default(),
+                "liked_at": r.get::<_, Option<i64>>(2)?, "disliked": r.get::<_, Option<i64>>(3)?.unwrap_or(0), "play_count": 0, "local": 0 }))
+        })?;
+        let history = rows("SELECT song_id, at FROM history", &|r| Ok(serde_json::json!({ "song_id": r.get::<_, String>(0)?, "played_at": r.get::<_, i64>(1)? })))?;
+        let playlists = rows("SELECT id, name, description, created, uid, modified FROM playlists", &|r| Ok(serde_json::json!({
+            "id": r.get::<_, i64>(0)?, "name": r.get::<_, String>(1)?, "description": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)?,
+            "uid": r.get::<_, Option<String>>(4)?, "modified": r.get::<_, i64>(5)? })))?;
+        let pl_songs = rows("SELECT playlist_id, pos, song_id FROM playlist_songs", &|r| Ok(serde_json::json!({ "playlist_id": r.get::<_, i64>(0)?, "position": r.get::<_, i64>(1)?, "song_id": r.get::<_, String>(2)? })))?;
+        let saved = rows("SELECT kind, id, json, at FROM saved", &|r| {
+            let item: Option<Item> = serde_json::from_str(&r.get::<_, String>(2)?).ok();
+            let (title, sub, thumb) = match &item {
+                Some(Item::Album { title, artists, thumbnail, .. }) => (title.clone(), artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", "), thumbnail.clone()),
+                Some(Item::Playlist { title, subtitle, thumbnail, .. }) => (title.clone(), subtitle.clone(), thumbnail.clone()),
+                Some(Item::Artist { name, subtitle, thumbnail, .. }) => (name.clone(), subtitle.clone(), thumbnail.clone()),
+                _ => (String::new(), String::new(), None),
+            };
+            Ok(serde_json::json!({ "kind": r.get::<_, String>(0)?, "id": r.get::<_, String>(1)?, "title": title, "subtitle": sub, "thumbnail": thumb, "saved_at": r.get::<_, i64>(3)? }))
+        })?;
+        let searches = rows("SELECT q, at FROM searches", &|r| Ok(serde_json::json!({ "query": r.get::<_, String>(0)?, "at": r.get::<_, i64>(1)? })))?;
+        let plays = rows("SELECT song_id, started, ms FROM plays", &|r| Ok(serde_json::json!({ "song_id": r.get::<_, String>(0)?, "started_at": r.get::<_, i64>(1)?, "listened_ms": r.get::<_, i64>(2)?, "skipped": 0 })))?;
+        // Computer-only: where this computer's own music files and downloads are.
+        let files = rows("SELECT song_id, path FROM downloads", &|r| Ok(serde_json::json!({ "song_id": r.get::<_, String>(0)?, "path": r.get::<_, String>(1)? })))?;
+        Ok(serde_json::json!({ "songs": songs, "history": history, "playlists": playlists, "playlist_songs": pl_songs, "saved": saved,
+            "searches": searches, "plays": plays, "pins": [], "artist_images": [], "desktop_files": files }))
+    })?;
+    // The phone writes each row's fields into its tables as they are, so a JSON null would become the text "null"
+    // (a song would look liked): leave empty fields out instead.
+    let mut lib = lib;
+    if let Some(tables) = lib.as_object_mut() {
+        for rows in tables.values_mut().filter_map(|t| t.as_array_mut()) {
+            for row in rows.iter_mut().filter_map(|r| r.as_object_mut()) { row.retain(|_, v| !v.is_null()) }
+        }
+    }
+    let st = crate::settings::get();
+    let payload = serde_json::json!({ "format": 1, "source": "desktop", "created": crate::db::now_ms(), "library": lib,
+        "settings": { "history_enabled": st.history, "search_history_enabled": st.search_history, "lrclib": st.lrclib, "autoplay": st.autoplay,
+            "stats_enabled": st.stats, "lyrics_flow": st.lyrics_flow, "search_suggestions": st.search_suggestions, "hl": st.hl, "gl": st.gl,
+            "ui_lang": st.ui_language, "theme_bg": st.theme_bg, "theme_accent": st.theme_accent } });
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut gz, payload.to_string().as_bytes())?;
+    let plain = gz.finish()?;
+    let raw: [u8; 32] = rand::random();
+    let cipher = Aes256Gcm::new_from_slice(&raw).map_err(|e| anyhow!("{e}"))?;
+    let nonce_bytes: [u8; 12] = rand::random();
+    let sealed = cipher.encrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: &plain, aad: MAGIC }).map_err(|_| anyhow!("encrypt"))?;
+    let mut out = MAGIC.to_vec(); out.extend_from_slice(&nonce_bytes); out.extend_from_slice(&sealed);
+    Ok((out, format_key(&raw)))
 }
 
 /// Decrypts a phone backup into its JSON payload.
@@ -48,6 +121,13 @@ fn phone_song(j: &str) -> Option<Song> {
     })
 }
 
+/// A computer backup's song: its own files are kept too.
+fn any_song(j: &str) -> Option<Song> {
+    let mut o: Value = serde_json::from_str(j).ok()?;
+    let id = o["id"].as_str()?.to_string();
+    if id.starts_with("file:") { o["id"] = Value::String("x".into()); let mut s = phone_song(&o.to_string())?; s.id = id; Some(s) } else { phone_song(j) }
+}
+
 /// The phone's pin JSON (ItemCodec).
 fn phone_item(o: &Value) -> Option<Item> {
     let s = |k: &str| o[k].as_str().filter(|v| !v.is_empty() && *v != "null").map(String::from);
@@ -69,11 +149,12 @@ pub fn restore(payload: &Value) -> Result<Summary> {
     let lib = &payload["library"];
     let rows = |t: &str| lib[t].as_array().cloned().unwrap_or_default();
     let mut sum = Summary::default();
+    let from_pc = payload["source"].as_str() == Some("desktop");
     crate::db::wipe_all();
     crate::db::with(|db| -> rusqlite::Result<()> {
         let tx = db.unchecked_transaction()?;
         for r in rows("songs") {
-            let Some(song) = r["json"].as_str().and_then(phone_song) else { continue };
+            let Some(song) = r["json"].as_str().and_then(|j| if from_pc { any_song(j) } else { phone_song(j) }) else { continue };
             tx.execute("INSERT OR REPLACE INTO songs(id,json) VALUES(?,?)", params![song.id, serde_json::to_string(&song).unwrap_or_default()])?;
             sum.songs += 1;
             if let Some(at) = r["liked_at"].as_i64() { tx.execute("INSERT OR REPLACE INTO likes(song_id,at) VALUES(?,?)", params![song.id, at])?; sum.liked += 1 }
@@ -117,6 +198,11 @@ pub fn restore(payload: &Value) -> Result<Summary> {
             let id = r["song_id"].as_str().unwrap_or("");
             if known(&tx, id) { tx.execute("INSERT INTO plays(song_id,started,ms) VALUES(?,?,?)", params![id, r["started_at"].as_i64().unwrap_or(0), r["listened_ms"].as_i64().unwrap_or(0)])?; sum.plays += 1 }
         }
+        // Music files of the other computer: kept in playlists and likes; they play once the same file exists here.
+        for r in rows("desktop_files") {
+            let (id, path) = (r["song_id"].as_str().unwrap_or(""), r["path"].as_str().unwrap_or(""));
+            if !id.is_empty() && std::path::Path::new(path).exists() { tx.execute("INSERT OR REPLACE INTO downloads(song_id,path) VALUES(?,?)", params![id, path])?; }
+        }
         for r in rows("pins") {
             let Some(item) = r["json"].as_str().and_then(|j| serde_json::from_str::<Value>(j).ok()).as_ref().and_then(phone_item) else { continue };
             tx.execute("INSERT OR REPLACE INTO pins(key,json,at) VALUES(?,?,?)", params![item.key(), serde_json::to_string(&item).unwrap_or_default(), r["at"].as_i64().unwrap_or(0)])?;
@@ -152,5 +238,6 @@ mod tests {
         if bits > 0 { s.push(super::ALPHABET.as_bytes()[((buf << (5 - bits)) & 31) as usize] as char) }
         let grouped: Vec<String> = s.as_bytes().chunks(4).map(|c| String::from_utf8(c.to_vec()).unwrap()).collect();
         assert_eq!(super::parse_key(&grouped.join("-").to_lowercase()).unwrap(), raw);
+        assert_eq!(super::format_key(&raw), grouped.join("-"));
     }
 }

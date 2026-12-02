@@ -376,7 +376,8 @@ fn SongListInner(kind: String) -> Element {
             div { class: "grow" }
             if !all.is_empty() { ListTools { list: kind.clone(), custom: false, query } }
         }
-        if songs.is_empty() {
+        if kind == "downloads" { ActiveDownloads {} }
+        if songs.is_empty() && !(kind == "downloads" && !super::dl::DOWNLOADS.read().is_empty()) {
             p { class: "dim", match kind.as_str() {
                 "liked" => tr!("Натисніть 👍 у плеєрі або в меню пісні. Лайки зберігаються лише на цьому пристрої."),
                 "downloads" => tr!("Завантажені пісні грають без інтернету."),
@@ -386,6 +387,46 @@ fn SongListInner(kind: String) -> Element {
         if !all.is_empty() && songs.is_empty() { p { class: "dim", {tr!("Нічого не знайдено")} } }
         div { class: if compact { "tracklist compact" } else { "tracklist" }, "data-flip": "",
             for (k, s) in stable_keys(&songs).into_iter().zip(songs.iter()) { div { key: "{k}", "data-key": "{k}", ItemRow { item: Item::Song(s.clone()), context: Some(songs.clone()), ctx_title: Some(title.clone()) } } }
+        }
+    }
+}
+
+/// Songs being downloaded now: progress, queued, failed (retry), cancel.
+#[component]
+fn ActiveDownloads() -> Element {
+    use super::dl::{DlState, DOWNLOADS};
+    let list = DOWNLOADS.read().clone();
+    if list.is_empty() { return rsx! {} }
+    let failed = list.iter().any(|e| e.1 == DlState::Failed);
+    rsx! {
+        div { class: "dl-box",
+            div { class: "dl-head",
+                b { class: "grow", {tr!("Завантажується: {0}", list.iter().filter(|e| e.1 != DlState::Failed).count())} }
+                if failed { button { class: "btn small", onclick: move |_| super::dl::clear_failed(), {tr!("Прибрати невдалі")} } }
+                button { class: "btn small", onclick: move |_| super::dl::cancel_all(), {tr!("Скасувати всі")} }
+                button { class: "icon-btn", title: tr!("Налаштування завантажень"), onclick: move |_| { *SETTINGS_SECTION.write() = Some("downloads"); go(Route::Settings) }, Icon { name: "settings", size: 20 } }
+            }
+            for (song, st) in list {
+                {
+                    let (id1, id2) = (song.id.clone(), song.id.clone());
+                    let artist = song.artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
+                    rsx! {
+                        div { key: "{song.id}", class: "dl-row",
+                            Thumb { url: song.thumbnail.clone(), class: "t40".to_string(), round: false }
+                            div { class: "grow row-text",
+                                div { class: "row-title ellipsis", "{song.title}" }
+                                match st {
+                                    DlState::Running(p) => rsx! { div { class: "dl-bar", div { style: "width:{p}%" } } div { class: "dim small", "{p:.0}%" } },
+                                    DlState::Queued => rsx! { div { class: "dim small ellipsis", {tr!("У черзі")} " · {artist}" } },
+                                    DlState::Failed => rsx! { div { class: "small dl-failed", {tr!("Не вдалося завантажити")} } },
+                                }
+                            }
+                            if st == DlState::Failed { button { class: "icon-btn", title: tr!("Спробувати ще раз"), onclick: move |_| super::dl::retry(&id1), Icon { name: "refresh", size: 20 } } }
+                            button { class: "icon-btn", title: tr!("Скасувати"), onclick: move |_| super::dl::cancel(&id2), Icon { name: "close", size: 20 } }
+                        }
+                    }
+                }
+            }
         }
     }
 }

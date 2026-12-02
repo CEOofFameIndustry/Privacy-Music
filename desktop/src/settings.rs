@@ -76,6 +76,15 @@ pub struct Settings {
     pub dl_economy: bool,
     #[serde(default)]
     pub dl_dir: String,
+    /// Linux: the PipeWire / PulseAudio output this app plays to ("" = the system's default).
+    #[serde(default)]
+    pub linux_sink: String,
+    /// Volume above 100 % (up to 150 %), with a limiter so it never clips.
+    #[serde(default)]
+    pub volume_boost: bool,
+    /// The user's own equalizer presets (name → dB per band).
+    #[serde(default)]
+    pub eq_presets: Vec<(String, [f32; 10])>,
     /// Blur of the background picture in px (0 = sharp).
     #[serde(default = "blur_default")]
     pub theme_blur: u32,
@@ -107,7 +116,7 @@ impl Default for Settings {
         Settings {
             ui_language: "system".into(), ui_style: "ytm".into(), theme_bg: 0x000000, theme_accent: 0xfa2d48,
             history: true, search_history: true, search_suggestions: true, lrclib: false, lrclib_hint_hidden: false,
-            lyrics_flow: true, offline: false, stats: true, autoplay: true, persist_queue: true, volume: 0.8, ui_scale: 100, theme_image: false, theme_dim: 55, theme_image_v: 0, close_to_tray: true, gpu: "auto".into(), economy: false, dl_economy: false, dl_dir: String::new(),
+            lyrics_flow: true, offline: false, stats: true, autoplay: true, persist_queue: true, volume: 0.8, ui_scale: 100, theme_image: false, theme_dim: 55, theme_image_v: 0, close_to_tray: true, gpu: "auto".into(), economy: false, dl_economy: false, dl_dir: String::new(), linux_sink: String::new(), volume_boost: false, eq_presets: Vec::new(),
             hl: crate::i18n::system_lang(), gl: "US".into(),
             layout_home: String::new(), layout_library: String::new(), layout_search: String::new(), layout_tabs: String::new(), link: false, link_sync: true, link_control: true, link_single: true, lyrics_offsets: Default::default(), crossfade_secs: 4, eq_on: false, eq_gains: [0.0; 10], eq_songs: Default::default(), version: 2,
             theme_blur: 16, audio_device: String::new(), update_check: true, update_skipped: String::new(), list_sort: Default::default(), list_compact: false, auto_covers: true,

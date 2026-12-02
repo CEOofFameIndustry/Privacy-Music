@@ -96,8 +96,12 @@ async fn fetch(s: &Song) -> bool {
     use tokio::io::AsyncBufReadExt;
     let dir = crate::settings::download_dir();
     if std::fs::create_dir_all(&dir).is_err() { return false }
-    let path = dir.join(format!("{}.webm", s.id));
-    let part = dir.join(format!("{}.webm.part", s.id));
+    // A readable name (the folder is the user's to browse): "Artist - Title [id].webm".
+    let artist = s.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ");
+    let clean = |t: &str| t.chars().map(|c| if "<>:\"/\\|?*".contains(c) || c.is_control() { '_' } else { c }).collect::<String>().trim().trim_end_matches('.').chars().take(90).collect::<String>();
+    let base = if artist.is_empty() { clean(&s.title) } else { format!("{} - {}", clean(&artist), clean(&s.title)) };
+    let path = dir.join(format!("{base} [{}].webm", s.id));
+    let part = dir.join(format!("{base} [{}].webm.part", s.id));
     let economy = { let st = crate::settings::get(); st.dl_economy };
     let mut args: Vec<String> = crate::audio::ytdlp_args(&s.id, economy).into_iter().filter(|a| a != "--no-progress").collect();
     args.splice(0..0, ["-o".to_string(), path.to_string_lossy().to_string(), "--progress".into(), "--newline".into(),
@@ -133,5 +137,5 @@ async fn fetch(s: &Song) -> bool {
 
 /// Size of all downloaded files, in bytes.
 pub fn used_bytes() -> u64 {
-    db::downloads().iter().filter_map(|s| db::download_path(&s.id)).filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum()
+    db::downloads().iter().filter(|s| !s.id.starts_with("file:")).filter_map(|s| db::download_path(&s.id)).filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum()
 }

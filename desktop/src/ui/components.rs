@@ -19,7 +19,8 @@ pub fn Sidebar() -> Element {
     let active = |x: &Route| if r == *x || (first == *x && STACK.read().len() > 1 && matches!(x, Route::Home | Route::Library | Route::Search)) { "nav-item active" } else { "nav-item" };
     let item = |icon: &'static str, label: String, to: Route, top: bool| {
         let cls = active(&to);
-        rsx! { button { class: "{cls}", onclick: move |_| if top { tab(to.clone()) } else { go(to.clone()) }, Icon { name: icon } span { class: "ellipsis", "{label}" } } }
+        // The label doubles as a tooltip when the sidebar is folded to icons (narrow window).
+        rsx! { button { class: "{cls}", title: "{label}", "data-tip-narrow": "", onclick: move |_| if top { tab(to.clone()) } else { go(to.clone()) }, Icon { name: icon } span { class: "ellipsis", "{label}" } } }
     };
     let tabs = super::pages::ordered_tabs();
     rsx! {
@@ -36,9 +37,11 @@ pub fn Sidebar() -> Element {
             {item("favorite", tr!("Сподобалися"), Route::Liked, false)}
             {item("album", tr!("Альбоми"), Route::LibSection("albums".into()), false)}
             {item("mic", tr!("Виконавці"), Route::LibSection("artists".into()), false)}
-            {item("download_done", tr!("Завантажено"), Route::Downloads, false)}
+            { let n = super::dl::DOWNLOADS.read().iter().filter(|e| e.1 != super::dl::DlState::Failed).count();
+              item(if n > 0 { "download" } else { "download_done" }, if n > 0 { tr!("Завантажено · ще {0}", n) } else { tr!("Завантажено") }, Route::Downloads, false) }
             {item("history", tr!("Історія"), Route::History, false)}
-            div { class: "side-section", {tr!("Плейлисти")} }
+            div { class: "side-section side-head", span { class: "grow", {tr!("Плейлисти")} }
+                button { class: "icon-btn side-add", title: tr!("Створити плейлист"), onclick: move |_| *NEW_PLAYLIST.write() = true, Icon { name: "add", size: 18 } } }
             for p in playlists {
                 {
                     // "⋯" (and right-click) opens the playlist's menu: play, shuffle, queue, pin, delete.
@@ -56,6 +59,29 @@ pub fn Sidebar() -> Element {
                 if let Some(u) = UPDATE.read().clone() { UpdateCard { rel: u } }
                 {item("bar_chart", tr!("Статистика"), Route::Stats, false)}
                 {item("settings", tr!("Налаштування"), Route::Settings, false)}
+            }
+        }
+    }
+}
+
+/// "Create playlist" from the sidebar (any screen): a name, then the new playlist opens.
+pub static NEW_PLAYLIST: GlobalSignal<bool> = Signal::global(|| false);
+
+#[component]
+pub fn NewPlaylistDialog() -> Element {
+    let mut name = use_signal(String::new);
+    let close = move || *NEW_PLAYLIST.write() = false;
+    let mut create = move || { let n = name.peek().trim().to_string(); if n.is_empty() { return } let id = db::create_playlist(&n); *NEW_PLAYLIST.write() = false; go(Route::Local(id)); toast(tr!("Плейлист створено")) };
+    rsx! {
+        div { class: "scrim dim", onclick: move |_| close() }
+        div { class: "dialog",
+            h3 { {tr!("Новий плейлист")} }
+            input { class: "field wide", placeholder: tr!("Назва"), value: "{name}", autofocus: true, maxlength: "100",
+                oninput: move |e| name.set(e.value()),
+                onkeydown: move |e: KeyboardEvent| { if e.key() == Key::Enter { create() } else if e.key() == Key::Escape { close() } } }
+            div { class: "pills",
+                button { class: "btn", onclick: move |_| close(), {tr!("Скасувати")} }
+                button { class: "btn accent", disabled: name.read().trim().is_empty(), onclick: move |_| create(), {tr!("Створити")} }
             }
         }
     }
@@ -111,6 +137,9 @@ impl PartialEq for RowQueue {
     fn eq(&self, other: &Self) -> bool { std::rc::Rc::ptr_eq(&self.0, &other.0) }
 }
 
+/// The song the pointer rests on (its stream is resolved ahead after a moment).
+static HOVER: GlobalSignal<String> = Signal::global(String::new);
+
 #[component]
 pub fn ItemRow(item: Item, context: Option<RowQueue>, ctx_title: Option<String>, index: Option<usize>, queue_index: Option<usize>, local: Option<(i64, usize)>) -> Element {
     let cur = PSTATE.read().current().map(|s| s.id.clone());
@@ -122,8 +151,14 @@ pub fn ItemRow(item: Item, context: Option<RowQueue>, ctx_title: Option<String>,
     // Songs get a ♥ that shows on hover (and stays lit when liked), like Spotify / Apple Music.
     let like_song = if let Item::Song(s) = &item { (!s.id.starts_with("file:")).then(|| s.clone()) } else { None };
     let liked = { let _ = LIBV.read(); like_song.as_ref().map_or(false, |s| db::is_liked(&s.id)) };
+    let warm_id = if let Item::Song(s) = &item { s.id.clone() } else { String::new() };
+    let warm_id2 = warm_id.clone();
     rsx! {
         div { class: "{cls}",
+            // Resolve the song's stream while the pointer rests on it, so a click starts the sound at once.
+            onmouseenter: move |_| { let id = warm_id.clone(); if !id.is_empty() { *HOVER.write() = id.clone(); spawn(async move { sleep_ms(200).await; if *HOVER.peek() == id { bg(async move { playback::warm(&id) }).await } }); } },
+            onmouseleave: move |_| HOVER.write().clear(),
+            onmousedown: move |_| { let id = warm_id2.clone(); if !id.is_empty() { spawn(async move { bg(async move { playback::warm(&id) }).await }); } },
             onclick: move |_| { match queue_index { Some(q) => playback::skip_to(q), None => open(&it, context.as_ref().map(|c| (c.to_vec(), ctx_title.clone()))) } },
             oncontextmenu: move |e| { e.prevent_default(); open_menu(&e, it2.clone(), queue_index, local) },
             if let Some(i) = index { div { class: "idx", if playing { Icon { name: "graphic_eq" } } else { "{i}" } } }
@@ -392,17 +427,14 @@ pub fn ListTools(list: String, custom: bool, query: Signal<String>) -> Element {
     let show_field = *searching.read() || !query.read().is_empty();
     rsx! {
         div { class: "list-tools",
-            if show_field {
-                div { class: "list-search",
-                    Icon { name: "search", size: 18 }
-                    input { class: "search-input", placeholder: tr!("Шукати в списку"), value: "{query}",
-                        onmounted: move |e| async move { let _ = e.set_focus(true).await; },
-                        oninput: move |e| query.set(e.value()),
-                        onkeydown: move |e| if e.key() == Key::Escape { query.set(String::new()); searching.set(false) } }
-                    button { class: "icon-btn", title: tr!("Очистити"), onclick: move |_| { query.set(String::new()); searching.set(false) }, Icon { name: "close", size: 18 } }
-                }
-            } else {
-                button { class: "icon-btn", title: tr!("Шукати в списку"), onclick: move |_| searching.set(true), Icon { name: "search", size: 22 } }
+            // One box that widens smoothly into a field (neighbours slide aside instead of jumping).
+            div { class: if show_field { "list-search open" } else { "list-search" },
+                button { class: "icon-btn ls-icon", title: tr!("Шукати в списку"), tabindex: if show_field { "-1" } else { "0" },
+                    onclick: move |_| { searching.set(true); document::eval("setTimeout(() => document.querySelector('.list-search input')?.focus(), 60)"); }, Icon { name: "search", size: 20 } }
+                input { class: "search-input", placeholder: tr!("Шукати в списку"), value: "{query}", tabindex: if show_field { "0" } else { "-1" },
+                    oninput: move |e| query.set(e.value()),
+                    onkeydown: move |e| if e.key() == Key::Escape { query.set(String::new()); searching.set(false) } }
+                button { class: "icon-btn ls-close", title: tr!("Очистити"), tabindex: if show_field { "0" } else { "-1" }, onclick: move |_| { query.set(String::new()); searching.set(false) }, Icon { name: "close", size: 18 } }
             }
             div { class: "sort-wrap",
                 button { class: "sort-btn", title: tr!("Сортування й подання"), onclick: move |_| { let v = *open.peek(); open.set(!v) },

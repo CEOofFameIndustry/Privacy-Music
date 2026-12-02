@@ -54,7 +54,9 @@ pub fn PlayerBar() -> Element {
     // Re-checked only when the song or the library changes (not on every position tick).
     let liked = use_memo(use_reactive!(|sid| { let _ = LIBV.read(); !sid.is_empty() && db::is_liked(&sid) }));
     let liked = *liked.read();
-    let dur = song.as_ref().and_then(|s| s.duration).map(|d| d as u64 * 1000).unwrap_or(0).max(1);
+    // The catalogue's length, else the one the audio file states (songs from search suggestions come without one).
+    let dur = song.as_ref().and_then(|s| s.duration).map(|d| d as u64 * 1000)
+        .unwrap_or_else(|| playback::shared().duration_ms.load(std::sync::atomic::Ordering::Relaxed)).max(1);
     let vol_icon = if vol <= 0.001 { "volume_off" } else if vol < 0.5 { "volume_down" } else { "volume_up" };
     // Another of the user's devices is playing (or was just controlled from here): show it with remote controls.
     let playing_here = st.playing;
@@ -101,14 +103,16 @@ pub fn PlayerBar() -> Element {
             }
             div { class: "pb-right", onclick: move |e| e.stop_propagation(),
                 if let Some(song) = song.clone() {
-                    { let it = Item::Song(song); rsx! { button { class: "icon-btn dimmed", title: tr!("Більше"), onclick: move |e| open_menu(&e, it.clone(), None, None), Icon { name: "more_horiz", size: 24 } } } }
+                    { let it = Item::Song(song); rsx! { button { class: "icon-btn dimmed pb-more", title: tr!("Більше"), onclick: move |e| open_menu(&e, it.clone(), None, None), Icon { name: "more_horiz", size: 24 } } } }
                 }
                 button { class: if SETTINGS.read().eq_on || song.as_ref().map_or(false, |s| SETTINGS.read().eq_songs.contains_key(&s.id)) { "icon-btn on" } else { "icon-btn dimmed" }, title: tr!("Еквалайзер"),
                     onclick: move |e| { e.stop_propagation(); let v = *EQ_OPEN.peek(); *EQ_OPEN.write() = !v; *DEVICES.write() = false }, Icon { name: "tune", size: 22 } }
                 DevicesButton {}
                 button { class: "icon-btn", title: tr!("Гучність"), onclick: move |_| { let v = if SETTINGS.peek().volume > 0.0 { 0.0 } else { 0.8 }; playback::set_volume(v); SETTINGS.write().volume = v }, Icon { name: vol_icon, size: 24 } }
-                input { class: "volume", r#type: "range", min: "0", max: "100", value: "{(vol * 100.0) as i32}", style: "--p:{vol * 100.0}%",
-                    oninput: move |e| if let Ok(v) = e.value().parse::<f32>() { playback::set_volume(v / 100.0); SETTINGS.write().volume = v / 100.0 } }
+                { let max = if SETTINGS.read().volume_boost { 150.0 } else { 100.0 }; let pct = (vol * 100.0).round();
+                  rsx! { input { class: if pct > 100.0 { "volume boosted" } else { "volume" }, r#type: "range", min: "0", max: "{max}", value: "{pct}", style: "--p:{vol * 10000.0 / max}%",
+                    title: tr!("Гучність {0}%", pct),
+                    oninput: move |e| if let Ok(v) = e.value().parse::<f32>() { playback::set_volume(v / 100.0); SETTINGS.write().volume = v / 100.0 } } } }
             }
             if let Some(err) = st.error.clone() { div { class: "pb-error", title: "{err}", {tr!("Не вдалося відтворити")} } }
             DevicesPopover {}
@@ -182,6 +186,48 @@ fn DevicesButton() -> Element {
 }
 
 /// Where the music plays: this computer or one of the user's paired devices (switch with one click).
+/// Where this computer's sound goes: speakers, headphones, HDMI, AirPlay (Linux). Switching keeps playing.
+#[component]
+fn OutputsList() -> Element {
+    let mut ver = use_signal(|| 0u32);
+    let list = use_resource(move || { let _ = ver.read(); async move { bg(async { tokio::task::spawn_blocking(crate::outputs::list).await.unwrap_or_default() }).await } });
+    let mut cur = use_signal(crate::outputs::current);
+    let airplay_ok = crate::outputs::airplay_supported();
+    let mut airplay = use_signal(crate::outputs::airplay_on);
+    let outs = list.read().clone().unwrap_or_default();
+    let mut pick = move |id: String| { cur.set(id.clone()); spawn(async move { bg(async move { tokio::task::spawn_blocking(move || crate::outputs::choose(id)).await.ok() }).await; }); };
+    rsx! {
+        div { class: "dev-head", {tr!("Вихід звуку")} }
+        div { class: if cur.read().is_empty() { "dev-row on click" } else { "dev-row click" }, onclick: move |_| pick(String::new()),
+            Icon { name: "speaker", size: 22 }
+            div { class: "grow", div { {tr!("Як у системі")} } div { class: "dim small", {tr!("Перемикається сам, коли під'єднуєте навушники")} } }
+            if cur.read().is_empty() { Icon { name: "check", size: 20 } }
+        }
+        for o in outs {
+            {
+                let on = *cur.read() == o.id;
+                let id = o.id.clone();
+                let icon = { let n = o.name.to_lowercase(); if n.contains("headphone") || n.contains("навушник") || n.contains("headset") || o.id.starts_with("bluez") { "headphones" } else { "speaker" } };
+                rsx! {
+                    div { key: "{o.id}", class: if on { "dev-row on click" } else { "dev-row click" }, onclick: move |_| pick(id.clone()),
+                        Icon { name: icon, size: 22 }
+                        div { class: "grow", title: "{o.card} {o.name}", div { class: "ellipsis", "{o.name}" } if !o.card.is_empty() { div { class: "dim small ellipsis", "{o.card}" } } }
+                        if on { Icon { name: "check", size: 20 } }
+                    }
+                }
+            }
+        }
+        if airplay_ok {
+            label { class: "dev-row click",
+                Icon { name: "sensors", size: 22 }
+                div { class: "grow", div { "AirPlay" } div { class: "dim small", {tr!("Шукати колонки AirPlay у мережі; знайдені з'являться в цьому списку")} } }
+                input { r#type: "checkbox", class: "switch", checked: *airplay.read(), onchange: move |e| { let v = e.checked(); airplay.set(v); spawn(async move { bg(async move { tokio::task::spawn_blocking(move || crate::outputs::set_airplay(v)).await.ok() }).await; sleep_ms(2500).await; ver += 1; }); } }
+            }
+        }
+        div { class: "dev-sep" }
+    }
+}
+
 #[component]
 fn DevicesPopover() -> Element {
     if !*DEVICES.read() { return rsx! {} }
@@ -195,6 +241,7 @@ fn DevicesPopover() -> Element {
     rsx! {
         div { class: "dev-scrim", onclick: move |e| { e.stop_propagation(); *DEVICES.write() = false } }
         div { class: "dev-pop", onclick: move |e| e.stop_propagation(),
+            OutputsList {}
             div { class: "dev-head", {tr!("Пристрої поруч")} }
             if !enabled {
                 p { class: "dim small", {tr!("Перемикайте, де грає музика, керуйте нею з телефона й синхронізуйте медіатеку. Лише у вашій локальній мережі, із наскрізним шифруванням.")} }
@@ -227,8 +274,11 @@ fn DevicesPopover() -> Element {
                         }
                     }
                 }
-                if link.devices.is_empty() { p { class: "dim small", {tr!("Ще немає під'єднаних пристроїв.")} } }
-                button { class: "dev-link", onclick: open_settings, if link.devices.is_empty() { {tr!("Під'єднати телефон…")} } else { {tr!("Налаштування пристроїв")} } }
+                if link.devices.is_empty() {
+                    p { class: "dim small", {tr!("Ще немає під'єднаних пристроїв. Щоб під'єднати телефон, на ньому потрібен застосунок Privacy Music для Android у тій самій мережі Wi‑Fi.")} }
+                    button { class: "btn accent small", onclick: move |_| { crate::link::start_pairing(); *DEVICES.write() = false; *SETTINGS_SECTION.write() = Some("devices"); go(Route::Settings) }, Icon { name: "add", size: 18 } {tr!("Під'єднати телефон")} }
+                }
+                button { class: "dev-link", onclick: open_settings, {tr!("Налаштування пристроїв")} }
             }
         }
     }
@@ -569,6 +619,8 @@ fn eq_curve(g: &[f32; 10], w: f32, h: f32) -> (String, String) {
 #[component]
 fn EqPopover() -> Element {
     let mut per_song = use_signal(|| false);
+    // Naming a new preset of one's own (None = not saving).
+    let mut naming = use_signal(|| None::<String>);
     if !*EQ_OPEN.read() { return rsx! {} }
     let s = SETTINGS.read().clone();
     let song = PSTATE.read().current().cloned();
@@ -584,6 +636,16 @@ fn EqPopover() -> Element {
     let (w, h) = (520.0f32, 170.0f32);
     let (line, area) = eq_curve(&gains, w, h);
     let preset = EQ_PRESETS.iter().find(|(_, g)| *g == gains).map(|p| p.0);
+    let mine = s.eq_presets.clone();
+    let my_preset = mine.iter().find(|(_, g)| *g == gains).map(|p| p.0.clone());
+    let s5 = sid.clone();
+    let mut save_preset = move |name: String| {
+        let name = name.trim().to_string();
+        if name.is_empty() { return }
+        set(move |st| { st.eq_presets.retain(|p| p.0 != name); st.eq_presets.push((name, gains)) });
+        naming.set(None);
+        toast(tr!("Пресет збережено"));
+    };
     rsx! {
         div { class: "dev-scrim", onclick: move |e| { e.stop_propagation(); *EQ_OPEN.write() = false } }
         div { class: "dev-pop eq-pop", onclick: move |e| e.stop_propagation(),
@@ -607,6 +669,27 @@ fn EqPopover() -> Element {
                         let sid = s1.clone();
                         rsx! { button { class: if preset == Some(*name) && on { "chip on" } else { "chip" }, onclick: move |_| store(*g, sid.clone(), song_mode), {tr!(*name)} } }
                     }
+                }
+                // The user's own presets: a click applies, × deletes.
+                for (name, g) in mine {
+                    {
+                        let (sid, n1, n2) = (s5.clone(), name.clone(), name.clone());
+                        rsx! {
+                            span { key: "my{name}", class: if my_preset.as_deref() == Some(name.as_str()) && on { "chip mine on" } else { "chip mine" },
+                                button { class: "chip-main", onclick: move |_| store(g, sid.clone(), song_mode), "{n1}" }
+                                button { class: "chip-x", title: tr!("Видалити пресет"), onclick: move |_| { let n = n2.clone(); set(move |st| st.eq_presets.retain(|p| p.0 != n)) }, Icon { name: "close", size: 14 } }
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(n) = naming.read().clone() {
+                div { class: "eq-save",
+                    input { class: "field", placeholder: tr!("Назва пресета"), value: "{n}", autofocus: true, maxlength: "30",
+                        oninput: move |e| naming.set(Some(e.value())),
+                        onkeydown: move |e: KeyboardEvent| { if e.key() == Key::Enter { let v = naming.peek().clone().unwrap_or_default(); save_preset(v) } else if e.key() == Key::Escape { naming.set(None) } } }
+                    button { class: "btn small", onclick: move |_| naming.set(None), {tr!("Скасувати")} }
+                    button { class: "btn small accent", disabled: n.trim().is_empty(), onclick: move |_| { let v = naming.peek().clone().unwrap_or_default(); save_preset(v) }, {tr!("Зберегти")} }
                 }
             }
             div { class: if on { "eq-graph" } else { "eq-graph off" },
@@ -645,11 +728,14 @@ fn EqPopover() -> Element {
                 }
             }
             div { class: "eq-foot",
-                span { class: "dim small", {tr!("Коліщатко миші — крок 1 дБ, подвійний клік — 0.")} }
+                span { class: "dim small grow", {tr!("Коліщатко миші — крок 1 дБ, подвійний клік — 0.")} }
+                if naming.read().is_none() && preset.is_none() && my_preset.is_none() && gains.iter().any(|x| x.abs() > 0.05) {
+                    button { class: "btn small", title: tr!("Зберегти поточні смуги як свій пресет"), onclick: move |_| naming.set(Some(String::new())), Icon { name: "add", size: 18 } {tr!("Зберегти як пресет")} }
+                }
                 if song_mode && on {
                     { let sid = sid.clone(); rsx! { button { class: "btn small", onclick: move |_| { let id = sid.clone(); set(move |st| { st.eq_songs.remove(&id); }); playback::apply_eq() }, {tr!("Прибрати налаштування цієї пісні")} } } }
                 } else {
-                    { let sid = sid.clone(); rsx! { button { class: "btn small", onclick: move |_| store([0.0; 10], sid.clone(), song_mode), Icon { name: "restart_alt", size: 18 } {tr!("Скинути")} } } }
+                    { let sid = sid.clone(); rsx! { button { class: "btn small", onclick: move |_| store([0.0; 10], sid.clone(), song_mode), Icon { name: "refresh", size: 18 } {tr!("Скинути")} } } }
                 }
             }
         }

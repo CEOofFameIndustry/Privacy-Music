@@ -16,6 +16,7 @@ mod model;
 mod playback;
 mod settings;
 mod sys;
+mod outputs;
 mod yt;
 
 /// Render node and kernel driver of the GPU that drives a connected display (e.g. "/dev/dri/renderD129", "i915").
@@ -105,7 +106,7 @@ fn main() -> anyhow::Result<()> {
     // only connection allowed is to the local UI engine.
     let head = format!(r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' dioxus:; style-src 'self' 'unsafe-inline' dioxus:; img-src http://pmimg.localhost pmimg: data: dioxus:; font-src data: dioxus:; connect-src 'self' dioxus: ipc: http://ipc.localhost ws://127.0.0.1:*; media-src 'none'; frame-src 'none'"><script>{}</script><script>{}</script>"#, ui::player::LYRICS_JS, include_str!("../assets/ui.js"));
     let cfg = Config::new()
-        .with_window(WindowBuilder::new().with_title("Privacy Music").with_decorations(!tiling_wm()).with_inner_size(LogicalSize::new(1280.0, 820.0)).with_min_inner_size(LogicalSize::new(900.0, 600.0)))
+        .with_window(WindowBuilder::new().with_title("Privacy Music").with_decorations(!tiling_wm()).with_inner_size(test_size().unwrap_or(LogicalSize::new(1280.0, 820.0))).with_min_inner_size(LogicalSize::new(420.0, 360.0)))
         .with_background_color((0, 0, 0, 255))
         .with_icon(dioxus::desktop::icon_from_memory(include_bytes!("../assets/icon-256.png")).expect("icon"))
         .with_close_behaviour(if settings::get().close_to_tray { dioxus::desktop::WindowCloseBehaviour::WindowHides } else { dioxus::desktop::WindowCloseBehaviour::WindowCloses })
@@ -189,4 +190,11 @@ pub(crate) async fn image(encoded: &str) -> Option<(Vec<u8>, &'static str)> {
     let _ = tokio::fs::write(&file, &b).await;
     let c = ct(&b);
     Some((b, c))
+}
+
+/// PM_SIZE=WxH opens the window at that size (tests of narrow windows on a virtual display).
+fn test_size() -> Option<dioxus::desktop::LogicalSize<f64>> {
+    let v = std::env::var("PM_SIZE").ok()?;
+    let (w, h) = v.split_once('x')?;
+    Some(dioxus::desktop::LogicalSize::new(w.parse().ok()?, h.parse().ok()?))
 }

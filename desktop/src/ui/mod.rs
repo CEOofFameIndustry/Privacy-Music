@@ -57,10 +57,22 @@ fn start_route() -> Route {
     }
 }
 pub fn route() -> Route { STACK.read().last().cloned().unwrap_or(Route::Home) }
-pub fn go(r: Route) { if route() != r { STACK.write().push(r) } }
-pub fn back() { let mut s = STACK.write(); if s.len() > 1 { s.pop(); } }
+/// Pages left with "back", for "forward" (mouse side buttons, Alt+→).
+static FORWARD: GlobalSignal<Vec<Route>> = Signal::global(Vec::new);
+pub fn go(r: Route) { if route() != r { STACK.write().push(r); FORWARD.write().clear() } }
+pub fn back() { let mut s = STACK.write(); if s.len() > 1 { if let Some(r) = s.pop() { FORWARD.write().push(r) } } }
+pub fn forward() { let r = FORWARD.write().pop(); if let Some(r) = r { STACK.write().push(r) } }
 /// Top-level tab: resets the stack.
-pub fn tab(r: Route) { *STACK.write() = vec![r.clone()]; if r == Route::Search { *FOCUS_SEARCH.write() = true } }
+pub fn tab(r: Route) { *STACK.write() = vec![r.clone()]; FORWARD.write().clear(); if r == Route::Search { *FOCUS_SEARCH.write() = true } }
+/// Interface scale steps for Ctrl + / Ctrl − / Ctrl 0.
+fn zoom_step(dir: i32) {
+    const STEPS: [u32; 9] = [75, 80, 90, 100, 110, 125, 150, 175, 200];
+    let cur = SETTINGS.peek().ui_scale;
+    let i = STEPS.iter().position(|v| *v >= cur).unwrap_or(3) as i32;
+    let v = if dir == 0 { 100 } else { STEPS[(i + dir).clamp(0, STEPS.len() as i32 - 1) as usize] };
+    set(move |s| s.ui_scale = v);
+    toast(tr!("Масштаб інтерфейсу: {0}%", v));
+}
 pub fn current_tab() -> Route {
     match STACK.read().first().cloned().unwrap_or(Route::Home) { Route::Search | Route::Results(_) => Route::Search, Route::Library => Route::Library, _ => Route::Home }
 }
@@ -282,6 +294,17 @@ pub fn App() -> Element {
                 if e.key() == Key::Character(" ".into()) && !e.modifiers().ctrl() { player::space_pressed() }
                 if e.modifiers().ctrl() && e.key() == Key::Character("q".into()) { quit() }
                 if e.key() == Key::Escape { if *FULL.peek() { *FULL.write() = false } else if MENU.peek().is_some() { *MENU.write() = None } }
+                // Ctrl + / − / 0: interface scale (always reachable, even when a big scale hides the settings).
+                if e.modifiers().ctrl() {
+                    match e.key() { Key::Character(c) if c == "=" || c == "+" => zoom_step(1), Key::Character(c) if c == "-" || c == "_" => zoom_step(-1), Key::Character(c) if c == "0" => zoom_step(0), _ => {} }
+                }
+                if e.modifiers().alt() { match e.key() { Key::ArrowLeft => back(), Key::ArrowRight => forward(), _ => {} } }
+            },
+            // Mouse side buttons: back / forward between visited pages.
+            onmouseup: move |e: MouseEvent| match e.trigger_button() {
+                Some(dioxus::html::input_data::MouseButton::Fourth) => { if *FULL.peek() { *FULL.write() = false } else { back() } }
+                Some(dioxus::html::input_data::MouseButton::Fifth) => forward(),
+                _ => {}
             },
             components::Sidebar {}
             player::PlayerBar {}
@@ -312,6 +335,7 @@ pub fn App() -> Element {
             player::PlayerOverlay {}
             if MENU.read().is_some() { components::Menu {} }
             if ADD_TO.read().is_some() { components::AddToPlaylist {} }
+            if *components::NEW_PLAYLIST.read() { components::NewPlaylistDialog {} }
             if let Some(t) = TOAST.read().clone() { div { class: "toast", "{t}" } }
         }
     }

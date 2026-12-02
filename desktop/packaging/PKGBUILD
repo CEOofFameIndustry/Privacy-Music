@@ -1,6 +1,6 @@
 # Build and install from this repository:  cd desktop/packaging && makepkg -si
 pkgname=privacy-music
-pkgver=3.0.0
+pkgver=3.1.0
 pkgrel=1
 pkgdesc="Private YouTube Music client: no account, no tracking, local library (desktop)"
 arch=('x86_64' 'aarch64')

@@ -49,6 +49,8 @@ pub fn init(rt: tokio::runtime::Handle) {
                 Event::Error(msg) => {
                     // YouTube sometimes refuses a single request: try the same song once more before skipping it.
                     let cur = state().current().map(|s| s.id.clone());
+                    // A stream address resolved ahead may have expired: the retry asks yt-dlp again.
+                    if let Some(c) = &cur { forget_resolved(c) }
                     if cur.is_some() && *RETRIED.lock() != cur {
                         *RETRIED.lock() = cur;
                         let pos = shared().position_ms();
@@ -264,6 +266,71 @@ fn update_controls() {
 }
 
 // ---------- loading ----------
+// ---------- stream addresses resolved ahead (instant start) ----------
+// Asking YouTube for a song's stream address takes yt-dlp ~3 s (more on Windows). Done while the pointer rests on
+// a song (or the button is being pressed), the click then starts the sound at once. Addresses expire after a few
+// hours, so they are kept for 2 h and forgotten after any playback error.
+struct Resolved { url: String, size: u64, opus: bool, at: std::time::Instant }
+static RESOLVED: Lazy<Mutex<std::collections::HashMap<String, Resolved>>> = Lazy::new(Default::default);
+static RESOLVING: Lazy<Mutex<std::collections::HashSet<String>>> = Lazy::new(Default::default);
+
+fn resolved(id: &str) -> Option<(String, u64, bool)> {
+    let mut m = RESOLVED.lock();
+    match m.get(id) {
+        Some(r) if r.at.elapsed() < std::time::Duration::from_secs(7200) => Some((r.url.clone(), r.size, r.opus)),
+        Some(_) => { m.remove(id); None }
+        None => None,
+    }
+}
+fn forget_resolved(id: &str) { RESOLVED.lock().remove(id); }
+
+/// Starts resolving a song's stream address in the background (no-op if known, in progress, offline or a file).
+pub fn warm(id: &str) { warm_inner(id, false) }
+fn warm_inner(id: &str, now: bool) {
+    if id.is_empty() || id.starts_with("file:") || crate::settings::get().offline || resolved(id).is_some()
+        || crate::db::download_path(id).is_some() || cached_file(id).exists() { return }
+    {
+        let mut r = RESOLVING.lock();
+        // At most two speculative look-ups at a time; the song actually being played always gets one.
+        if r.contains(id) || (r.len() >= 2 && !now) { return }
+        r.insert(id.to_string());
+    }
+    let id = id.to_string();
+    let economy = crate::settings::get().economy;
+    spawn(async move {
+        let mut args = crate::audio::ytdlp_args(&id, economy);
+        args.splice(0..0, ["--simulate".to_string(), "--print".to_string(), "%(acodec)s %(filesize,filesize_approx)s %(url)s".to_string()]);
+        let out = crate::sys::tokio_command("yt-dlp").args(&args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().await;
+        if let Some(o) = out.ok().filter(|o| o.status.success()) {
+            let line = String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").to_string();
+            let mut it = line.splitn(3, ' ');
+            if let (Some(codec), Some(size), Some(url)) = (it.next(), it.next(), it.next()) {
+                let size = size.parse::<f64>().unwrap_or(0.0) as u64;
+                // Only an exact size works for the ranged reader (an estimate would cut the end or overrun).
+                if url.starts_with("https://") && size > 0 {
+                    RESOLVED.lock().insert(id.clone(), Resolved { url: url.to_string(), size, opus: codec.contains("opus"), at: std::time::Instant::now() });
+                }
+            }
+        }
+        RESOLVING.lock().remove(&id);
+    });
+}
+
+/// The stream address for `id`: known already, or resolved now. YouTube makes every new address wait out a few
+/// seconds (an "ad" pause) before it serves it; yt-dlp sleeps a fixed 5 s for that, while our reader asks again every
+/// 0.3 s and starts as soon as it is allowed (and an address resolved while the pointer rested on the song has
+/// usually waited it out already, so it starts at once).
+async fn resolved_soon(id: &str) -> Option<(String, u64, bool)> {
+    if let Some(r) = resolved(id) { return Some(r) }
+    warm_inner(id, true);
+    for _ in 0..400 { // up to 12 s
+        if let Some(r) = resolved(id) { return Some(r) }
+        if !RESOLVING.lock().contains(id) { return None }
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+    }
+    None
+}
+
 fn cached_file(id: &str) -> std::path::PathBuf { crate::settings::cache_dir().join("audio").join(format!("{id}.audio")) }
 
 async fn load(start_ms: u64) {
@@ -285,7 +352,10 @@ async fn load(start_ms: u64) {
                 STATE.send_modify(|s| { s.error = Some(crate::tr!("Офлайн-режим: мережу вимкнено в налаштуваннях приватності")); s.playing = false });
                 return;
             }
-            Source::YtDlp { video_id: song.id.clone(), economy: crate::settings::get().economy, cache_to: Some(cached_file(&song.id)) }
+            match resolved_soon(&song.id).await {
+                Some((url, size, opus)) => Source::Remote { url, size, opus, cache_to: Some(cached_file(&song.id)) },
+                None => Source::YtDlp { video_id: song.id.clone(), economy: crate::settings::get().economy, cache_to: Some(cached_file(&song.id)) },
+            }
         };
     if GEN.load(SeqCst) != gen { return } // the user already moved on
     let _ = engine().tx.send(Cmd::Load(source, start_ms));
@@ -325,6 +395,7 @@ async fn next_inner(_after_error: bool) {
 // ---------- public controls (callable from the UI thread) ----------
 pub fn play_queue(songs: Vec<Song>, start: usize, title: Option<String>, shuffled: bool) {
     if songs.is_empty() { return }
+    crate::audio::timing("click");
     let mut songs = songs;
     let mut start = start.min(songs.len() - 1);
     *ORIGINAL.lock() = None;
@@ -413,7 +484,12 @@ pub fn previous() {
     STATE.send_modify(|s| s.index -= 1);
     spawn(load(0));
 }
-pub fn seek(ms: u64) { let _ = engine().tx.send(Cmd::Seek(ms)); update_controls() }
+pub fn seek(ms: u64) {
+    let _ = engine().tx.send(Cmd::Seek(ms));
+    // A seek during a blend drops the half-started next song: let the preloader hand it over again.
+    *PRELOADED.lock() = None;
+    update_controls()
+}
 /// The user picked another output device in Settings ("" = follow the system).
 pub fn set_output(name: String) { crate::settings::update(|s| s.audio_device = name); let _ = engine().tx.send(Cmd::Device); }
 pub fn set_volume(v: f32) { shared().set_volume(v); crate::settings::update(|s| s.volume = v) }

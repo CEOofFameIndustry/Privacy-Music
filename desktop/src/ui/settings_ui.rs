@@ -46,7 +46,7 @@ pub fn Settings() -> Element {
     let s = SETTINGS.read().clone();
     let mut confirm = use_signal(|| None::<&'static str>);
     let mut sec = use_signal(|| "general");
-    let sections = [("general", "settings", tr!("Загальні")), ("home", "home", tr!("Головна сторінка")), ("playback", "play_arrow", tr!("Відтворення")), ("devices", "devices", tr!("Пристрої поруч")), ("content", "language", tr!("Вміст")),
+    let sections = [("general", "settings", tr!("Загальні")), ("home", "home", tr!("Головна сторінка")), ("playback", "play_arrow", tr!("Відтворення")), ("downloads", "download", tr!("Завантаження")), ("devices", "devices", tr!("Пристрої поруч")), ("content", "language", tr!("Вміст")),
         ("privacy", "shield", tr!("Приватність")), ("stats", "bar_chart", tr!("Статистика")), ("data", "storage", tr!("Дані")),
         ("support", "volunteer_activism", tr!("Підтримка")), ("about", "info", tr!("Про застосунок"))];
     // Opened from elsewhere at a given section (e.g. the devices pop-up).
@@ -106,6 +106,8 @@ pub fn Settings() -> Element {
                                     }
                                 }
                                 OutputDevice {}
+                                Toggle { icon: "volume_up", title: tr!("Підсилення гучності до 150%"), sub: Some(tr!("Для тихих записів і слабких динаміків. Обмежувач не дає звуку хрипіти")), on: s.volume_boost,
+                                    onchange: move |v| { set(|s| { s.volume_boost = v; if !v && s.volume > 1.0 { s.volume = 1.0 } }); playback::set_volume(crate::settings::get().volume) } }
                                 Toggle { icon: "tune", title: tr!("Еквалайзер"), sub: Some(tr!("Налаштування смуг — кнопкою еквалайзера біля гучності")), on: s.eq_on, onchange: move |v| { set(|s| s.eq_on = v); playback::apply_eq() } }
                                 Toggle { icon: "data_saver_on", title: tr!("Економна якість"), sub: Some(tr!("Менший бітрейт, щоб заощадити трафік")), on: s.economy, onchange: move |v| set(|s| s.economy = v) }
                                 Toggle { icon: "queue_music", title: tr!("Пам'ятати чергу"), sub: Some(tr!("Зберігати поточну чергу на пристрої між запусками")), on: s.persist_queue, onchange: move |v| { set(|s| s.persist_queue = v); if !v { playback::forget_queue_file() } } }
@@ -114,6 +116,10 @@ pub fn Settings() -> Element {
                                     Toggle { icon: "format_quote", title: tr!("Поступове заповнення тексту"), sub: Some(tr!("Увімкнено: рядок заповнюється так, як його співають. Вимкнено: рядок підсвічується цілком")), on: s.lyrics_flow, onchange: move |v| set(|s| s.lyrics_flow = v) }
                                 }
                             }
+                        },
+                        "downloads" => rsx! {
+                            h2 { {tr!("Завантаження")} }
+                            DownloadSettings {}
                         },
                         "devices" => rsx! {
                             h2 { {tr!("Пристрої поруч")} }
@@ -153,7 +159,7 @@ pub fn Settings() -> Element {
                         "data" => rsx! {
                             h2 { {tr!("Дані")} }
                             div { class: "group",
-                                Link { icon: "upload_file", title: tr!("Імпорт"), sub: Some(tr!("Telegram, посилання, таблиця CSV, резервна копія")), onclick: move |_| go(Route::Import) }
+                                Link { icon: "upload_file", title: tr!("Імпорт"), sub: Some(tr!("Telegram, посилання, таблиця CSV, резервна копія; перенесення на інший комп'ютер")), onclick: move |_| go(Route::Import) }
                                 Link { icon: "cleaning_services", title: tr!("Очистити кеш"), sub: Some(tr!("Аудіо й обкладинки, які зберігалися для швидкого відтворення")), onclick: move |_| {
                                     let _ = std::fs::remove_dir_all(crate::settings::cache_dir().join("audio")); let _ = std::fs::remove_dir_all(crate::settings::cache_dir().join("img")); toast(tr!("Кеш очищено")) } }
                                 Link { icon: "delete_forever", title: tr!("Стерти всі дані"), sub: Some(tr!("Медіатека, історія, плейлисти, завантаження, кеш і акаунт")), onclick: move |_| confirm.set(Some("wipe")) }
@@ -163,7 +169,7 @@ pub fn Settings() -> Element {
                             h2 { {tr!("Підтримка")} }
                             div { class: "group",
                                 Link { icon: "volunteer_activism", title: tr!("Підтримати автора"), sub: None, onclick: move |_| go(Route::Support) }
-                                Link { icon: "bug_report", title: tr!("Повідомити про помилку"), sub: Some(tr!("Або запропонувати ідею")), onclick: move |_| mail(&tr!("Повідомлення про помилку")) }
+                                Link { icon: "bug_report", title: tr!("Повідомити про помилку"), sub: Some(tr!("Або запропонувати ідею")), onclick: move |_| confirm.set(Some("report")) }
                             }
                         },
                         _ => rsx! {
@@ -177,7 +183,8 @@ pub fn Settings() -> Element {
                 }
             }
         }
-        if let Some(c) = *confirm.read() {
+        if *confirm.read() == Some("report") { ReportDialog { onclose: move |_| confirm.set(None) } }
+        else if let Some(c) = *confirm.read() {
             div { class: "scrim dim", onclick: move |_| confirm.set(None) }
             div { class: "dialog",
                 if c == "max" {
@@ -199,6 +206,47 @@ pub fn Settings() -> Element {
                             confirm.set(None); toast(tr!("Усі дані стерто"))
                         }, {tr!("Стерти")} }
                     }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn DownloadSettings() -> Element {
+    let _ = LIBV.read();
+    let s = SETTINGS.read().clone();
+    let dir = crate::settings::download_dir();
+    let dir_s = dir.display().to_string();
+    // Only songs downloaded here: the user's own imported files are never counted or deleted.
+    let count = db::downloads().iter().filter(|x| !x.id.starts_with("file:")).count();
+    let used = super::dl::used_bytes();
+    let mut confirm = use_signal(|| false);
+    let active = super::dl::DOWNLOADS.read().len();
+    rsx! {
+        div { class: "group",
+            div { class: "set-row", Ic { name: "folder_open" }
+                div { class: "grow", div { {tr!("Папка для завантажень")} } div { class: "dim small ellipsis", title: "{dir_s}", "{dir_s}" } }
+                button { class: "btn small", onclick: move |_| { let d = dir.clone(); let _ = std::fs::create_dir_all(&d); crate::sys::open_url(&d.display().to_string()) }, {tr!("Відкрити")} }
+                button { class: "btn small", onclick: move |_| { spawn(async move {
+                    if let Some(f) = rfd::AsyncFileDialog::new().set_title(tr!("Папка для завантажень")).pick_folder().await {
+                        let p = f.path().display().to_string(); set(move |s| s.dl_dir = p); toast(tr!("Нові пісні завантажуватимуться сюди"))
+                    } }); }, {tr!("Змінити")} }
+                if !s.dl_dir.is_empty() { button { class: "btn small", title: tr!("Повернути стандартну папку"), onclick: move |_| set(|s| s.dl_dir.clear()), Icon { name: "history", size: 18 } } }
+            }
+            Toggle { icon: "data_saver_on", title: tr!("Менші файли"), sub: Some(tr!("Нижчий бітрейт: пісня займає приблизно вдвічі менше місця")), on: s.dl_economy, onchange: move |v| set(|s| s.dl_economy = v) }
+            Link { icon: "download_done", title: tr!("Завантажені пісні"), sub: Some(if active > 0 { tr!("{0} пісень • {1} МБ • зараз завантажується: {2}", count, used / 1_000_000, active) } else { tr!("{0} пісень • {1} МБ", count, used / 1_000_000) }), onclick: move |_| go(Route::Downloads) }
+            if count > 0 { Link { icon: "delete_sweep", title: tr!("Видалити всі завантаження"), sub: Some(tr!("Файли буде стерто з диска, пісні залишаться в медіатеці")), onclick: move |_| confirm.set(true) } }
+        }
+        p { class: "dim small", {tr!("Уже завантажені пісні залишаються там, де були; у нову папку потраплять наступні.")} }
+        if *confirm.read() {
+            div { class: "scrim dim", onclick: move |_| confirm.set(false) }
+            div { class: "dialog",
+                h3 { {tr!("Видалити всі завантаження?")} }
+                p { {tr!("Буде стерто {0} файлів ({1} МБ). Пісні залишаться в медіатеці й гратимуть з інтернету.", count, used / 1_000_000)} }
+                div { class: "pills",
+                    button { class: "btn", onclick: move |_| confirm.set(false), {tr!("Скасувати")} }
+                    button { class: "btn danger", onclick: move |_| { for x in db::downloads() { if !x.id.starts_with("file:") { db::remove_download(&x.id) } } confirm.set(false); toast(tr!("Завантаження видалено")) }, {tr!("Видалити")} }
                 }
             }
         }
@@ -237,9 +285,34 @@ fn HomeBlocks() -> Element {
     }
 }
 
+pub const RELEASES: &str = "https://github.com/CEOofFameIndustry/Privacy-Music/releases";
+const REPORT_TO: &str = "2secondary2surfaced@protonmail.com";
+/// What a bug report starts with: the version and system, nothing personal.
+fn report_template() -> String {
+    format!("Privacy Music {} · {} {}\n\n{}\n\n{}\n\n{}\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH,
+        tr!("Що сталося:"), tr!("Що ви робили перед цим:"), tr!("Що мало статися:"))
+}
 fn mail(subject: &str) {
-    let url = format!("mailto:2secondary2surfaced@protonmail.com?subject={}", urlencoding::encode(&format!("Privacy Music desktop: {subject}")));
+    let url = format!("mailto:{REPORT_TO}?subject={}&body={}", urlencoding::encode(&format!("Privacy Music desktop: {subject}")), urlencoding::encode(&report_template()));
     crate::sys::open_url(&url);
+}
+
+/// Bug report: works without a mail app too (address and a ready text to copy).
+#[component]
+fn ReportDialog(onclose: EventHandler<()>) -> Element {
+    rsx! {
+        div { class: "scrim dim", onclick: move |_| onclose.call(()) }
+        div { class: "dialog",
+            h3 { {tr!("Повідомити про помилку")} }
+            p { {tr!("Напишіть на адресу нижче з будь-якої пошти. Скріншот дуже допомагає. Нічого не надсилається автоматично.")} }
+            p { class: "key-show", "{REPORT_TO}" }
+            div { class: "pills",
+                button { class: "btn", onclick: move |_| { copy(REPORT_TO); toast(tr!("Адресу скопійовано")) }, Icon { name: "content_copy" } {tr!("Копіювати адресу")} }
+                button { class: "btn", onclick: move |_| { copy(&report_template()); toast(tr!("Шаблон звіту скопійовано")) }, Icon { name: "edit" } {tr!("Копіювати шаблон")} }
+                button { class: "btn accent", onclick: move |_| { mail(&tr!("Повідомлення про помилку")); onclose.call(()) }, Icon { name: "mail" } {tr!("Відкрити пошту")} }
+            }
+        }
+    }
 }
 
 #[component]
@@ -463,7 +536,8 @@ fn TransferPanel() -> Element {
     rsx! {
         div {
             div { class: "card-note",
-                b { {tr!("Перенести дані з телефона")} }
+                b { {tr!("Перенести дані з телефона або іншого комп'ютера")} }
+                p { {tr!("З іншого комп'ютера: там відкрийте Налаштування → Дані → Імпорт → «З резервної копії» і натисніть «Створити резервну копію».")} }
                 p { {tr!("1. На телефоні: Налаштування → Резервні копії → «Зашифрована резервна копія». Створіть копію й збережіть файл .pmbackup туди, звідки його можна взяти на комп'ютері (Proton Drive, Google Drive, кабель).")} }
                 p { {tr!("2. Тут виберіть цей файл і введіть ключ відновлення з телефона (52 символи). Розшифрування відбувається лише на цьому комп'ютері.")} }
                 p { class: "dim", {tr!("Перенесуться медіатека, плейлисти, лайки, збережені альбоми й виконавці, історія, статистика, закріплене й налаштування приватності. Поточна медіатека на комп'ютері буде замінена. Пісні з файлів телефона не переносяться.")} }
@@ -486,14 +560,56 @@ fn TransferPanel() -> Element {
                 None => rsx! {},
             }
         }
+        ExportPanel {}
         if *confirm.read() {
             div { class: "scrim dim", onclick: move |_| confirm.set(false) }
             div { class: "dialog",
                 h3 { {tr!("Замінити медіатеку на комп'ютері?")} }
-                p { {tr!("Медіатека, історія й статистика на цьому комп'ютері будуть замінені даними з телефона.")} }
+                p { {tr!("Медіатека, історія й статистика на цьому комп'ютері будуть замінені даними з резервної копії.")} }
                 div { class: "pills",
                     button { class: "btn", onclick: move |_| confirm.set(false), {tr!("Скасувати")} }
                     button { class: "btn accent", onclick: move |_| { confirm.set(false); run() }, {tr!("Перенести")} }
+                }
+            }
+        }
+    }
+}
+
+/// This computer's library as an encrypted backup, for another computer (Windows ↔ Linux) or the phone.
+#[component]
+fn ExportPanel() -> Element {
+    let mut key = use_signal(|| None::<(String, String)>);
+    let mut err = use_signal(|| None::<String>);
+    let mut busy = use_signal(|| false);
+    let export = move |_| { spawn(async move {
+        let stamp = chrono::Local::now().format("%Y-%m-%d_%H%M").to_string();
+        let Some(f) = rfd::AsyncFileDialog::new().set_file_name(format!("privacymusic-{stamp}.pmbackup")).add_filter("Privacy Music backup", &["pmbackup"]).save_file().await else { return };
+        let path = f.path().to_path_buf();
+        busy.set(true);
+        let r = bg(async move { let (bytes, k) = crate::backup::create().map_err(|e| e.to_string())?; tokio::fs::write(&path, bytes).await.map_err(|e| e.to_string())?; Ok::<_, String>((k, path.display().to_string())) }).await;
+        busy.set(false);
+        match r { Ok(x) => { err.set(None); key.set(Some(x)) } Err(e) => err.set(Some(e)) }
+    }); };
+    rsx! {
+        div { class: "card-note",
+            b { {tr!("Перенести дані з цього комп'ютера")} }
+            p { {tr!("Створює зашифровану резервну копію: медіатека, лайки, плейлисти, збережені альбоми й виконавці, історія, статистика й налаштування приватності. Її відкриває інший комп'ютер (Windows чи Linux) і телефон.")} }
+            p { class: "dim", {tr!("Самі музичні файли (імпортовані з Telegram чи з диска) у копію не входять: скопіюйте їх окремо. Пісні з них залишаться в плейлистах і лайках і гратимуть, щойно файли будуть на тому самому місці.")} }
+            div { class: "pills",
+                button { class: "btn accent", disabled: *busy.read(), onclick: export, if *busy.read() { span { class: "spinner" } } else { Icon { name: "backup" } } {tr!("Створити резервну копію")} }
+            }
+        }
+        if let Some(e) = err.read().clone() { ErrorNote { err: e } }
+        if let Some((k, path)) = key.read().clone() {
+            div { class: "scrim dim" }
+            div { class: "dialog",
+                h3 { {tr!("Ключ відновлення")} }
+                p { {tr!("Без цього ключа копію не відкрити. Він показується лише зараз: збережіть його в менеджері паролів або запишіть.")} }
+                p { class: "key-show", "{k}" }
+                p { class: "dim small", {tr!("Файл: {0}", path)} }
+                div { class: "pills",
+                    { let k2 = k.clone(); rsx! { button { class: "btn", onclick: move |_| { copy(&k2); toast(tr!("Ключ скопійовано")) }, Icon { name: "content_copy" } {tr!("Копіювати")} } } }
+                    button { class: "btn accent", onclick: move |_| key.set(None), {tr!("Ключ збережено")} }
                 }
             }
         }
@@ -647,6 +763,8 @@ fn DevicesSettings() -> Element {
                         div { class: "pair-box",
                             div { {tr!("На телефоні відкрийте Налаштування → Пристрої поруч → «Під'єднати комп'ютер» і виберіть «{0}».", crate::link::device_name())} }
                             div { class: "dim small", {tr!("Обидва пристрої мають бути в одній мережі Wi‑Fi. Очікування до 3 хвилин.")} }
+                            div { class: "dim small", {tr!("На телефоні ще немає Privacy Music? Встановіть застосунок для Android зі сторінки випусків: ")}
+                                span { class: "link", onclick: move |_| crate::sys::open_url(RELEASES), "{RELEASES}" } }
                             if let Some(ip) = crate::link::local_address() { div { class: "dim small", {tr!("Якщо комп'ютера немає в списку, введіть на телефоні його адресу: {0}", ip)} } }
                             button { class: "btn", onclick: move |_| crate::link::cancel_pairing(), {tr!("Скасувати")} }
                         }
@@ -686,18 +804,20 @@ fn DevicesSettings() -> Element {
 /// Where the sound goes: the system default (follows headphones being plugged in / out) or a fixed device.
 #[component]
 fn OutputDevice() -> Element {
-    let cur = SETTINGS.read().audio_device.clone();
-    let list = use_resource(|| async { bg(async { tokio::task::spawn_blocking(crate::audio::output_devices).await.unwrap_or_default() }).await });
+    let _ = SETTINGS.read();
+    let cur = crate::outputs::current();
+    let list = use_resource(|| async { bg(async { tokio::task::spawn_blocking(crate::outputs::list).await.unwrap_or_default() }).await });
     let in_use = playback::shared().device.lock().clone();
     let devices = list.read().clone().unwrap_or_default();
+    let cur_name = devices.iter().find(|d| d.id == cur).map(|d| d.name.clone()).unwrap_or_else(|| if cfg!(target_os = "linux") { cur.clone() } else { in_use.clone() });
     rsx! {
         label { class: "set-row", Ic { name: "speaker" }
             div { class: "grow", div { {tr!("Пристрій виводу звуку")} }
-                div { class: "dim small", if cur.is_empty() { {tr!("Як у системі: під'єднані навушники вмикаються одразу, а після від'єднання звук повертається на динаміки")} } else { {tr!("Зараз грає: {0}", in_use)} } } }
-            select { onchange: move |e| playback::set_output(e.value()),
+                div { class: "dim small", if cur.is_empty() { {tr!("Як у системі: під'єднані навушники вмикаються одразу, а після від'єднання звук повертається на динаміки")} } else { {tr!("Зараз грає: {0}", cur_name)} } } }
+            select { onchange: move |e| { let v = e.value(); spawn(async move { bg(async move { tokio::task::spawn_blocking(move || crate::outputs::choose(v)).await.ok() }).await; *SETTINGS.write() = crate::settings::get(); }); },
                 option { value: "", selected: cur.is_empty(), {tr!("Як у системі")} }
-                for d in devices.iter() { option { value: "{d}", selected: *d == cur, "{d}" } }
-                if !cur.is_empty() && !devices.contains(&cur) { option { value: "{cur}", selected: true, {tr!("{0} (не під'єднано)", cur)} } }
+                for d in devices.iter() { option { value: "{d.id}", selected: d.id == cur, if d.card.is_empty() { "{d.name}" } else { "{d.name} · {d.card}" } } }
+                if !cur.is_empty() && !devices.iter().any(|d| d.id == cur) { option { value: "{cur}", selected: true, {tr!("{0} (не під'єднано)", cur)} } }
             }
         }
     }

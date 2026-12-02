@@ -1,5 +1,12 @@
 // Small page helpers: styled tooltips for every [title], and smooth movement of reordered rows.
 (() => {
+    // Space in a text field types a space; it must not reach the app's play / pause shortcut.
+    window.addEventListener('keydown', e => {
+        const t = e.target;
+        if (e.key === ' ' && t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) && !/^(checkbox|range|radio|button)$/.test(t.type || '')) e.stopPropagation();
+    }, true);
+    // Side mouse buttons must not trigger the web view's own (empty) history.
+    window.addEventListener('mouseup', e => { if (e.button === 3 || e.button === 4) e.preventDefault(); }, true);
     // ---------- tooltips ----------
     // The native tooltip is slow, plain and sometimes off-screen. Every element with a title gets a styled one
     // instead (the title moves to data-tip so the system one never shows on top).
@@ -31,6 +38,8 @@
         if (!el) return;
         const text = el.getAttribute('title') || el.dataset.tip;
         if (!text) return;
+        // Labels shown next to their icon need no tooltip; only the folded (narrow) sidebar does.
+        if (el.dataset.tipNarrow !== undefined && matchMedia('(min-width: 981px)').matches) { if (el.hasAttribute('title')) { el.dataset.tip = text; el.removeAttribute('title'); } return; }
         if (el.hasAttribute('title')) { el.dataset.tip = text; el.removeAttribute('title'); }
         cur = el;
         // Quick for icon buttons, a bit slower for long explanations.
