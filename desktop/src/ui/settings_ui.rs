@@ -416,7 +416,7 @@ pub fn Stats() -> Element {
 // ---------- appearance ----------
 const BG: &[(u32, &str)] = &[(0x000000, "AMOLED"), (0x121212, "Graphite"), (0x0b1020, "Midnight"), (0x0c1a12, "Forest"), (0x1a0c12, "Wine"), (0x140c24, "Violet"),
     (0xffffff, "White"), (0xf2f2f7, "Light grey"), (0xfbf6ee, "Warm")];
-const ACCENT: &[u32] = &[0xfa2d48, 0xff375f, 0xff9f0a, 0xffd60a, 0x30d158, 0x40c8e0, 0x0a84ff, 0x5e5ce6, 0xbf5af2, 0xa2845e, 0xffffff];
+const ACCENT: &[u32] = &[0x1ed760, 0xfa2d48, 0xff375f, 0xff9f0a, 0xffd60a, 0x30d158, 0x40c8e0, 0x0a84ff, 0x5e5ce6, 0xbf5af2, 0xa2845e, 0xffffff];
 
 #[component]
 pub fn Appearance() -> Element {

@@ -918,5 +918,11 @@
  "ph": "Zapisane albumy, playlisty i wykonawcy",
  "pi": "Pliki audio nie wchodzą w skład kopii. Przenieś je osobno przez aplikację Pliki i dodaj przyciskiem „Dodaj muzykę” w bibliotece.",
  "pj": "Utwory z plików telefonu: {0}",
- "pk": "Utwory z YouTube Music pojawią się, gdy aplikacja będzie miała katalog (w kolejnych wersjach)."
+ "pk": "Utwory z YouTube Music pojawią się, gdy aplikacja będzie miała katalog (w kolejnych wersjach).",
+ "pl": "Dalej",
+ "pm": "Czego chcesz posłuchać?",
+ "pn": "Playlista • {0} utworów",
+ "po": "Ostatnio słuchane",
+ "pp": "Playlista",
+ "pq": "Album • {0}"
 }

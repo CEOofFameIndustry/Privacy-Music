@@ -500,6 +500,8 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
     // Ring frame index where the next song starts being heard (then the UI moves on).
     let mut marker: Option<u64> = None;
     let mut first_sound = false;
+    // Where the next song's own clock starts when it becomes the one heard (ms of skipped leading silence).
+    let mut next_start_ms: u64 = 0;
     loop {
         // Once a second (or at once after an error / a new choice): follow the output device.
         if sh.dead.load(Relaxed) || checked.elapsed() > Duration::from_millis(1500) {
@@ -527,7 +529,9 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
         if let Some(m) = marker {
             if sh.frames.load(Relaxed) >= m {
                 sh.frames.fetch_sub(m, Relaxed); pushed -= m; marker = None;
-                sh.base_ms.store(0, Relaxed);
+                // The new song is heard from where its music begins (leading silence skipped by the blend):
+                // its clock (and so the lyrics) starts there too, not at 0.
+                sh.base_ms.store(next_start_ms, Relaxed); next_start_ms = 0;
                 let _ = events.send(Event::Advanced);
             }
         }
@@ -579,7 +583,7 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
                 if *fade_ms > 0 && end_ms > *fade_ms && cur_ms + fade_ms >= end_ms {
                     let (src, _, fade_ms) = preload.take().unwrap();
                     if let Ok(next) = open(src) {
-                        fade = Some(Fade { next, len: fade_ms * fpms / 1000, done: 0, buf: VecDeque::new(), next_dec: 0, next_eof: false, quiet: 0, lead_in: true, attack: 0 });
+                        fade = Some(Fade { next, len: fade_ms * fpms / 1000, done: 0, buf: VecDeque::new(), next_dec: 0, next_eof: false, quiet: 0, lead_in: true, attack: 0, dropped: 0 }); next_start_ms = 0;
                         marker = Some(pushed);
                     }
                 }
@@ -594,6 +598,7 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
                 let out = match fade.as_mut() {
                     Some(f) => {
                         f.fill(pcm.len(), out_rate, &mut scratch);
+                        next_start_ms = f.dropped * 1000 / fpms;
                         let mut out = Vec::with_capacity(pcm.len());
                         for fr in pcm.chunks(2) {
                             // Two streams mixed sample by sample. The old song leaves on an equal-power (cosine) curve over
@@ -640,7 +645,7 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
         // The current song is over (or fully blended out): continue with the next one, if it is ready.
         if fade.is_none() {
             if let Some((src, _, _)) = preload.take() {
-                if let Ok(next) = open(src) { fade = Some(Fade { next, len: 0, done: 0, buf: VecDeque::new(), next_dec: 0, next_eof: false, quiet: 0, lead_in: false, attack: 0 }); marker = Some(pushed) }
+                if let Ok(next) = open(src) { fade = Some(Fade { next, len: 0, done: 0, buf: VecDeque::new(), next_dec: 0, next_eof: false, quiet: 0, lead_in: false, attack: 0, dropped: 0 }); marker = Some(pushed); next_start_ms = 0 }
             }
         }
         match fade.take() {
@@ -684,7 +689,9 @@ struct Fade { next: Track, len: u64, done: u64, buf: VecDeque<f32>, next_dec: u6
     /// Still dropping the new song's leading silence (only for a blend: a gapless join keeps every sample).
     lead_in: bool,
     /// Frames of the new song mixed in so far (its short fade-in).
-    attack: u64 }
+    attack: u64,
+    /// Frames of leading silence dropped from the new song: its clock starts that far in.
+    dropped: u64 }
 impl Fade {
     fn fill(&mut self, need: usize, out_rate: u32, scratch: &mut Vec<f32>) {
         while self.buf.len() < need && !self.next_eof {
@@ -696,8 +703,8 @@ impl Fade {
                         // Skip up to 4 s of silence at the start, so the blend meets the music, not an empty intro.
                         let first = p.chunks(2).position(|f| f[0].abs().max(f[1].abs()) >= SILENCE);
                         match first {
-                            Some(i) => { p.drain(..i * 2); self.lead_in = false }
-                            None => { p.clear(); if self.next_dec > out_rate as u64 * 4 { self.lead_in = false } }
+                            Some(i) => { p.drain(..i * 2); self.dropped += i as u64; self.lead_in = false }
+                            None => { self.dropped += (p.len() / 2) as u64; p.clear(); if self.next_dec > out_rate as u64 * 4 { self.lead_in = false } }
                         }
                     }
                     self.buf.extend(p)

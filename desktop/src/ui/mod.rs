@@ -61,6 +61,7 @@ pub fn route() -> Route { STACK.read().last().cloned().unwrap_or(Route::Home) }
 static FORWARD: GlobalSignal<Vec<Route>> = Signal::global(Vec::new);
 pub fn go(r: Route) { if route() != r { STACK.write().push(r); FORWARD.write().clear() } }
 pub fn back() { let mut s = STACK.write(); if s.len() > 1 { if let Some(r) = s.pop() { FORWARD.write().push(r) } } }
+pub fn has_forward() -> bool { !FORWARD.read().is_empty() }
 pub fn forward() { let r = FORWARD.write().pop(); if let Some(r) = r { STACK.write().push(r) } }
 /// Top-level tab: resets the stack.
 pub fn tab(r: Route) { *STACK.write() = vec![r.clone()]; FORWARD.write().clear(); if r == Route::Search { *FOCUS_SEARCH.write() = true } }
@@ -313,6 +314,7 @@ pub fn App() -> Element {
                 Some(dioxus::html::input_data::MouseButton::Fifth) => forward(),
                 _ => {}
             },
+            components::TopNav {}
             components::Sidebar {}
             player::PlayerBar {}
             main { class: "content",

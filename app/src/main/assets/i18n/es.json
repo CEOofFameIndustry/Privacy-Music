@@ -918,5 +918,11 @@
  "ph": "Álbumes, listas y artistas guardados",
  "pi": "Los archivos de audio no se incluyen en la copia. Muévelos por separado con la app Archivos y añádelos con «Añadir música» en la biblioteca.",
  "pj": "Canciones de archivos del teléfono: {0}",
- "pk": "Las canciones de YouTube Music aparecerán cuando la app tenga el catálogo (en próximas versiones)."
+ "pk": "Las canciones de YouTube Music aparecerán cuando la app tenga el catálogo (en próximas versiones).",
+ "pl": "Adelante",
+ "pm": "¿Qué quieres escuchar?",
+ "pn": "Lista • {0} canciones",
+ "po": "Escuchado recientemente",
+ "pp": "Lista",
+ "pq": "Álbum • {0}"
 }

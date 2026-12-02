@@ -85,7 +85,7 @@ pub fn PlayerBar() -> Element {
                                     }
                                 }
                             }
-                            button { class: if liked { "icon-btn on" } else { "icon-btn dimmed" }, title: tr!("Подобається"), onclick: move |e| { e.stop_propagation(); db::set_liked(&s2, !liked) }, Icon { name: "favorite", fill: liked, size: 24 } }
+                            button { class: if liked { "icon-btn on" } else { "icon-btn dimmed" }, title: tr!("Подобається"), onclick: move |e| { e.stop_propagation(); db::set_liked(&s2, !liked) }, Icon { name: if liked { "check_circle" } else { "add_circle" }, fill: liked, size: 22 } }
                         }
                     }
                 }

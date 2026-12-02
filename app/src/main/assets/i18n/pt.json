@@ -918,5 +918,11 @@
  "ph": "Álbuns, playlists e artistas salvos",
  "pi": "Os arquivos de áudio não fazem parte do backup. Transfira-os separadamente pelo app Arquivos e adicione-os com “Adicionar música” na biblioteca.",
  "pj": "Músicas de arquivos do celular: {0}",
- "pk": "As músicas do YouTube Music vão aparecer quando o app tiver o catálogo (nas próximas versões)."
+ "pk": "As músicas do YouTube Music vão aparecer quando o app tiver o catálogo (nas próximas versões).",
+ "pl": "Avançar",
+ "pm": "O que você quer ouvir?",
+ "pn": "Playlist • {0} músicas",
+ "po": "Tocadas recentemente",
+ "pp": "Playlist",
+ "pq": "Álbum • {0}"
 }

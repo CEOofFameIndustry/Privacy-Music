@@ -918,5 +918,11 @@
  "ph": "Gespeicherte Alben, Playlists und Künstler",
  "pi": "Audiodateien sind nicht Teil der Sicherung. Übertrage sie separat mit der Dateien-App und füge sie in der Mediathek mit „Musik hinzufügen“ hinzu.",
  "pj": "Songs aus Dateien auf dem Telefon: {0}",
- "pk": "Songs aus YouTube Music erscheinen, sobald die App den Katalog hat (in späteren Versionen)."
+ "pk": "Songs aus YouTube Music erscheinen, sobald die App den Katalog hat (in späteren Versionen).",
+ "pl": "Vorwärts",
+ "pm": "Was möchtest du hören?",
+ "pn": "Playlist • {0} Titel",
+ "po": "Zuletzt gehört",
+ "pp": "Playlist",
+ "pq": "Album • {0}"
 }

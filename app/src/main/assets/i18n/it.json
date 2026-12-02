@@ -918,5 +918,11 @@
  "ph": "Album, playlist e artisti salvati",
  "pi": "I file audio non fanno parte del backup. Spostali separatamente con l'app File e aggiungili con «Aggiungi musica» nella libreria.",
  "pj": "Brani da file del telefono: {0}",
- "pk": "I brani di YouTube Music compariranno quando l'app avrà il catalogo (nelle prossime versioni)."
+ "pk": "I brani di YouTube Music compariranno quando l'app avrà il catalogo (nelle prossime versioni).",
+ "pl": "Avanti",
+ "pm": "Cosa vuoi ascoltare?",
+ "pn": "Playlist • {0} brani",
+ "po": "Ascoltati di recente",
+ "pp": "Playlist",
+ "pq": "Album • {0}"
 }

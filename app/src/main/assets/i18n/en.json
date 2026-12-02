@@ -918,5 +918,11 @@
  "ph": "Saved albums, playlists and artists",
  "pi": "Audio files are not part of a backup. Move them separately with the Files app and add them with “Add music” in the library.",
  "pj": "Songs from files on the phone: {0}",
- "pk": "Songs from YouTube Music will appear once the app has the catalogue (in later versions)."
+ "pk": "Songs from YouTube Music will appear once the app has the catalogue (in later versions).",
+ "pl": "Forward",
+ "pm": "What do you want to play?",
+ "pn": "Playlist • {0} songs",
+ "po": "Recently played",
+ "pp": "Playlist",
+ "pq": "Album • {0}"
 }

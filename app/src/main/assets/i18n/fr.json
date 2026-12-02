@@ -918,5 +918,11 @@
  "ph": "Albums, playlists et artistes enregistrés",
  "pi": "Les fichiers audio ne font pas partie de la sauvegarde. Transférez-les séparément avec l'app Fichiers et ajoutez-les avec « Ajouter de la musique » dans la bibliothèque.",
  "pj": "Morceaux issus de fichiers du téléphone : {0}",
- "pk": "Les morceaux de YouTube Music apparaîtront quand l'app aura le catalogue (dans les prochaines versions)."
+ "pk": "Les morceaux de YouTube Music apparaîtront quand l'app aura le catalogue (dans les prochaines versions).",
+ "pl": "Suivant",
+ "pm": "Que voulez-vous écouter ?",
+ "pn": "Playlist • {0} titres",
+ "po": "Écoutés récemment",
+ "pp": "Playlist",
+ "pq": "Album • {0}"
 }

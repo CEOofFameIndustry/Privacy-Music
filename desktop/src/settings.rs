@@ -114,7 +114,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            ui_language: "system".into(), ui_style: "ytm".into(), theme_bg: 0x000000, theme_accent: 0xfa2d48,
+            ui_language: "system".into(), ui_style: "ytm".into(), theme_bg: 0x000000, theme_accent: 0x1ed760,
             history: true, search_history: true, search_suggestions: true, lrclib: false, lrclib_hint_hidden: false,
             lyrics_flow: true, offline: false, stats: true, autoplay: true, persist_queue: true, volume: 0.8, ui_scale: 100, theme_image: false, theme_dim: 55, theme_image_v: 0, close_to_tray: true, gpu: "auto".into(), economy: false, dl_economy: false, dl_dir: String::new(), linux_sink: String::new(), volume_boost: false, eq_presets: Vec::new(),
             hl: crate::i18n::system_lang(), gl: "US".into(),
@@ -157,6 +157,8 @@ static SETTINGS: Lazy<RwLock<Settings>> = Lazy::new(|| {
         .and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     // v2: one design on the desktop; the old default white accent becomes the new default.
     if s.version < 2 { if s.theme_accent == 0xffffff { s.theme_accent = 0xfa2d48 } s.ui_style = "minimal".into(); s.version = 2; }
+    // v3: the Spotify-style design; the old default red accent becomes its green (any other pick is kept).
+    if s.version < 3 { if s.theme_accent == 0xfa2d48 { s.theme_accent = 0x1ed760 } s.version = 3; }
     RwLock::new(s)
 });
 
