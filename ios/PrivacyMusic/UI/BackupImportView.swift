@@ -12,7 +12,7 @@ struct BackupImportView: View {
     @State private var error: String?
     @State private var summary: RestoreSummary?
 
-    private static let backupType = UTType(importedAs: "com.example.privacymusic.backup", conformingTo: .data)
+    private static let backupType = UTType(importedAs: "io.github.ceooffameindustry.privacymusic.backup", conformingTo: .data)
 
     var body: some View {
         Form {

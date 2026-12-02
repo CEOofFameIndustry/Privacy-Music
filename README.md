@@ -1,6 +1,6 @@
 # Privacy Music
 
-A private music player for **Android**, **Windows** and **Linux**, with the YouTube Music catalogue.
+A private music player for **Android**, **Windows** and **Linux** (and an early **iPhone / iPad** preview), with the YouTube Music catalogue.
 No account, no ads, no tracking: your library, likes, playlists and history live only on your device.
 
 ---
@@ -41,6 +41,16 @@ Run the same command to update. Uninstall: `rm -rf ~/.local/lib/privacy-music ~/
 
 Your data stays where it is on every install and update: `~/.local/share/privacy-music` (Linux), `%APPDATA%\privacy-music` (Windows).
 
+### 🍎 iPhone / iPad (preview)
+
+**[⬇ Download PrivacyMusic-iOS.ipa](https://github.com/CEOofFameIndustry/Privacy-Music/releases/latest/download/PrivacyMusic-iOS.ipa)** — iOS / iPadOS 17 or newer.
+
+Not in the App Store: install it from a Windows PC or a Mac with the free tool [Sideloadly](https://sideloadly.io) and
+your own Apple ID (a free Apple ID re-signs every 7 days; your data stays).
+Step-by-step guide: **[in Ukrainian](ios/INSTALL.uk.md)** · [in English](ios/README.md#installing-from-windows-with-sideloadly).
+
+This first version plays your own music files (added from the Files app) and restores a backup from the Android app. The YouTube Music catalogue, lock-screen controls, AirPlay and syncing with your computer come later.
+
 ---
 
 ## Features
@@ -63,6 +73,7 @@ Your data stays where it is on every install and update: `~/.local/share/privacy
 ## Building from source
 
 * Android: `./gradlew :app:assembleRelease` (JDK 21, Kotlin 2.4).
+* iPhone / iPad: built on GitHub Actions (`.github/workflows/ios.yml`, Xcode on macOS) from `ios/` — see [ios/README.md](ios/README.md).
 * Desktop (Rust + Dioxus): `cd desktop && cargo build --release` — needs webkit2gtk-4.1, gtk3, opus, alsa, libayatana-appindicator;
   yt-dlp and deno at runtime. Packaging scripts: `desktop/packaging/` (`PKGBUILD`, `build-linux.sh`, `build-windows.sh`).
 

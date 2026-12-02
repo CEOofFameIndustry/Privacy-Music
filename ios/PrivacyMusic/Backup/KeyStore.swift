@@ -3,7 +3,7 @@ import Security
 
 /// Keeps the recovery key that last opened a backup in the Keychain, on this device only (never synced to iCloud).
 enum KeyStore {
-    private static let service = "com.example.privacymusic.backup"
+    private static let service = "io.github.ceooffameindustry.privacymusic.backup"
     private static let account = "recovery-key"
 
     private static var baseQuery: [String: Any] {

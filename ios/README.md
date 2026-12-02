@@ -26,10 +26,14 @@ the phone or computer over the local network, and the YouTube Music catalogue.
 
 ## Getting the IPA
 
-Each push that touches `ios/` runs the **iOS** workflow on GitHub (Actions tab). When it finishes, open the run and
-download the artifact `PrivacyMusic-ios-<number>`. It contains:
+**Users:** download [PrivacyMusic-iOS.ipa](https://github.com/CEOofFameIndustry/Privacy-Music/releases/latest/download/PrivacyMusic-iOS.ipa)
+from the latest release; its SHA-256 is in the release's `SHA256SUMS`. A step-by-step guide in Ukrainian:
+[INSTALL.uk.md](INSTALL.uk.md).
 
-- `PrivacyMusic-<version>-<build>-unsigned.ipa`: the app (unsigned; Sideloadly signs it for you)
+**Developers:** each push to `main` that touches `ios/` runs the **iOS** workflow (Actions tab). Open the run and
+download the artifact `PrivacyMusic-ios-<number>`:
+
+- `PrivacyMusic-<version>-<build>-unsigned.ipa`: the app (unsigned; Sideloadly signs it with your Apple ID)
 - `….ipa.sha256`: its checksum
 - `build-info.txt`: version, build number, commit and Xcode version
 
@@ -37,7 +41,7 @@ The `PrivacyMusic-ios-logs-<number>` artifact has the build and test logs.
 
 ## Installing from Windows with Sideloadly
 
-You need a Windows PC, a USB cable, and a free Apple ID. A free Apple ID gives a 7-day signature: after
+You need a Windows PC (Sideloadly also runs on a Mac), a USB cable, and a free Apple ID. A free Apple ID gives a 7-day signature: after
 7 days the app stops opening until you sideload it again (your data stays).
 
 1. Install **iTunes** and **iCloud** for Windows from apple.com (not the Microsoft Store versions). Sideloadly
@@ -48,7 +52,7 @@ You need a Windows PC, a USB cable, and a free Apple ID. A free Apple ID gives a
    `Get-FileHash .\PrivacyMusic-…-unsigned.ipa -Algorithm SHA256` and compare it with the `.sha256` file.
 5. Drag the `.ipa` onto Sideloadly. Pick your device and type your Apple ID.
 6. Open **Advanced options** and make sure the bundle ID is **not** randomised or changed (turn any bundle-ID
-   randomisation/change option off; it must stay `com.example.privacymusic`). If it is on, every update installs as a new app and your library, queue and
+   randomisation/change option off; it must stay `io.github.ceooffameindustry.privacymusic`). If it is on, every update installs as a new app and your library, queue and
    saved key are not carried over. Use the same Apple ID for every update for the same reason.
 7. Press **Start**. Enter the Apple ID password / two-factor code when Sideloadly asks for it (they go to Apple,
    not to us).
