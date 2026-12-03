@@ -115,7 +115,9 @@ jobs:
           cp -R "$APP" build/ipa/Payload/
           NAME="PrivacyMusic-$VERSION-$BUILD_NUMBER-unsigned.ipa"
           (cd build/ipa && zip -qry "$NAME" Payload && shasum -a 256 "$NAME" > "$NAME.sha256")
-          unzip -l "build/ipa/$NAME" | tee build/logs/ipa-contents.txt | grep -q "Payload/PrivacyMusic.app/PlugIns/PrivacyMusicWidgets.appex/PrivacyMusicWidgets" \
+          # Written to a file first: `tee | grep -q` fails under pipefail when grep stops early (SIGPIPE).
+          unzip -l "build/ipa/$NAME" > build/logs/ipa-contents.txt
+          grep -q "Payload/PrivacyMusic.app/PlugIns/PrivacyMusicWidgets.appex/PrivacyMusicWidgets" build/logs/ipa-contents.txt \
             || { echo "::error::the IPA does not contain the widget extension"; exit 1; }
           {
             echo "version=$VERSION"
