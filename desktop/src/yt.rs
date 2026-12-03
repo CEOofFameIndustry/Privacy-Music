@@ -173,10 +173,14 @@ pub struct ArtistPage { pub name: String, pub image: Option<String>, pub descrip
 
 pub async fn artist_page(id: &str) -> Result<ArtistPage> {
     offline()?;
-    let a = rp().music_artist(id, false).await?;
+    // The whole discography (all albums and singles, not only the first row YouTube shows); the short page if that fails.
+    let a = match rp().music_artist(id, true).await { Ok(a) => a, Err(_) => rp().music_artist(id, false).await? };
     let mut shelves = Vec::new();
     if !a.tracks.is_empty() { shelves.push(Shelf { id: None, title: tr!("Популярні пісні"), items: a.tracks.iter().map(|t| Item::Song(song(t))).collect(), list: true }) }
-    if !a.albums.is_empty() { shelves.push(Shelf { id: None, title: tr!("Альбоми й сингли"), items: a.albums.iter().map(album).collect(), list: false }) }
+    use rustypipe::model::AlbumType;
+    let (singles, albums): (Vec<_>, Vec<_>) = a.albums.iter().partition(|x| matches!(x.album_type, AlbumType::Single | AlbumType::Ep));
+    if !albums.is_empty() { shelves.push(Shelf { id: Some("albums".into()), title: tr!("Альбоми"), items: albums.into_iter().map(album).collect(), list: false }) }
+    if !singles.is_empty() { shelves.push(Shelf { id: Some("singles".into()), title: tr!("Сингли й EP"), items: singles.into_iter().map(album).collect(), list: false }) }
     if !a.playlists.is_empty() { shelves.push(Shelf { id: None, title: tr!("Плейлисти"), items: a.playlists.iter().map(playlist).collect(), list: false }) }
     if !a.similar_artists.is_empty() { shelves.push(Shelf { id: None, title: tr!("Схожі виконавці"), items: a.similar_artists.iter().map(artist).collect(), list: false }) }
     Ok(ArtistPage {
@@ -242,3 +246,15 @@ pub fn parse_link(text: &str) -> Option<(char, String)> {
     re_c.captures(text).map(|c| ('r', c[1].to_string()))
 }
 
+
+/// Genres and moods for the Search page (id, name, tile colour).
+pub async fn genres() -> Result<Vec<(String, String, u32)>> {
+    offline()?;
+    Ok(rp().music_genres().await?.into_iter().map(|g| (g.id, g.name, g.color)).collect())
+}
+/// A genre's page: its sections of playlists.
+pub async fn genre(id: &str) -> Result<Vec<Shelf>> {
+    offline()?;
+    let g = rp().music_genre(id).await?;
+    Ok(g.sections.iter().filter(|s| !s.playlists.is_empty()).map(|s| Shelf { id: None, title: s.name.clone(), items: s.playlists.iter().map(playlist).collect(), list: false }).collect())
+}

@@ -74,7 +74,7 @@ pub fn PlayerBar() -> Element {
                     {
                         let s2 = song.clone();
                         rsx! {
-                            div { class: "pb-open", title: tr!("Відкрити плеєр"),
+                            div { class: "pb-open", title: if *FULL.read() { tr!("Згорнути плеєр") } else { tr!("Відкрити плеєр") },
                                 Thumb { url: song.thumbnail.clone(), class: "t56".to_string(), round: false }
                                 div { class: "row-text",
                                     div { class: "row-title ellipsis", "{song.title}" }
@@ -114,7 +114,17 @@ pub fn PlayerBar() -> Element {
                     title: tr!("Гучність {0}%", pct),
                     oninput: move |e| if let Ok(v) = e.value().parse::<f32>() { playback::set_volume(v / 100.0); SETTINGS.write().volume = v / 100.0 } } } }
             }
-            if let Some(err) = st.error.clone() { div { class: "pb-error", title: "{err}", {tr!("Не вдалося відтворити")} } }
+            if let Some(f) = FAILED.read().clone() {
+                div { class: "pb-error", onclick: move |e| e.stop_propagation(),
+                    Icon { name: "error", size: 20 }
+                    div { class: "grow",
+                        div { class: "pb-error-title ellipsis", {tr!("Не вдалося відтворити «{0}»", f.title)} }
+                        div { class: "pb-error-why", title: "{f.detail}", "{f.reason}" }
+                    }
+                    button { class: "btn small", onclick: move |_| playback::retry_failed(), {tr!("Спробувати ще")} }
+                    button { class: "icon-btn", title: tr!("Закрити"), onclick: move |_| { crate::playback::FAILED.lock().take(); *FAILED.write() = None }, Icon { name: "close", size: 18 } }
+                }
+            }
             DevicesPopover {}
             EqPopover {}
         }
@@ -185,7 +195,22 @@ fn DevicesButton() -> Element {
     }
 }
 
-/// Where the music plays: this computer or one of the user's paired devices (switch with one click).
+/// Moves the sound to `id` ("" = the system's choice). If that didn't work, says so and shows where it really plays.
+pub async fn switch_output(id: String, names: Vec<(String, String)>, mut cur: Signal<String>) {
+    let want = id.clone();
+    let ok = bg(async move { tokio::task::spawn_blocking(move || crate::outputs::choose(want)).await.unwrap_or(false) }).await;
+    *SETTINGS.write() = crate::settings::get();
+    if ok { return }
+    let actual = bg(async { tokio::task::spawn_blocking(crate::outputs::playing_on).await.ok().flatten() }).await;
+    let name = |x: &str| names.iter().find(|(i, _)| i == x).map(|(_, n)| n.clone()).unwrap_or_else(|| x.to_string());
+    let wanted = if id.is_empty() { tr!("Як у системі") } else { name(&id) };
+    match actual {
+        Some(a) => toast(tr!("Не вдалося перемкнути звук на «{0}». Зараз він грає на «{1}».", wanted, name(&a))),
+        None => toast(tr!("Не вдалося перемкнути звук на «{0}».", wanted)),
+    }
+    cur.set(crate::outputs::current());
+}
+
 /// Where this computer's sound goes: speakers, headphones, HDMI, AirPlay (Linux). Switching keeps playing.
 #[component]
 fn OutputsList() -> Element {
@@ -195,7 +220,11 @@ fn OutputsList() -> Element {
     let airplay_ok = crate::outputs::airplay_supported();
     let mut airplay = use_signal(crate::outputs::airplay_on);
     let outs = list.read().clone().unwrap_or_default();
-    let mut pick = move |id: String| { cur.set(id.clone()); spawn(async move { bg(async move { tokio::task::spawn_blocking(move || crate::outputs::choose(id)).await.ok() }).await; }); };
+    let mut pick = move |id: String| {
+        cur.set(id.clone());
+        let names: Vec<(String, String)> = list.peek().as_ref().map(|l| l.iter().map(|o| (o.id.clone(), o.name.clone())).collect()).unwrap_or_default();
+        spawn(async move { switch_output(id, names, cur).await; });
+    };
     rsx! {
         div { class: "dev-head", {tr!("Вихід звуку")} }
         div { class: if cur.read().is_empty() { "dev-row on click" } else { "dev-row click" }, onclick: move |_| pick(String::new()),
@@ -211,7 +240,7 @@ fn OutputsList() -> Element {
                 rsx! {
                     div { key: "{o.id}", class: if on { "dev-row on click" } else { "dev-row click" }, onclick: move |_| pick(id.clone()),
                         Icon { name: icon, size: 22 }
-                        div { class: "grow", title: "{o.card} {o.name}", div { class: "ellipsis", "{o.name}" } if !o.card.is_empty() { div { class: "dim small ellipsis", "{o.card}" } } }
+                        div { class: "grow", div { class: "ellipsis", "{o.name}" } if !o.card.is_empty() { div { class: "dim small ellipsis", "{o.card}" } } }
                         if on { Icon { name: "check", size: 20 } }
                     }
                 }
@@ -432,7 +461,16 @@ fn QueueView() -> Element {
     let keys = stable_keys(queue);
     rsx! {
         div { class: "queue-head",
-            div { class: "grow", div { class: "dim", {tr!("Відтворення з")} } b { {st.title.clone().unwrap_or_else(|| tr!("Черга"))} } }
+            div { class: "grow", div { class: "dim", {tr!("Відтворення з")} }
+                // The source opens with a click (the page the queue was started from).
+                {
+                    let t = st.title.clone().unwrap_or_else(|| tr!("Черга"));
+                    match super::queue_source(&t) {
+                        Some(r) => rsx! { button { class: "queue-src", title: tr!("Відкрити «{0}»", t), onclick: move |_| { *FULL.write() = false; go(r.clone()) }, b { "{t}" } Icon { name: "chevron_right", size: 18 } } },
+                        None => rsx! { b { "{t}" } },
+                    }
+                }
+            }
             button { class: if st.shuffle { "sq on" } else { "sq" }, title: tr!("Перемішати"), onclick: move |_| playback::toggle_shuffle(), Icon { name: "shuffle" } }
             button { class: if st.repeat > 0 { "sq on" } else { "sq" }, title: tr!("Повтор"), onclick: move |_| playback::cycle_repeat(), Icon { name: if st.repeat == 2 { "repeat_one" } else { "repeat" } } }
             button { class: if autoplay { "sq on" } else { "sq" }, title: tr!("Автовідтворення"), onclick: move |_| set(|s| s.autoplay = !s.autoplay), Icon { name: "all_inclusive" } }
@@ -487,8 +525,8 @@ fn LyricsView(song: Song) -> Element {
                 if l.synced.is_some() {
                     div { class: "lyr-tools",
                         div { class: "seg",
-                            button { class: if !flow { "on" } else { "" }, onclick: move |_| set(|s| s.lyrics_flow = false), {tr!("Рядками")} }
-                            button { class: if flow { "on" } else { "" }, onclick: move |_| set(|s| s.lyrics_flow = true), {tr!("Поступово")} }
+                            button { class: if !flow { "on" } else { "" }, title: tr!("Рядок, який співають, підсвічується цілком"), onclick: move |_| set(|s| s.lyrics_flow = false), {tr!("Рядками")} }
+                            button { class: if flow { "on" } else { "" }, title: tr!("Слова заповнюються кольором у міру співу, як у караоке"), onclick: move |_| set(|s| s.lyrics_flow = true), {tr!("Поступово")} }
                         }
                         LyricsOffset {}
                     }
@@ -578,7 +616,7 @@ fn LyricsOffset() -> Element {
     rsx! {
         div { class: "lyr-offset", title: if bt { tr!("Bluetooth-навушники затримують звук. Якщо текст випереджає спів — «пізніше», якщо відстає — «раніше». Запам'ятовується для цього пристрою виводу.") } else { tr!("Якщо текст випереджає спів — «пізніше», якщо відстає — «раніше». Запам'ятовується для цього пристрою виводу.") },
             button { class: "sq", title: tr!("Текст раніше"), onclick: move |_| nudge(-50), "−" }
-            span { class: "small", if bt { "BT " } {format!("{:+.2}{}", ms as f64 / 1000.0, tr!(" с"))} }
+            span { class: "small lyr-offset-label", {tr!("Зсув тексту")} " " {format!("{:+.2}{}", ms as f64 / 1000.0, tr!(" с"))} if bt { " · Bluetooth" } }
             button { class: "sq", title: tr!("Текст пізніше"), onclick: move |_| nudge(50), "+" }
         }
     }

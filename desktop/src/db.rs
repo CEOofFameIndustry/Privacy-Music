@@ -20,6 +20,7 @@ static DB: Lazy<Mutex<Connection>> = Lazy::new(|| {
          CREATE TABLE IF NOT EXISTS plays(id INTEGER PRIMARY KEY AUTOINCREMENT, song_id TEXT NOT NULL, started INTEGER NOT NULL, ms INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS pins(key TEXT PRIMARY KEY, json TEXT NOT NULL, at INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS downloads(song_id TEXT PRIMARY KEY, path TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS list_order(list TEXT NOT NULL, song_id TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY(list, song_id));
          CREATE TABLE IF NOT EXISTS tombstones(kind TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(kind,key));",
     ).expect("schema");
     // Library sync with the phone: a stable id and a change time per playlist (ignored if the columns exist).
@@ -244,7 +245,7 @@ pub fn downloads() -> Vec<Song> { songs_q("SELECT s.json FROM downloads d JOIN s
 pub fn wipe_all() {
     let db = DB.lock();
     let _ = db.execute_batch("DELETE FROM history; DELETE FROM likes; DELETE FROM dislikes; DELETE FROM playlist_songs; DELETE FROM playlists;
-        DELETE FROM saved; DELETE FROM searches; DELETE FROM plays; DELETE FROM pins; DELETE FROM downloads; DELETE FROM songs; DELETE FROM tombstones;");
+        DELETE FROM saved; DELETE FROM searches; DELETE FROM plays; DELETE FROM pins; DELETE FROM downloads; DELETE FROM songs; DELETE FROM tombstones; DELETE FROM list_order;");
     drop(db); changed();
 }
 
@@ -367,4 +368,33 @@ pub fn sync_merge(remote: SyncData, unlikes: Vec<(String, i64)>, unsaved: Vec<(S
     }
     let _ = tx.commit();
     changed
+}
+
+// ---------- your own order for "Liked" and "Downloads" (playlists keep theirs in playlist_songs) ----------
+/// `songs` in the order the user dragged them into; songs never placed yet come first (new likes / downloads on top).
+pub fn custom_order(list: &str, songs: Vec<Song>) -> Vec<Song> {
+    let pos: std::collections::HashMap<String, i64> = {
+        let db = DB.lock();
+        let Ok(mut st) = db.prepare("SELECT song_id, pos FROM list_order WHERE list=?") else { return songs };
+        st.query_map(params![list], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).map(|it| it.filter_map(|r| r.ok()).collect()).unwrap_or_default()
+    };
+    if pos.is_empty() { return songs }
+    let (mut placed, new): (Vec<Song>, Vec<Song>) = songs.into_iter().partition(|s| pos.contains_key(&s.id));
+    placed.sort_by_key(|s| pos[&s.id]);
+    new.into_iter().chain(placed).collect()
+}
+pub fn set_custom_order(list: &str, songs: &[Song]) {
+    let db = DB.lock();
+    let _ = db.execute("DELETE FROM list_order WHERE list=?", params![list]);
+    for (i, s) in songs.iter().enumerate() { let _ = db.execute("INSERT OR REPLACE INTO list_order(list,song_id,pos) VALUES(?,?,?)", params![list, s.id, i as i64]); }
+    drop(db); changed();
+}
+/// Fills in what a song saved without it lacks (length, cover, album), keeping everything else.
+pub fn complete_song(full: &Song) {
+    let Some(mut s) = song(&full.id) else { return };
+    let mut changed_any = false;
+    if s.duration.is_none() && full.duration.is_some() { s.duration = full.duration; changed_any = true }
+    if s.thumbnail.is_none() && full.thumbnail.is_some() { s.thumbnail = full.thumbnail.clone(); changed_any = true }
+    if s.album.is_none() && full.album.is_some() { s.album = full.album.clone(); changed_any = true }
+    if changed_any { put_song(&s) }
 }

@@ -82,6 +82,25 @@ pub struct Settings {
     /// Volume above 100 % (up to 150 %), with a limiter so it never clips.
     #[serde(default)]
     pub volume_boost: bool,
+    /// Library panel: width in px (drag its edge), folded to covers only, sort ("recent" | "alpha" | "creator"),
+    /// view ("list" | "compact" | "grid").
+    #[serde(default = "lib_w")]
+    pub library_width: u32,
+    #[serde(default)]
+    pub library_collapsed: bool,
+    #[serde(default)]
+    pub library_sort: String,
+    #[serde(default)]
+    pub library_view: String,
+    /// Start Privacy Music (in the tray) when you log in.
+    #[serde(default)]
+    pub autostart: bool,
+    /// Same mix in both ears (one earbud, hearing on one side).
+    #[serde(default)]
+    pub mono: bool,
+    /// Songs of one album follow each other without a blend (gapless), as the artist sequenced them.
+    #[serde(default = "yes")]
+    pub album_gapless: bool,
     /// The user's own equalizer presets (name → dB per band).
     #[serde(default)]
     pub eq_presets: Vec<(String, [f32; 10])>,
@@ -116,7 +135,7 @@ impl Default for Settings {
         Settings {
             ui_language: "system".into(), ui_style: "ytm".into(), theme_bg: 0x000000, theme_accent: 0x1ed760,
             history: true, search_history: true, search_suggestions: true, lrclib: false, lrclib_hint_hidden: false,
-            lyrics_flow: true, offline: false, stats: true, autoplay: true, persist_queue: true, volume: 0.8, ui_scale: 100, theme_image: false, theme_dim: 55, theme_image_v: 0, close_to_tray: true, gpu: "auto".into(), economy: false, dl_economy: false, dl_dir: String::new(), linux_sink: String::new(), volume_boost: false, eq_presets: Vec::new(),
+            lyrics_flow: true, offline: false, stats: true, autoplay: true, persist_queue: true, volume: 0.8, ui_scale: 100, theme_image: false, theme_dim: 55, theme_image_v: 0, close_to_tray: true, gpu: "auto".into(), economy: false, dl_economy: false, dl_dir: String::new(), linux_sink: String::new(), volume_boost: false, eq_presets: Vec::new(), mono: false, album_gapless: true, library_width: 300, library_collapsed: false, library_sort: String::new(), library_view: String::new(), autostart: false,
             hl: crate::i18n::system_lang(), gl: "US".into(),
             layout_home: String::new(), layout_library: String::new(), layout_search: String::new(), layout_tabs: String::new(), link: false, link_sync: true, link_control: true, link_single: true, lyrics_offsets: Default::default(), crossfade_secs: 4, eq_on: false, eq_gains: [0.0; 10], eq_songs: Default::default(), version: 2,
             theme_blur: 16, audio_device: String::new(), update_check: true, update_skipped: String::new(), list_sort: Default::default(), list_compact: false, auto_covers: true,
@@ -132,6 +151,7 @@ pub fn download_dir() -> std::path::PathBuf {
 }
 fn dim_default() -> u32 { 55 }
 fn blur_default() -> u32 { 16 }
+fn lib_w() -> u32 { 300 }
 fn yes() -> bool { true }
 fn four() -> u32 { 4 }
 fn auto() -> String { "auto".into() }

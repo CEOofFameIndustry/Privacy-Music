@@ -41,6 +41,8 @@ pub enum Route {
     LibSection(String),
     /// Move data from the phone (its encrypted backup).
     Transfer,
+    /// A genre or mood (id, name) from the Search page.
+    Genre(String, String),
 }
 
 pub static STACK: GlobalSignal<Vec<Route>> = Signal::global(|| vec![start_route()]);
@@ -55,6 +57,11 @@ fn start_route() -> Route {
         "privacy" => Route::Privacy, "support" => Route::Support, "import" => Route::Import, "transfer" => Route::Transfer, "albums" => Route::LibSection("albums".into()), "appearance" => Route::Appearance, "stats" => Route::Stats,
         _ => Route::Home,
     }
+}
+/// Where the current queue was started (title → page), remembered when a queue starts on a page.
+pub static QUEUE_FROM: GlobalSignal<Option<(String, Route)>> = Signal::global(|| None);
+pub fn queue_source(title: &str) -> Option<Route> {
+    QUEUE_FROM.read().as_ref().filter(|(t, _)| t == title).map(|(_, r)| r.clone())
 }
 pub fn route() -> Route { STACK.read().last().cloned().unwrap_or(Route::Home) }
 /// Pages left with "back", for "forward" (mouse side buttons, Alt+→).
@@ -104,6 +111,8 @@ pub static SETTINGS_SECTION: GlobalSignal<Option<&'static str>> = Signal::global
 pub static UPDATE: GlobalSignal<Option<crate::update::Release>> = Signal::global(|| None);
 /// Cover lookup for imported files: (done, total).
 pub static COVERS: GlobalSignal<Option<(usize, usize)>> = Signal::global(|| None);
+/// A song that could not be played (shown above the player bar with the reason and "Try again").
+pub static FAILED: GlobalSignal<Option<playback::Failed>> = Signal::global(|| None);
 
 /// Messages from background tasks (e.g. "continued from the phone"), shown as toasts by the UI.
 static BG_TOASTS: once_cell::sync::Lazy<tokio::sync::watch::Sender<(u64, String)>> = once_cell::sync::Lazy::new(|| tokio::sync::watch::channel((0, String::new())).0);
@@ -227,7 +236,18 @@ pub fn App() -> Element {
         match std::env::var("PM_PANEL").as_deref() { Ok("lyrics") => *PANEL.write() = Some(player::Tab::Lyrics), Ok("queue") => *PANEL.write() = Some(player::Tab::Queue), Ok("full") => *FULL.write() = true, _ => {} }
         spawn(async {
             let mut rx = playback::STATE.subscribe();
-            loop { *PSTATE.write() = rx.borrow_and_update().clone(); match bg(async move { rx.changed().await.map(|_| rx) }).await { Ok(r) => rx = r, Err(_) => break } }
+            loop {
+                let st = rx.borrow_and_update().clone();
+                // A new queue: if it was started from a collection page, that page is its source.
+                if st.title != PSTATE.peek().title {
+                    if let Some(t) = st.title.clone() {
+                        let r = route();
+                        if matches!(r, Route::Album(_) | Route::Playlist(_) | Route::Local(_) | Route::Liked | Route::Downloads | Route::History | Route::Artist(_) | Route::Results(_)) { *QUEUE_FROM.write() = Some((t, r)) }
+                    }
+                }
+                *PSTATE.write() = st;
+                match bg(async move { rx.changed().await.map(|_| rx) }).await { Ok(r) => rx = r, Err(_) => break }
+            }
         });
         spawn_bg(crate::update::run());
         // Which audio output is in use (for the per-output lyrics offset).
@@ -257,6 +277,8 @@ pub fn App() -> Element {
                 dl::sync();
                 // The app was started again: show this window instead of a second one.
                 if crate::instance::take_show() { let w = dioxus::desktop::window(); w.set_visible(true); w.set_minimized(false); w.set_focus(); }
+                let f = crate::playback::FAILED.lock().clone();
+                if *FAILED.peek() != f { *FAILED.write() = f }
                 let c = *crate::covers::PROGRESS.lock();
                 if *COVERS.peek() != c { *COVERS.write() = c }
                 if n % 20 == 0 {
@@ -281,6 +303,7 @@ pub fn App() -> Element {
     let vars = format!("--bg:{};--fg:{};color-scheme:{};--accent:{};--on-accent:{};", hex(s.theme_bg), if light { "#141414" } else { "#ffffff" }, if light { "light" } else { "dark" }, accent, on_accent);
     let r = route();
     let panel = *PANEL.read();
+    let lib_w = if s.library_collapsed { 72 } else { s.library_width.clamp(220, 640) };
     // Interface scale (Settings → General): zooms the whole web view, so layouts reflow instead of blurring.
     let scale = s.ui_scale;
     use_effect(use_reactive!(|scale| { let _ = dioxus::desktop::window().webview.zoom(scale.clamp(50, 300) as f64 / 100.0); }));
@@ -294,7 +317,9 @@ pub fn App() -> Element {
     rsx! {
         style { {CSS} }
         if s.theme_image { div { class: "app-bg", style: "{bg_style}", div { class: "app-bg-dim", style: "opacity:{dim};background:{bg_hex}" } } }
-        div { class: match (s.theme_image, light) { (true, true) => "app has-bg light", (true, false) => "app has-bg", (false, true) => "app light", _ => "app" }, style: "{vars}", tabindex: "0",
+        div { class: match (s.theme_image, light) { (true, true) => "app has-bg light", (true, false) => "app has-bg", (false, true) => "app light", _ => "app" },
+            style: "{vars}--lib-w:{lib_w}px;", tabindex: "0",
+
             onkeydown: move |e: KeyboardEvent| {
                 // Space = play / pause, unless typing in a field.
                 if e.key() == Key::Character(" ".into()) && !e.modifiers().ctrl() { player::space_pressed() }
@@ -309,10 +334,12 @@ pub fn App() -> Element {
                 if e.modifiers().alt() { match e.key() { Key::ArrowLeft => back(), Key::ArrowRight => forward(), _ => {} } }
             },
             // Mouse side buttons: back / forward between visited pages.
-            onmouseup: move |e: MouseEvent| match e.trigger_button() {
-                Some(dioxus::html::input_data::MouseButton::Fourth) => { if *FULL.peek() { *FULL.write() = false } else { back() } }
-                Some(dioxus::html::input_data::MouseButton::Fifth) => forward(),
-                _ => {}
+            onmouseup: move |e: MouseEvent| {
+                match e.trigger_button() {
+                    Some(dioxus::html::input_data::MouseButton::Fourth) => { if *FULL.peek() { *FULL.write() = false } else { back() } }
+                    Some(dioxus::html::input_data::MouseButton::Fifth) => forward(),
+                    _ => {}
+                }
             },
             components::TopNav {}
             components::Sidebar {}
@@ -338,11 +365,13 @@ pub fn App() -> Element {
                     Route::Transfer => rsx! { settings_ui::Transfer {} },
                     Route::Appearance => rsx! { settings_ui::Appearance {} },
                     Route::Support => rsx! { settings_ui::Support {} },
+                    Route::Genre(id, name) => rsx! { pages::Genre { id, name } },
                 }
             }
             if panel.is_some() { player::SidePanel {} }
             player::PlayerOverlay {}
             if MENU.read().is_some() { components::Menu {} }
+            components::AskDialog {}
             if ADD_TO.read().is_some() { components::AddToPlaylist {} }
             if *components::NEW_PLAYLIST.read() { components::NewPlaylistDialog {} }
             if let Some(t) = TOAST.read().clone() { div { class: "toast", "{t}" } }

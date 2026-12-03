@@ -46,16 +46,22 @@ pub fn init(rt: tokio::runtime::Handle) {
             match ev {
                 Event::Ended => spawn(async { on_ended().await }),
                 Event::Advanced => on_advanced(),
+                Event::Reload(ms) => { *PRELOADED.lock() = None; spawn(load(ms)) }
                 Event::Error(msg) => {
                     // YouTube sometimes refuses a single request: try the same song once more before skipping it.
                     let cur = state().current().map(|s| s.id.clone());
                     // A stream address resolved ahead may have expired: the retry asks yt-dlp again.
                     if let Some(c) = &cur { forget_resolved(c) }
-                    if cur.is_some() && *RETRIED.lock() != cur {
+                    let lasting = permanent(&msg);
+                    if cur.is_some() && *RETRIED.lock() != cur && !lasting {
                         *RETRIED.lock() = cur;
                         let pos = shared().position_ms();
                         spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(400)).await; load(pos).await });
                         continue;
+                    }
+                    // Say which song and why (it stays on screen with "Try again" while the next song plays).
+                    if let Some(song) = state().current().cloned() {
+                        *FAILED.lock() = Some(Failed { id: song.id.clone(), title: song.title.clone(), reason: reason(&msg), detail: msg.clone() });
                     }
                     STATE.send_modify(|s| s.error = Some(msg));
                     spawn(async { tokio::time::sleep(std::time::Duration::from_millis(800)).await; next_inner(true).await })
@@ -81,11 +87,42 @@ pub fn init(rt: tokio::runtime::Handle) {
     spawn(preload_manager());
 }
 
+// ---------- a song that could not be played ----------
+#[derive(Clone, Debug, PartialEq)]
+pub struct Failed { pub id: String, pub title: String, pub reason: String, pub detail: String }
+/// The last song that failed (shown above the player bar with "Try again" until dismissed or replaced).
+pub static FAILED: Lazy<Mutex<Option<Failed>>> = Lazy::new(Default::default);
+
+/// Errors that a second try can't fix.
+fn permanent(msg: &str) -> bool {
+    let l = msg.to_lowercase();
+    ["confirm your age", "age-restricted", "inappropriate", "private video", "video unavailable", "not available in your country", "members-only"].iter().any(|k| l.contains(k))
+}
+/// The error in plain words.
+fn reason(msg: &str) -> String {
+    let l = msg.to_lowercase();
+    if l.contains("confirm your age") || l.contains("age-restricted") || l.contains("inappropriate") {
+        crate::tr!("YouTube віддає цю пісню лише після входу в акаунт (вікове обмеження). Без акаунта її не отримати.")
+    } else if l.contains("not available in your country") {
+        crate::tr!("Ця пісня недоступна у вашій країні.")
+    } else if l.contains("private video") || l.contains("video unavailable") || l.contains("members-only") {
+        crate::tr!("YouTube прибрав цю пісню або обмежив до неї доступ.")
+    } else if ["connect", "dns", "timed out", "network", "proxy"].iter().any(|k| l.contains(k)) {
+        crate::tr!("Немає з'єднання з YouTube. Перевірте інтернет.")
+    } else { crate::tr!("YouTube зараз не віддає цю пісню.") }
+}
+/// Plays the failed song again (from the queue if it is still there).
+pub fn retry_failed() {
+    let Some(f) = FAILED.lock().take() else { return };
+    *RETRIED.lock() = None;
+    forget_resolved(&f.id);
+    match state().queue.iter().position(|s| s.id == f.id) { Some(i) => skip_to(i), None => {} }
+}
+
 // ---------- the next song, ready before it is needed (instant switch, crossfade) ----------
 static RETRIED: Lazy<Mutex<Option<String>>> = Lazy::new(Default::default);
 /// (song id, fade ms) handed to the engine as the next song.
 static PRELOADED: Lazy<Mutex<Option<(String, u64)>>> = Lazy::new(Default::default);
-static PREFETCHING: Lazy<Mutex<Option<String>>> = Lazy::new(Default::default);
 static EXTENDED_FOR: Lazy<Mutex<Option<String>>> = Lazy::new(Default::default);
 
 fn next_song(s: &State) -> Option<Song> {
@@ -121,7 +158,7 @@ async fn preload_manager() {
         if let Some(n) = &want {
             // Songs of one album are meant to run into each other: join them without a gap, never blend.
             let same_album = matches!((&cur.album, &n.album), (Some(a), Some(b)) if a.id.is_some() && a.id == b.id);
-            if same_album { fade = 0 }
+            if same_album && settings.album_gapless { fade = 0 }
             // A blend is never longer than half of either song.
             for d in [cur.duration, n.duration].into_iter().flatten() { fade = fade.min(d as u64 * 500) }
         }
@@ -133,24 +170,21 @@ async fn preload_manager() {
             _ => {}
         }
         let Some(next) = want else { continue };
+        let end_ms = cur.duration.map(|d| d as u64 * 1000).unwrap_or(0);
         if let Some(path) = ready_file(&next.id) {
-            let end_ms = cur.duration.map(|d| d as u64 * 1000).unwrap_or(0);
             let _ = engine().tx.send(Cmd::Preload { src: Source::File(path), end_ms, fade_ms: fade });
             *PRELOADED.lock() = Some((next.id.clone(), fade));
-        } else if shared().loaded.load(Relaxed) && shared().position_ms() > 800 && !settings.offline && PREFETCHING.lock().is_none() && !next.id.starts_with("file:") {
-            *PREFETCHING.lock() = Some(next.id.clone());
-            let economy = settings.economy;
-            spawn(async move {
-                let path = cached_file(&next.id);
-                let part = path.with_extension("part");
-                let _ = std::fs::create_dir_all(path.parent().unwrap());
-                let mut args = crate::audio::ytdlp_args(&next.id, economy);
-                args.splice(0..0, ["-o".to_string(), part.to_string_lossy().to_string()]);
-                let ok = crate::sys::tokio_command("yt-dlp").args(&args).stdin(std::process::Stdio::null())
-                    .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status().await.map(|s| s.success()).unwrap_or(false);
-                if ok && part.exists() { let _ = std::fs::rename(&part, &path); } else { let _ = std::fs::remove_file(&part); }
-                *PREFETCHING.lock() = None;
-            });
+        } else if shared().loaded.load(Relaxed) && shared().position_ms() > 800 && !settings.offline && !next.id.starts_with("file:")
+            && !shared().buffering.load(Relaxed) {
+            // Not on disk yet: the engine opens the stream now (it downloads in the background and is saved to the
+            // cache when complete), so the blend / the switch happens on time instead of after a pause.
+            let src = match resolved(&next.id) {
+                Some((url, size, opus)) => Source::Remote { url, size, opus, cache_to: Some(cached_file(&next.id)) },
+                None => Source::YtDlp { video_id: next.id.clone(), economy: settings.economy, cache_to: Some(cached_file(&next.id)) },
+            };
+            let _ = std::fs::create_dir_all(cached_file("x").parent().unwrap());
+            let _ = engine().tx.send(Cmd::Preload { src, end_ms, fade_ms: fade });
+            *PRELOADED.lock() = Some((next.id.clone(), fade));
         }
     }
 }
@@ -191,6 +225,8 @@ fn begin(song: &Song) {
         let id = song.id.clone();
         spawn(async move {
             let Ok(full) = crate::yt::track(&id).await else { return };
+            // Lists (history, liked, playlists) show it from now on too.
+            crate::db::complete_song(&full); crate::db::bump();
             let Some(d) = full.duration else { return };
             STATE.send_modify(|s| for x in s.queue.iter_mut().filter(|x| x.id == id) {
                 x.duration = Some(d);
@@ -333,8 +369,12 @@ async fn resolved_soon(id: &str) -> Option<(String, u64, bool)> {
 
 fn cached_file(id: &str) -> std::path::PathBuf { crate::settings::cache_dir().join("audio").join(format!("{id}.audio")) }
 
+/// A click on the progress bar while the song was still starting.
+static PENDING_SEEK: Lazy<Mutex<Option<u64>>> = Lazy::new(Default::default);
+
 async fn load(start_ms: u64) {
     let gen = GEN.fetch_add(1, SeqCst) + 1;
+    *PENDING_SEEK.lock() = None;
     let Some(song) = state().current().cloned() else { return };
     STATE.send_modify(|s| { s.playing = true; s.error = None });
     shared().paused.store(false, Relaxed);
@@ -358,6 +398,7 @@ async fn load(start_ms: u64) {
             }
         };
     if GEN.load(SeqCst) != gen { return } // the user already moved on
+    let start_ms = PENDING_SEEK.lock().take().unwrap_or(start_ms);
     let _ = engine().tx.send(Cmd::Load(source, start_ms));
 }
 
@@ -485,6 +526,8 @@ pub fn previous() {
     spawn(load(0));
 }
 pub fn seek(ms: u64) {
+    // Still starting (the stream is being looked up): remember the place and start there.
+    if !shared().loaded.load(Relaxed) && shared().buffering.load(Relaxed) { *PENDING_SEEK.lock() = Some(ms); return }
     let _ = engine().tx.send(Cmd::Seek(ms));
     // A seek during a blend drops the half-started next song: let the preloader hand it over again.
     *PRELOADED.lock() = None;
@@ -492,6 +535,7 @@ pub fn seek(ms: u64) {
 }
 /// The user picked another output device in Settings ("" = follow the system).
 pub fn set_output(name: String) { crate::settings::update(|s| s.audio_device = name); let _ = engine().tx.send(Cmd::Device); }
+pub fn set_mono(on: bool) { shared().mono.store(on, Relaxed); crate::settings::update(|s| s.mono = on) }
 pub fn set_volume(v: f32) { shared().set_volume(v); crate::settings::update(|s| s.volume = v) }
 
 pub fn toggle_shuffle() {
@@ -542,3 +586,22 @@ pub fn forget_queue_file() { let _ = std::fs::remove_file(queue_file()); }
 pub fn tick() { update_controls(); }
 /// Stores the listened time of what plays now (before quitting).
 pub fn save_play() { if let Some((row, _)) = PLAY_ROW.lock().clone() { crate::db::update_play(row, LISTENED.load(SeqCst) as i64) } }
+
+/// Songs saved without a length (e.g. from search suggestions) get it looked up in the background, a few at a time,
+/// so every row of a list shows its duration. Each song is asked about once per run.
+pub fn fill_durations(songs: &[Song]) {
+    static ASKED: Lazy<Mutex<std::collections::HashSet<String>>> = Lazy::new(Default::default);
+    if crate::settings::get().offline { return }
+    let todo: Vec<String> = {
+        let mut a = ASKED.lock();
+        songs.iter().filter(|s| s.duration.is_none() && !s.id.starts_with("file:")).map(|s| s.id.clone()).filter(|id| a.insert(id.clone())).take(20).collect()
+    };
+    if todo.is_empty() { return }
+    spawn(async move {
+        for id in todo {
+            if let Ok(full) = crate::yt::track(&id).await { crate::db::complete_song(&full) }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        }
+        crate::db::bump();
+    });
+}

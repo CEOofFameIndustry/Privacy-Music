@@ -32,17 +32,26 @@ pub fn current() -> String {
     if cfg!(target_os = "linux") { s.linux_sink } else { s.audio_device }
 }
 
-pub fn choose(id: String) {
+/// Sends the sound to that output. False when it could not be moved there (the UI then says so and shows where it plays).
+pub fn choose(id: String) -> bool {
     #[cfg(target_os = "linux")]
-    { crate::settings::update(|s| s.linux_sink = id.clone()); linux::apply(); }
+    { crate::settings::update(|s| s.linux_sink = id.clone()); return linux::apply() }
     #[cfg(not(target_os = "linux"))]
-    { crate::playback::set_output(id); }
+    { crate::playback::set_output(id); true }
+}
+
+/// Where the sound actually goes now (an output id from `list()`), if known.
+pub fn playing_on() -> Option<String> {
+    #[cfg(target_os = "linux")]
+    { return linux::playing_on() }
+    #[allow(unreachable_code)]
+    { let d = crate::playback::shared().device.lock().clone(); (!d.is_empty()).then_some(d) }
 }
 
 /// Re-applies the choice to this app's stream (after it was opened again).
 pub fn reapply() {
     #[cfg(target_os = "linux")]
-    linux::apply();
+    { linux::apply(); }
 }
 
 /// AirPlay speakers (Linux: PipeWire's RAOP discovery adds them as outputs).
@@ -83,18 +92,47 @@ mod linux {
         }).collect()).map(super::split_names).unwrap_or_default()
     }
 
+    /// This app's playback streams (sink-input index, sink index). The ALSA → PipeWire stream itself carries no process
+    /// id; its *client* does (application.process.id / pipewire.sec.pid), so streams are matched through their client.
+    fn num(v: &Value) -> Option<u64> { v.as_u64().or_else(|| v.as_str()?.parse().ok()) }
+    fn my_streams() -> Vec<(u64, u64)> {
+        let pid = std::process::id().to_string();
+        let mine = |p: &Value| p["application.process.id"].as_str() == Some(pid.as_str()) || p["pipewire.sec.pid"].as_str() == Some(pid.as_str());
+        let clients: Vec<u64> = pactl(&["-f", "json", "list", "clients"]).and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|j| j.as_array().map(|a| a.iter().filter(|c| mine(&c["properties"])).filter_map(|c| num(&c["index"])).collect())).unwrap_or_default();
+        let Some(j) = pactl(&["-f", "json", "list", "sink-inputs"]).and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return vec![] };
+        j.as_array().into_iter().flatten()
+            // pactl prints a stream's "client" as a string ("1966") but indexes as numbers.
+            .filter(|si| mine(&si["properties"]) || num(&si["client"]).map_or(false, |c| clients.contains(&c)))
+            .filter_map(|si| Some((num(&si["index"])?, num(&si["sink"])?))).collect()
+    }
+    fn sink_index(name: &str) -> Option<u64> {
+        let j = pactl(&["-f", "json", "list", "sinks"]).and_then(|t| serde_json::from_str::<Value>(&t).ok())?;
+        j.as_array()?.iter().find(|s| s["name"].as_str() == Some(name))?["index"].as_u64()
+    }
+
     /// Moves this app's playback stream to the chosen sink (or back to the system default).
-    pub fn apply() {
+    /// True when the sound really is on that output afterwards.
+    pub fn apply() -> bool {
         let want = crate::settings::get().linux_sink;
         let target = if want.is_empty() { pactl(&["get-default-sink"]).map(|s| s.trim().to_string()).unwrap_or_default() } else { want };
-        if target.is_empty() { return }
-        let pid = std::process::id().to_string();
-        let Some(j) = pactl(&["-f", "json", "list", "sink-inputs"]).and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { return };
-        for si in j.as_array().into_iter().flatten() {
-            if si["properties"]["application.process.id"].as_str() == Some(pid.as_str()) {
-                if let Some(idx) = si["index"].as_u64() { let _ = pactl(&["move-sink-input", &idx.to_string(), &target]); }
-            }
+        if target.is_empty() { return false }
+        let Some(idx) = sink_index(&target) else { return false };
+        // The stream may be (re)opening right now: try for a moment.
+        for _ in 0..5 {
+            let streams = my_streams();
+            if !streams.is_empty() && streams.iter().all(|(_, sink)| *sink == idx) { return true }
+            for (si, sink) in &streams { if *sink != idx { let _ = pactl(&["move-sink-input", &si.to_string(), &target]); } }
+            std::thread::sleep(std::time::Duration::from_millis(200));
         }
+        my_streams().iter().all(|(_, sink)| *sink == idx) && !my_streams().is_empty()
+    }
+
+    /// The sink this app's sound goes to now (its PipeWire / PulseAudio name).
+    pub fn playing_on() -> Option<String> {
+        let (_, sink) = *my_streams().first()?;
+        let j = pactl(&["-f", "json", "list", "sinks"]).and_then(|t| serde_json::from_str::<Value>(&t).ok())?;
+        Some(j.as_array()?.iter().find(|s| s["index"].as_u64() == Some(sink))?["name"].as_str()?.to_string())
     }
 
     pub fn raop_loaded() -> bool { pactl(&["list", "short", "modules"]).map_or(false, |t| t.contains("raop-discover")) }

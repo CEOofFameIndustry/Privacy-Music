@@ -77,7 +77,7 @@ pub fn LayoutEditor(title: String, which: String, entries: Vec<(String, String)>
 
 // ---------- home ----------
 pub fn home_blocks() -> Vec<(String, String)> {
-    vec![("greeting".into(), tr!("Привітання")), ("pins".into(), tr!("Закріплене")), ("quick".into(), tr!("Швидкий вибір")),
+    vec![("greeting".into(), tr!("Привітання")), ("pins".into(), tr!("Закріплене")), ("quick".into(), tr!("Швидкий вибір")), ("for_you".into(), tr!("Для вас")),
         ("again".into(), tr!("Слухати знову")), ("recent".into(), tr!("Нещодавно додане")), ("my_artists".into(), tr!("Ваші виконавці")),
         ("forgotten".into(), tr!("Давно не слухали")), ("new".into(), tr!("Нові альбоми й сингли")), ("top_tracks".into(), tr!("Топ треків")),
         ("top_artists".into(), tr!("Топ виконавців")), ("charts".into(), tr!("Чарти"))]
@@ -110,6 +110,19 @@ pub fn Home() -> Element {
         out
     });
     let explore = use_resource(|| async { bg(crate::yt::explore()).await });
+    // "For you": what YouTube Music lists as related to a song you play a lot (playlists, similar songs, artists);
+    // a different song each time it's refreshed. Picked on this computer from the local history.
+    let mut fy_round = use_signal(|| 0u32);
+    let for_you = use_resource(move || async move {
+        let _ = fy_round.read();
+        let mut seeds = db::top_songs(20);
+        seeds.extend(db::liked().into_iter().take(20));
+        seeds.retain(|s| !s.id.starts_with("file:"));
+        let Some(seed) = rand::prelude::IndexedRandom::choose(seeds.as_slice(), &mut rand::rng()).cloned() else { return (None, Vec::new()) };
+        let id = seed.id.clone();
+        let shelves = bg(async move { crate::yt::related(&id).await.unwrap_or_default() }).await;
+        (Some(seed), shelves.into_iter().filter(|s| s.items.len() >= 3).take(3).collect::<Vec<_>>())
+    });
     // Which blocks and in what order: Settings → Home page.
     let order = visible(&SETTINGS.read().layout_home, &home_blocks().into_iter().map(|b| b.0).collect::<Vec<_>>());
     let history = db::history(16);
@@ -140,6 +153,18 @@ pub fn Home() -> Element {
                         if let Some(q) = quick.read().as_ref().filter(|q| !q.is_empty()) {
                             ShelfView { shelf: Shelf { id: None, title: tr!("Швидкий вибір"), items: q.iter().cloned().map(Item::Song).collect(), list: true },
                                 on_refresh: move |_| *quick_round.write() += 1 }
+                        }
+                    },
+                    "for_you" => rsx! {
+                        if let Some((Some(seed), shelves)) = for_you.read().as_ref().filter(|f| !f.1.is_empty()) {
+                            section { class: "shelf for-you",
+                                h2 { class: "shelf-title",
+                                    span { {tr!("Для вас")} }
+                                    button { class: "icon-btn shelf-refresh", title: tr!("Інші добірки"), onclick: move |_| *fy_round.write() += 1, Icon { name: "refresh", size: 20 } }
+                                }
+                                p { class: "dim small for-you-why", {tr!("Бо ви слухаєте «{0}»", seed.title)} }
+                                for s in shelves.clone() { ShelfView { key: "{s.title}", shelf: s } }
+                            }
                         }
                     },
                     "again" => rsx! { if !history.is_empty() { ShelfView { shelf: Shelf { id: None, title: tr!("Слухати знову"), items: history.iter().cloned().map(Item::Song).collect(), list: false } } } },
@@ -181,42 +206,47 @@ pub fn Search() -> Element {
     ids.extend(explore_titles.iter().map(|x| x.0.clone()));
     let order = visible(&SETTINGS.read().layout_search, &ids);
     let history = if order.contains(&"history".to_string()) { db::searches(&q) } else { vec![] };
-    let submit = move |text: String| {
-        let t = text.trim().to_string(); if t.is_empty() { return }
-        if let Some((k, id)) = crate::yt::parse_link(&t) {
-            match k { 'a' => go(Route::Album(id)), 'p' => go(Route::Playlist(id)), 'r' => go(Route::Artist(id)),
-                _ => { spawn(async move { if let Ok(s) = bg(async move { crate::yt::track(&id).await }).await { playback::play_song(s) } }); } }
-            return;
-        }
-        db::add_search(&t);
-        go(Route::Results(t));
-    };
-    let sub2 = submit.clone();
+    let (terms, items) = suggest.read().clone().unwrap_or_default();
+    // What ↑ / ↓ and Enter in the search field move through: past searches, suggested searches, suggested items.
+    let mut picks: Vec<Pick> = history.iter().map(|h| Pick::Text(h.clone())).collect();
+    picks.extend(terms.iter().map(|t| Pick::Text(t.clone())));
+    picks.extend(items.iter().cloned().map(Pick::Item));
+    let n_hist = history.len();
+    let n_terms = terms.len();
+    if *PICKS.peek() != picks { *PICKS.write() = picks }
+    let sel = *PICK_SEL.read();
+    let genres = use_resource(|| async { bg(crate::yt::genres()).await.unwrap_or_default() });
     rsx! {
         div { class: "page",
             div { class: "topbar",
                 h1 { class: "page-title", {tr!("Пошук")} }
             }
-            div { class: "search-box",
-                Icon { name: "search" }
-                input { class: "search-input", placeholder: tr!("Шукати пісні, виконавців, альбоми"), value: "{q}",
-                    // One click on the magnifier = ready to type.
-                    onmounted: move |e| async move { let _ = e.set_focus(true).await; },
-                    oninput: move |e| *QUERY.write() = e.value(),
-                    onkeydown: move |e| if e.key() == Key::Enter { submit(QUERY.read().clone()) } }
-                if !q.is_empty() { button { class: "icon-btn", onclick: move |_| QUERY.write().clear(), Icon { name: "cancel", fill: true, size: 18 } } }
-            }
             if !SETTINGS.read().search_history && q.is_empty() { p { class: "dim", {tr!("Історію пошуку вимкнено в налаштуваннях приватності — запити не зберігаються.")} } }
-            for h in history {
-                div { key: "h{h}", class: "suggest",
+            if !q.is_empty() && (n_hist + n_terms + items.len()) > 0 { p { class: "dim small kbd-hint", {tr!("↑ ↓ — вибрати, Enter — відкрити, Enter без вибору — усі результати")} } }
+            for (i, h) in history.iter().enumerate() {
+                div { key: "h{h}", class: if sel == i as i32 { "suggest sel" } else { "suggest" },
                     Icon { name: "history" }
-                    span { class: "grow", onclick: { let h = h.clone(); let s = sub2.clone(); move |_| s(h.clone()) }, "{h}" }
+                    span { class: "grow", onclick: { let h = h.clone(); move |_| submit_search(h.clone()) }, "{h}" }
                     button { class: "icon-btn", title: tr!("Видалити з історії"), onclick: { let h = h.clone(); move |_| db::remove_search(&h) }, Icon { name: "close", size: 18 } }
                 }
             }
-            if let Some((terms, items)) = suggest.read().clone() {
-                for t in terms { div { key: "s{t}", class: "suggest", onclick: { let t = t.clone(); let s = sub2.clone(); move |_| s(t.clone()) }, Icon { name: "search" } span { class: "grow", "{t}" } } }
-                for it in items { ItemRow { key: "{it.key()}", item: it } }
+            for (i, t) in terms.iter().enumerate() {
+                div { key: "s{t}", class: if sel == (n_hist + i) as i32 { "suggest sel" } else { "suggest" }, onclick: { let t = t.clone(); move |_| submit_search(t.clone()) }, Icon { name: "search" } span { class: "grow", "{t}" } }
+            }
+            for (i, it) in items.iter().enumerate() {
+                div { key: "{it.key()}", class: if sel == (n_hist + n_terms + i) as i32 { "pick-row sel" } else { "pick-row" }, ItemRow { item: it.clone() } }
+            }
+            if q.is_empty() {
+                if let Some(g) = genres.read().as_ref().filter(|g| !g.is_empty()) {
+                    section { class: "shelf",
+                        h2 { class: "shelf-title", {tr!("Жанри й настрій")} }
+                        div { class: "genre-tiles",
+                            for (id, name, color) in g.iter().cloned() {
+                                button { key: "{id}", class: "genre-tile", style: "--c:#{color & 0xffffff:06x}", onclick: move |_| go(Route::Genre(id.clone(), name.clone())), "{name}" }
+                            }
+                        }
+                    }
+                }
             }
             if q.is_empty() {
                 match &*explore.read() {
@@ -359,25 +389,35 @@ pub fn SongList(kind: String) -> Element {
 #[component]
 fn SongListInner(kind: String) -> Element {
     let _ = LIBV.read();
-    let all = match kind.as_str() { "liked" => db::liked(), "downloads" => db::downloads(), _ => db::history(500) };
+    let can_order = kind != "history";
+    let raw = match kind.as_str() { "liked" => db::liked(), "downloads" => db::downloads(), _ => db::history(500) };
     let title = match kind.as_str() { "liked" => tr!("Сподобалися"), "downloads" => tr!("Завантажено"), _ => tr!("Історія") };
     let query = use_signal(String::new);
-    let sort = list_sort(&kind, false);
+    let mut drag = use_signal(|| None::<(usize, usize)>);
+    let sort = list_sort(&kind, can_order);
+    // "Your order": the order you dragged songs into (Liked / Downloads).
+    let all = if can_order && sort == "custom" { db::custom_order(&kind, raw) } else { raw };
     let order = arrange_songs(&all, &sort, &query.read(), kind != "downloads");
+    let reorderable = can_order && sort == "custom" && query.read().is_empty();
     // What is shown is also what plays (sorted / filtered).
     let songs = RowQueue::new(order.iter().map(|&i| all[i].clone()).collect());
+    playback::fill_durations(&songs);
     let compact = SETTINGS.read().list_compact;
     let (s1, s2, t1, t2) = (songs.clone(), songs.clone(), title.clone(), title.clone());
+    let (k1, k2, a1, a2) = (kind.clone(), kind.clone(), all.clone(), all.clone());
+    let commit = move |list: &str, v: &[Song], f: usize, t: usize| { let mut v = v.to_vec(); let x = v.remove(f); v.insert(t, x); db::set_custom_order(list, &v) };
     rsx! {
         div { class: "pills",
             button { class: "btn accent", disabled: songs.is_empty(), onclick: move |_| playback::play_queue(s1.to_vec(), 0, Some(t1.clone()), false), Icon { name: "play_arrow", fill: true } {tr!("Відтворити")} }
             button { class: "btn", disabled: songs.is_empty(), onclick: move |_| playback::play_queue(s2.to_vec(), 0, Some(t2.clone()), true), Icon { name: "shuffle" } {tr!("Перемішати")} }
-            if kind == "history" && !songs.is_empty() { button { class: "btn", onclick: move |_| db::clear_history(), {tr!("Очистити історію прослуховування")} } }
+            if kind == "history" && !songs.is_empty() {
+                button { class: "btn", onclick: move |_| ask(tr!("Очистити історію прослуховування?"), tr!("Усі записи історії буде видалено з цього пристрою. Статистика, лайки й плейлисти залишаться."), tr!("Очистити"), true, || db::clear_history()), {tr!("Очистити історію прослуховування")} }
+            }
             div { class: "grow" }
-            if !all.is_empty() { ListTools { list: kind.clone(), custom: false, query } }
+            if !all.is_empty() { ListTools { list: kind.clone(), custom: can_order, query } }
         }
         if kind == "downloads" { ActiveDownloads {} }
-        if songs.is_empty() && !(kind == "downloads" && !super::dl::DOWNLOADS.read().is_empty()) {
+        if songs.is_empty() && !(kind == "downloads" && !super::dl::DOWNLOADS.read().is_empty()) && all.is_empty() {
             p { class: "dim", match kind.as_str() {
                 "liked" => tr!("Натисніть 👍 у плеєрі або в меню пісні. Лайки зберігаються лише на цьому пристрої."),
                 "downloads" => tr!("Завантажені пісні грають без інтернету."),
@@ -385,8 +425,17 @@ fn SongListInner(kind: String) -> Element {
             } }
         }
         if !all.is_empty() && songs.is_empty() { p { class: "dim", {tr!("Нічого не знайдено")} } }
+        if reorderable && songs.len() > 1 { p { class: "dim small", {tr!("Перетягніть ⠿, щоб змінити порядок.")} } }
         div { class: if compact { "tracklist compact" } else { "tracklist" }, "data-flip": "",
-            for (k, s) in stable_keys(&songs).into_iter().zip(songs.iter()) { div { key: "{k}", "data-key": "{k}", ItemRow { item: Item::Song(s.clone()), context: Some(songs.clone()), ctx_title: Some(title.clone()) } } }
+            onmouseup: move |_| if let Some((f, t)) = reorder_end(drag) { commit(&k1, &a1, f, t) },
+            onmouseleave: move |_| if let Some((f, t)) = reorder_end(drag) { commit(&k2, &a2, f, t) },
+            for ((k, s), &i) in stable_keys(&songs).into_iter().zip(songs.iter()).zip(order.iter()) {
+                div { key: "{k}", "data-key": "{k}", class: reorder_class(*drag.read(), i, "drag-wrap"),
+                    onmouseenter: move |_| { let d = *drag.peek(); if let Some((f, _)) = d { drag.set(Some((f, i))) } },
+                    if reorderable { span { class: "handle", title: tr!("Перетягнути"), onmousedown: move |e| { e.prevent_default(); drag.set(Some((i, i))) }, Icon { name: "drag_indicator" } } }
+                    ItemRow { item: Item::Song(s.clone()), context: Some(songs.clone()), ctx_title: Some(title.clone()) }
+                }
+            }
         }
     }
 }
@@ -549,6 +598,9 @@ pub fn LocalPlaylist(id: i64) -> Element {
     let mut name = use_signal(String::new);
     let mut drag = use_signal(|| None::<(usize, usize)>);
     let query = use_signal(String::new);
+    let mut adding = use_signal(|| false);
+    // Selection mode: positions (in the playlist) of the ticked songs.
+    let mut picked = use_signal(|| None::<std::collections::BTreeSet<usize>>);
     let Some(p) = db::playlist(id) else { return rsx! { div { class: "page", TopBar { title: "".to_string() } p { class: "dim", {tr!("Плейлист не знайдено")} } } } };
     let all = db::playlist_songs(id);
     let list_id = format!("local:{id}");
@@ -557,9 +609,22 @@ pub fn LocalPlaylist(id: i64) -> Element {
     // Dragging only makes sense in the playlist's own order, with nothing filtered out.
     let reorderable = sort == "custom" && query.read().is_empty();
     let songs = RowQueue::new(order.iter().map(|&i| all[i].clone()).collect());
+    playback::fill_durations(&songs);
     let compact = SETTINGS.read().list_compact;
     let (s1, s2, s3) = (songs.clone(), songs.clone(), songs.clone());
     let (t1, t2) = (p.name.clone(), p.name.clone());
+    let selecting = picked.read().is_some();
+    let n_picked = picked.read().as_ref().map_or(0, |p| p.len());
+    let all_positions: Vec<usize> = order.clone();
+    let all3 = all.clone();
+    let remove_picked = move |_| {
+        let Some(set) = picked.peek().clone() else { return };
+        if set.is_empty() { return }
+        let keep: Vec<Song> = all3.iter().enumerate().filter(|(i, _)| !set.contains(i)).map(|(_, s)| s.clone()).collect();
+        let n = set.len();
+        ask(tr!("Прибрати {0} пісень із плейлиста?", n), tr!("Сам плейлист і решта пісень залишаться."), tr!("Прибрати"), true,
+            move || { let mut p = picked; db::set_playlist_songs(id, &keep); p.set(None); toast(tr!("Прибрано пісень: {0}", n)) });
+    };
     let missing_art = all.iter().filter(|s| s.id.starts_with("file:") && s.thumbnail.is_none()).count();
     let covers = *COVERS.read();
     let custom_cover = p.custom_cover;
@@ -577,7 +642,7 @@ pub fn LocalPlaylist(id: i64) -> Element {
                 button { class: "icon-btn", title: tr!("Перейменувати"), onclick: { let n = p.name.clone(); move |_| { name.set(n.clone()); renaming.set(true) } }, Icon { name: "edit" } }
                 button { class: "icon-btn", title: tr!("Змінити обкладинку"), onclick: pick_cover, Icon { name: "add_photo_alternate" } }
                 button { class: "icon-btn", title: tr!("Завантажити"), onclick: move |_| player::download(s3.to_vec()), Icon { name: "download" } }
-                button { class: "icon-btn", title: tr!("Видалити плейлист"), onclick: move |_| { db::delete_playlist(id); back() }, Icon { name: "delete" } }
+                button { class: "icon-btn", title: tr!("Видалити плейлист"), onclick: { let n = p.name.clone(); move |_| confirm_delete_playlist(id, n.clone()) }, Icon { name: "delete" } }
             }
             div { class: "collection-head glass",
                 div { class: "cover-edit", title: tr!("Змінити обкладинку"), onclick: pick_cover,
@@ -599,6 +664,7 @@ pub fn LocalPlaylist(id: i64) -> Element {
                     div { class: "pills",
                         button { class: "btn accent", disabled: songs.is_empty(), onclick: move |_| playback::play_queue(s1.to_vec(), 0, Some(t1.clone()), false), Icon { name: "play_arrow", fill: true } {tr!("Відтворити")} }
                         button { class: "btn", disabled: songs.is_empty(), onclick: move |_| playback::play_queue(s2.to_vec(), 0, Some(t2.clone()), true), Icon { name: "shuffle" } {tr!("Перемішати")} }
+                        button { class: "btn", title: tr!("Знайти пісні серед «Сподобалися», історії або на YouTube Music і додати сюди"), onclick: move |_| adding.set(true), Icon { name: "add" } {tr!("Додати пісні")} }
                         if let Some((d, t)) = covers {
                             span { class: "dim small", {tr!("Пошук обкладинок: {0} з {1}", d, t)} }
                         } else if missing_art > 0 {
@@ -612,13 +678,39 @@ pub fn LocalPlaylist(id: i64) -> Element {
                     }
                 }
             }
-            if all.is_empty() { p { class: "dim", {tr!("Додавайте пісні через меню ⋮ → «Зберегти в плейлист».")} } }
-            else { div { class: "list-bar", div { class: "grow" } ListTools { list: list_id.clone(), custom: true, query } } }
+            if all.is_empty() { p { class: "dim", {tr!("Порожньо. Натисніть «Додати пісні» або виберіть «Зберегти в плейлист» у меню пісні.")} } }
+            else if selecting {
+                div { class: "list-bar select-bar",
+                    span { class: "grow", b { {tr!("Вибрано: {0}", n_picked)} } }
+                    button { class: "btn", onclick: move |_| picked.set(Some(all_positions.iter().copied().collect())), {tr!("Вибрати всі")} }
+                    button { class: "btn danger", disabled: n_picked == 0, onclick: remove_picked, Icon { name: "delete" } {tr!("Прибрати з плейлиста")} }
+                    button { class: "btn", onclick: move |_| picked.set(None), {tr!("Готово")} }
+                }
+            } else {
+                div { class: "list-bar",
+                    button { class: "btn", title: tr!("Позначити кілька пісень, щоб прибрати їх разом"), onclick: move |_| picked.set(Some(Default::default())), Icon { name: "checklist", size: 20 } {tr!("Вибрати")} }
+                    div { class: "grow" } ListTools { list: list_id.clone(), custom: true, query } }
+            }
+            if *adding.read() { AddSongs { id, on_close: move |_| adding.set(false) } }
             if songs.is_empty() && !all.is_empty() { p { class: "dim", {tr!("Нічого не знайдено")} } }
             div { class: if compact { "tracklist glass compact" } else { "tracklist glass" }, "data-flip": "",
                 onmouseup: move |_| if let Some((f, t)) = reorder_end(drag) { commit(f, t) },
                 onmouseleave: move |_| if let Some((f, t)) = reorder_end(drag) { commit2(f, t) },
                 for ((k, s), &i) in stable_keys(&songs).into_iter().zip(songs.iter()).zip(order.iter()) {
+                    if selecting {
+                        {
+                            let on = picked.read().as_ref().map_or(false, |p| p.contains(&i));
+                            rsx! {
+                                div { key: "{k}", "data-key": "{k}", class: if on { "row pick on" } else { "row pick" },
+                                    onclick: move |_| { let mut v = picked.peek().clone().unwrap_or_default(); if !v.remove(&i) { v.insert(i); } picked.set(Some(v)) },
+                                    input { r#type: "checkbox", class: "pick-box", checked: on, tabindex: "-1" }
+                                    Thumb { url: s.thumbnail.clone(), class: "t40".to_string(), round: false }
+                                    div { class: "row-text", div { class: "row-title ellipsis", "{s.title}" } div { class: "row-sub ellipsis", "{s.artist_text()}" } }
+                                    span { class: "dur", {s.duration.map(crate::model::fmt_dur).unwrap_or_default()} }
+                                }
+                            }
+                        }
+                    } else {
                     div { key: "{k}", "data-key": "{k}", class: reorder_class(*drag.read(), i, "drag-wrap"),
                         onmouseenter: move |_| { let d = *drag.peek(); if let Some((f, _)) = d { drag.set(Some((f, i))) } },
                         if reorderable {
@@ -626,7 +718,113 @@ pub fn LocalPlaylist(id: i64) -> Element {
                         }
                         ItemRow { item: Item::Song(s.clone()), context: Some(songs.clone()), ctx_title: Some(p.name.clone()), local: Some((id, i)) }
                     }
+                    }
                 }
+            }
+        }
+    }
+}
+
+/// "Add songs" on a playlist page: pick from Liked, from recently played, or search YouTube Music — without leaving.
+#[component]
+fn AddSongs(id: i64, on_close: EventHandler<()>) -> Element {
+    let _ = LIBV.read();
+    let mut q = use_signal(String::new);
+    let mut tab = use_signal(|| "liked");
+    let have: std::collections::HashSet<String> = db::playlist_songs(id).into_iter().map(|s| s.id).collect();
+    let cur = *tab.read();
+    let needle = q.read().trim().to_lowercase();
+    let local: Vec<Song> = match cur { "liked" => db::liked(), "recent" => db::history(300), _ => vec![] }.into_iter()
+        .filter(|s| needle.is_empty() || s.title.to_lowercase().contains(&needle) || s.artist_text().to_lowercase().contains(&needle)).take(200).collect();
+    let remote = use_resource(move || async move {
+        let text = q.read().trim().to_string();
+        if *tab.read() != "search" || text.chars().count() < 2 { return Vec::new() }
+        sleep_ms(350).await;
+        if q.peek().trim() != text { return Vec::new() }
+        bg(async move { crate::yt::search_songs(&text).await.unwrap_or_default() }).await
+    });
+    let shown: Vec<Song> = if cur == "search" { remote.read().clone().unwrap_or_default() } else { local };
+    rsx! {
+        div { class: "scrim dim", onclick: move |_| on_close.call(()) }
+        div { class: "dialog add-songs",
+            div { class: "add-head", h3 { {tr!("Додати пісні")} } button { class: "icon-btn", title: tr!("Закрити"), onclick: move |_| on_close.call(()), Icon { name: "close" } } }
+            div { class: "seg",
+                for (k, label) in [("liked", tr!("Сподобалися")), ("recent", tr!("Нещодавні")), ("search", tr!("YouTube Music"))] {
+                    button { class: if cur == k { "on" } else { "" }, onclick: move |_| tab.set(k), "{label}" }
+                }
+            }
+            div { class: "search-box",
+                Icon { name: "search" }
+                input { class: "search-input", value: "{q}", placeholder: if cur == "search" { tr!("Назва пісні або виконавець") } else { tr!("Шукати в списку") },
+                    onmounted: move |e| async move { let _ = e.set_focus(true).await; }, oninput: move |e| q.set(e.value()) }
+            }
+            div { class: "dialog-list tall",
+                if cur == "search" && remote.read().is_none() { div { class: "loading", span { class: "spinner" } } }
+                if shown.is_empty() && !(cur == "search" && remote.read().is_none()) {
+                    p { class: "dim center", if cur == "search" && q.read().trim().chars().count() < 2 { {tr!("Введіть назву пісні або виконавця")} } else { {tr!("Нічого не знайдено")} } }
+                }
+                for s in shown {
+                    {
+                        let added = have.contains(&s.id);
+                        let s2 = s.clone();
+                        rsx! {
+                            div { key: "{s.id}", class: "row",
+                                Thumb { url: s.thumbnail.clone(), class: "t40".to_string(), round: false }
+                                div { class: "row-text", div { class: "row-title ellipsis", "{s.title}" } div { class: "row-sub ellipsis", "{s.artist_text()}" } }
+                                if added { span { class: "added", title: tr!("Уже в плейлисті"), Icon { name: "check", size: 20 } } }
+                                else { button { class: "icon-btn add-one", title: tr!("Додати в плейлист"), onclick: move |_| db::add_to_playlist(id, &[s2.clone()]), Icon { name: "add" } } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// A suggestion the keyboard can select in the search field.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pick { Text(String), Item(Item) }
+pub static PICKS: GlobalSignal<Vec<Pick>> = Signal::global(Vec::new);
+/// Selected suggestion (-1 = none: Enter searches for what was typed).
+pub static PICK_SEL: GlobalSignal<i32> = Signal::global(|| -1);
+
+/// Runs a search (or opens a pasted YouTube Music link).
+pub fn submit_search(text: String) {
+    let t = text.trim().to_string(); if t.is_empty() { return }
+    *PICK_SEL.write() = -1;
+    if let Some((k, id)) = crate::yt::parse_link(&t) {
+        match k { 'a' => go(Route::Album(id)), 'p' => go(Route::Playlist(id)), 'r' => go(Route::Artist(id)),
+            _ => { spawn(async move { if let Ok(s) = bg(async move { crate::yt::track(&id).await }).await { playback::play_song(s) } }); } }
+        return;
+    }
+    db::add_search(&t);
+    *QUERY.write() = t.clone();
+    go(Route::Results(t));
+}
+/// Enter in the search field: the selected suggestion, or a search for the text.
+pub fn submit_pick() {
+    let sel = *PICK_SEL.peek();
+    let pick = (sel >= 0).then(|| PICKS.peek().get(sel as usize).cloned()).flatten();
+    match pick {
+        Some(Pick::Text(t)) => submit_search(t),
+        Some(Pick::Item(it)) => { *PICK_SEL.write() = -1; open(&it, None) }
+        None => submit_search(QUERY.peek().clone()),
+    }
+}
+
+/// A genre or mood: its sections of playlists.
+#[component]
+pub fn Genre(id: String, name: String) -> Element {
+    let i2 = id.clone();
+    let page = use_resource(move || { let id = i2.clone(); async move { bg(async move { crate::yt::genre(&id).await }).await } });
+    rsx! {
+        div { class: "page",
+            TopBar { title: name.clone() }
+            match &*page.read() {
+                None => rsx! { div { class: "loading", span { class: "spinner" } } },
+                Some(Err(e)) => rsx! { ErrorNote { err: e.to_string() } },
+                Some(Ok(sh)) => rsx! { for s in sh.clone() { ShelfView { key: "{s.title}", shelf: s } } },
             }
         }
     }

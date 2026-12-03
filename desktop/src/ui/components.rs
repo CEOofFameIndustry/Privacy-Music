@@ -26,8 +26,25 @@ pub fn TopNav() -> Element {
             }
             div { class: "tn-center",
                 button { class: if home { "tn-home on" } else { "tn-home" }, title: tr!("Головна"), onclick: move |_| tab(Route::Home), Icon { name: "home", fill: home, size: 26 } }
-                button { class: if searching { "tn-search on" } else { "tn-search" }, onclick: move |_| tab(Route::Search),
-                    Icon { name: "search", size: 22 } span { class: "ellipsis", {tr!("Що хочете послухати?")} } }
+                // A real field: what is typed here is the search (the Search page shows the suggestions under it).
+                label { class: if searching { "tn-search on" } else { "tn-search" },
+                    Icon { name: "search", size: 22 }
+                    input { class: "tn-input", placeholder: tr!("Що хочете послухати?"), value: "{QUERY}", spellcheck: "false",
+                        onmounted: move |e| async move { if *FOCUS_SEARCH.peek() { let _ = e.set_focus(true).await; } },
+                        onfocus: move |_| { if !matches!(route(), Route::Search | Route::Results(_)) { tab(Route::Search) } },
+                        oninput: move |e| { *QUERY.write() = e.value(); *super::pages::PICK_SEL.write() = -1; if route() != Route::Search { tab(Route::Search) } },
+                        onkeydown: move |e: KeyboardEvent| {
+                            let n = super::pages::PICKS.peek().len() as i32;
+                            match e.key() {
+                                Key::ArrowDown => { e.prevent_default(); let v = *super::pages::PICK_SEL.peek(); *super::pages::PICK_SEL.write() = if n == 0 { -1 } else { (v + 1).min(n - 1) } }
+                                Key::ArrowUp => { e.prevent_default(); let v = *super::pages::PICK_SEL.peek(); *super::pages::PICK_SEL.write() = (v - 1).max(-1) }
+                                Key::Enter => super::pages::submit_pick(),
+                                Key::Escape => { *super::pages::PICK_SEL.write() = -1 }
+                                _ => {}
+                            }
+                        } }
+                    if !QUERY.read().is_empty() { button { class: "icon-btn", title: tr!("Очистити"), onclick: move |e| { e.prevent_default(); QUERY.write().clear() }, Icon { name: "close", size: 18 } } }
+                }
             }
             div { class: "tn-right",
                 if let Some(u) = UPDATE.read().clone() { UpdateCard { rel: u } }
@@ -38,43 +55,93 @@ pub fn TopNav() -> Element {
     }
 }
 
-/// The library panel (like Spotify's "Your Library"): create, filter chips, then every playlist, album and artist
-/// with its cover. Folds to covers only in a narrow window.
+/// The library panel: create / import, type filters, search, sort and view, then every playlist, album and artist with
+/// its cover. Its width is dragged at the right edge; it folds to covers only (button, or a narrow window).
 #[component]
 pub fn Sidebar() -> Element {
     let _ = LIBV.read();
     let r = route();
+    let st = SETTINGS.read().clone();
     let mut filter = use_signal(|| "");
+    let mut search = use_signal(|| None::<String>);
+    let mut menu = use_signal(|| None::<&'static str>);
     let f = *filter.read();
-    let playlists = db::playlists();
+    let q = search.read().clone().unwrap_or_default().trim().to_lowercase();
+    let view = if st.library_view.is_empty() { "list" } else { st.library_view.as_str() }.to_string();
+    let sort = if st.library_sort.is_empty() { "recent" } else { st.library_sort.as_str() }.to_string();
+    let collapsed = st.library_collapsed;
     let liked = db::liked().len();
     let downloads = db::downloads().len();
     let dl_active = super::dl::DOWNLOADS.read().iter().filter(|e| e.1 != super::dl::DlState::Failed).count();
-    let albums = if f.is_empty() || f == "albums" { db::saved("album") } else { vec![] };
-    let saved_pl = if f.is_empty() || f == "playlists" { db::saved("playlist") } else { vec![] };
-    let artists = if f.is_empty() || f == "artists" { db::saved("artist") } else { vec![] };
-    let show_pl = f.is_empty() || f == "playlists";
-    // One row: cover, title, "Kind • detail"; right-click / ⋯ opens the item's menu.
-    let row = |key: String, to: Route, cover: Element, title: String, sub: String, menu: Option<Item>| {
-        let cls = if r == to { "yl-item active" } else { "yl-item" };
-        let m2 = menu.clone();
-        rsx! {
-            div { key: "{key}", class: "{cls}", title: "{title}", "data-tip-narrow": "",
-                onclick: move |_| go(to.clone()),
-                oncontextmenu: move |e| { e.prevent_default(); if let Some(it) = menu.clone() { open_menu(&e, it, None, None) } },
-                {cover}
-                div { class: "yl-text", div { class: "yl-title ellipsis", "{title}" } div { class: "yl-sub ellipsis", "{sub}" } }
-                if let Some(it) = m2 { button { class: "icon-btn side-more", title: tr!("Більше"), onclick: move |e| { e.stop_propagation(); open_menu(&e, it.clone(), None, None) }, Icon { name: "more_horiz", size: 20 } } }
-            }
+    // Everything as plain entries first, so search / sort / view work the same for every kind.
+    struct Entry { key: String, to: Route, cover: Element, title: String, sub: String, creator: String, menu: Option<Item> }
+    let mut entries: Vec<Entry> = Vec::new();
+    if f.is_empty() || f == "playlists" {
+        for p in db::playlists() {
+            let it = Item::Local { id: p.id, title: p.name.clone(), count: p.count, thumbnail: p.thumbnail.clone() };
+            entries.push(Entry { key: format!("pl{}", p.id), to: Route::Local(p.id), cover: rsx! { PlaylistCover { pl: p.clone(), class: "yl-cover".to_string() } },
+                title: p.name.clone(), sub: tr!("Плейлист • {0} пісень", p.count), creator: String::new(), menu: Some(it) });
         }
-    };
+        for it in db::saved("playlist") {
+            let Item::Playlist { id, title, subtitle, .. } = &it else { continue };
+            entries.push(Entry { key: format!("sp{id}"), to: Route::Playlist(id.clone()), cover: rsx! { Thumb { url: it.thumbnail().map(String::from), class: "yl-cover".to_string(), round: false, fallback: "queue_music" } },
+                title: title.clone(), sub: if subtitle.is_empty() { tr!("Плейлист") } else { tr!("Плейлист • {0}", subtitle) }, creator: subtitle.clone(), menu: Some(it.clone()) });
+        }
+    }
+    if f.is_empty() || f == "albums" {
+        for it in db::saved("album") {
+            let Item::Album { id, title, artists, .. } = &it else { continue };
+            let who = artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
+            entries.push(Entry { key: format!("al{id}"), to: Route::Album(id.clone()), cover: rsx! { Thumb { url: it.thumbnail().map(String::from), class: "yl-cover".to_string(), round: false, fallback: "album" } },
+                title: title.clone(), sub: tr!("Альбом • {0}", who), creator: who, menu: Some(it.clone()) });
+        }
+    }
+    if f.is_empty() || f == "artists" {
+        for it in db::saved("artist") {
+            let Item::Artist { id, name, .. } = &it else { continue };
+            entries.push(Entry { key: format!("ar{id}"), to: Route::Artist(id.clone()), cover: rsx! { Thumb { url: it.thumbnail().map(String::from), class: "yl-cover".to_string(), round: true, fallback: "person" } },
+                title: name.clone(), sub: tr!("Виконавець"), creator: name.clone(), menu: Some(it.clone()) });
+        }
+    }
+    if !q.is_empty() { entries.retain(|e| e.title.to_lowercase().contains(&q) || e.creator.to_lowercase().contains(&q)) }
+    match sort.as_str() {
+        "alpha" => entries.sort_by_key(|e| e.title.to_lowercase()),
+        "creator" => entries.sort_by_key(|e| (e.creator.is_empty(), e.creator.to_lowercase(), e.title.to_lowercase())),
+        _ => {}
+    }
     let tile = |icon: &'static str, cls: &'static str| rsx! { div { class: "yl-tile {cls}", Icon { name: icon, fill: true, size: 22 } } };
+    let mut fixed: Vec<Entry> = Vec::new();
+    if f.is_empty() || f == "playlists" {
+        for (key, to, cover, title, sub) in [
+            ("liked", Route::Liked, tile("favorite", "liked"), tr!("Сподобалися"), tr!("Плейлист • {0} пісень", liked)),
+            ("dl", Route::Downloads, tile(if dl_active > 0 { "download" } else { "download_done" }, "dl"), tr!("Завантажено"), if dl_active > 0 { tr!("Завантажується: {0}", dl_active) } else { tr!("Плейлист • {0} пісень", downloads) }),
+            ("hist", Route::History, tile("history", "hist"), tr!("Історія"), tr!("Нещодавно прослухані")),
+        ] {
+            if q.is_empty() || title.to_lowercase().contains(&q) { fixed.push(Entry { key: key.into(), to, cover, title, sub, creator: String::new(), menu: None }) }
+        }
+    }
+    let sort_label = match sort.as_str() { "alpha" => tr!("За алфавітом"), "creator" => tr!("За автором"), _ => tr!("Нещодавні") };
+    let view_icon = match view.as_str() { "compact" => "menu", "grid" => "grid_view", _ => "format_list_bulleted" };
+    let searching = search.read().is_some();
     rsx! {
-        nav { class: "sidebar",
+        nav { class: if collapsed { "sidebar folded" } else { "sidebar" }, "data-view": "{view}",
             div { class: "yl-head",
-                button { class: "yl-name", title: tr!("Медіатека"), "data-tip-narrow": "", onclick: move |_| go(Route::LibSection("playlists".into())),
+                button { class: "yl-name", title: if collapsed { tr!("Розгорнути медіатеку") } else { tr!("Згорнути медіатеку") }, "data-tip-narrow": "",
+                    onclick: move |_| set(|s| s.library_collapsed = !s.library_collapsed),
                     Icon { name: "library_music", fill: true, size: 24 } span { {tr!("Медіатека")} } }
-                button { class: "tn-round small", title: tr!("Створити плейлист"), onclick: move |_| *NEW_PLAYLIST.write() = true, Icon { name: "add", size: 20 } }
+                div { class: "yl-actions",
+                    button { class: "tn-round small", title: tr!("Створити або імпортувати"), onclick: move |_| menu.set(if menu.peek().is_some() { None } else { Some("add") }), Icon { name: "add", size: 20 } }
+                    button { class: "tn-round small", title: if st.library_width >= 480 { tr!("Звузити медіатеку") } else { tr!("Ширша медіатека (сітка обкладинок)") },
+                        onclick: move |_| { let wide = SETTINGS.peek().library_width >= 480; set(move |s| { if wide { s.library_width = 300; s.library_view = "list".into() } else { s.library_width = 560; s.library_view = "grid".into() } }) },
+                        Icon { name: if st.library_width >= 480 { "close_fullscreen" } else { "open_in_full" }, size: 18 } }
+                }
+                if *menu.read() == Some("add") {
+                    div { class: "dev-scrim", onclick: move |_| menu.set(None) }
+                    div { class: "yl-pop",
+                        button { class: "sort-item", onclick: move |_| { menu.set(None); *NEW_PLAYLIST.write() = true }, Icon { name: "queue_music", size: 20 } div { class: "grow", div { {tr!("Створити плейлист")} } div { class: "dim small", {tr!("Порожній плейлист на цьому пристрої")} } } }
+                        button { class: "sort-item", onclick: move |_| { menu.set(None); go(Route::Import) }, Icon { name: "upload_file", size: 20 } div { class: "grow", div { {tr!("Імпортувати музику")} } div { class: "dim small", {tr!("Telegram, Spotify, YouTube Music, CSV, резервна копія з телефона")} } } }
+                    }
+                }
             }
             div { class: "yl-chips",
                 if !f.is_empty() { button { class: "chip x", title: tr!("Усе"), onclick: move |_| filter.set(""), Icon { name: "close", size: 16 } } }
@@ -82,40 +149,61 @@ pub fn Sidebar() -> Element {
                     if f.is_empty() || f == id { button { class: if f == id { "chip on" } else { "chip" }, onclick: move |_| filter.set(if *filter.peek() == id { "" } else { id }), "{label}" } }
                 }
             }
-            div { class: "yl-list",
-                if show_pl {
-                    {row("liked".into(), Route::Liked, tile("favorite", "liked"), tr!("Сподобалися"), tr!("Плейлист • {0} пісень", liked), None)}
-                    {row("dl".into(), Route::Downloads, tile(if dl_active > 0 { "download" } else { "download_done" }, "dl"), tr!("Завантажено"),
-                        if dl_active > 0 { tr!("Завантажується: {0}", dl_active) } else { tr!("Плейлист • {0} пісень", downloads) }, None)}
-                    {row("hist".into(), Route::History, tile("history", "hist"), tr!("Історія"), tr!("Нещодавно прослухані"), None)}
-                    for p in playlists {
-                        {
-                            let it = Item::Local { id: p.id, title: p.name.clone(), count: p.count, thumbnail: p.thumbnail.clone() };
-                            let cover = rsx! { PlaylistCover { pl: p.clone(), class: "yl-cover".to_string() } };
-                            row(format!("pl{}", p.id), Route::Local(p.id), cover, p.name.clone(), tr!("Плейлист • {0} пісень", p.count), Some(it))
+            div { class: "yl-tools",
+                if searching {
+                    div { class: "yl-search",
+                        Icon { name: "search", size: 18 }
+                        input { placeholder: tr!("Шукати в медіатеці"), value: "{search.read().clone().unwrap_or_default()}",
+                            onmounted: move |e| async move { let _ = e.set_focus(true).await; },
+                            oninput: move |e| search.set(Some(e.value())),
+                            onkeydown: move |e| if e.key() == Key::Escape { search.set(None) } }
+                        button { class: "icon-btn", title: tr!("Закрити пошук"), onclick: move |_| search.set(None), Icon { name: "close", size: 16 } }
+                    }
+                } else {
+                    button { class: "icon-btn", title: tr!("Шукати в медіатеці"), onclick: move |_| search.set(Some(String::new())), Icon { name: "search", size: 20 } }
+                    div { class: "grow" }
+                }
+                button { class: "sort-btn", title: tr!("Сортування й подання"), onclick: move |_| menu.set(if menu.peek().is_some() { None } else { Some("sort") }),
+                    if !searching { span { "{sort_label}" } } Icon { name: view_icon, size: 18 } }
+                if *menu.read() == Some("sort") {
+                    div { class: "dev-scrim", onclick: move |_| menu.set(None) }
+                    div { class: "yl-pop right",
+                        div { class: "sort-head", {tr!("Сортування")} }
+                        for (id, label) in [("recent", tr!("Нещодавні")), ("alpha", tr!("За алфавітом")), ("creator", tr!("За автором"))] {
+                            button { class: if sort == id { "sort-item on" } else { "sort-item" }, onclick: move |_| set(move |s| s.library_sort = id.into()), span { class: "grow", "{label}" } if sort == id { Icon { name: "check", size: 18 } } }
+                        }
+                        div { class: "sort-head", {tr!("Подання")} }
+                        for (id, icon, label) in [("list", "format_list_bulleted", tr!("Список")), ("compact", "menu", tr!("Компактний")), ("grid", "grid_view", tr!("Сітка"))] {
+                            button { class: if view == id { "sort-item on" } else { "sort-item" }, onclick: move |_| set(move |s| s.library_view = id.into()), Icon { name: icon, size: 18 } span { class: "grow", "{label}" } if view == id { Icon { name: "check", size: 18 } } }
                         }
                     }
-                    for it in saved_pl {
-                        { let (id, t, sub) = match &it { Item::Playlist { id, title, subtitle, .. } => (id.clone(), title.clone(), subtitle.clone()), _ => return rsx! {} };
-                          let cover = rsx! { Thumb { url: it.thumbnail().map(String::from), class: "yl-cover".to_string(), round: false, fallback: "queue_music" } };
-                          row(format!("sp{id}"), Route::Playlist(id), cover, t, if sub.is_empty() { tr!("Плейлист") } else { tr!("Плейлист • {0}", sub) }, Some(it.clone())) }
-                    }
-                }
-                for it in albums {
-                    { let Item::Album { id, title, artists, .. } = &it else { return rsx! {} };
-                      let who = artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
-                      let cover = rsx! { Thumb { url: it.thumbnail().map(String::from), class: "yl-cover".to_string(), round: false, fallback: "album" } };
-                      row(format!("al{id}"), Route::Album(id.clone()), cover, title.clone(), tr!("Альбом • {0}", who), Some(it.clone())) }
-                }
-                for it in artists {
-                    { let Item::Artist { id, name, .. } = &it else { return rsx! {} };
-                      let cover = rsx! { Thumb { url: it.thumbnail().map(String::from), class: "yl-cover".to_string(), round: true, fallback: "person" } };
-                      row(format!("ar{id}"), Route::Artist(id.clone()), cover, name.clone(), tr!("Виконавець"), Some(it.clone())) }
                 }
             }
+            div { class: "yl-list",
+                for e in fixed.into_iter().chain(entries) {
+                    {
+                        let cls = if r == e.to { "yl-item active" } else { "yl-item" };
+                        let (to, m1, m2) = (e.to.clone(), e.menu.clone(), e.menu.clone());
+                        rsx! {
+                            div { key: "{e.key}", class: "{cls}", title: "{e.title}", "data-tip-narrow": "",
+                                onclick: move |_| go(to.clone()),
+                                oncontextmenu: move |ev| { ev.prevent_default(); if let Some(it) = m1.clone() { open_menu(&ev, it, None, None) } },
+                                {e.cover}
+                                div { class: "yl-text", div { class: "yl-title ellipsis", "{e.title}" } div { class: "yl-sub ellipsis", "{e.sub}" } }
+                                if let Some(it) = m2 { button { class: "icon-btn side-more", title: tr!("Більше"), onclick: move |ev| { ev.stop_propagation(); open_menu(&ev, it.clone(), None, None) }, Icon { name: "more_horiz", size: 20 } } }
+                            }
+                        }
+                    }
+                }
+                if !q.is_empty() && search.read().is_some() { div { class: "yl-empty dim small", {tr!("Шукаються назви плейлистів, альбомів і виконавців у медіатеці")} } }
+            }
+            // Drag to change the panel's width: assets/ui.js moves the edge live and reports the final width here once.
+            div { class: "lib-resize", title: tr!("Перетягніть, щоб змінити ширину") }
+            input { class: "lib-w-sink", r#type: "hidden", oninput: move |e| if let Ok(w) = e.value().parse::<u32>() { set(move |s| s.library_width = w.clamp(220, 640)) } }
         }
     }
 }
+
 
 /// "Create playlist" from the sidebar (any screen): a name, then the new playlist opens.
 pub static NEW_PLAYLIST: GlobalSignal<bool> = Signal::global(|| false);
@@ -225,7 +313,8 @@ pub fn ItemRow(item: Item, context: Option<RowQueue>, ctx_title: Option<String>,
                     onclick: move |e| { e.stop_propagation(); db::set_liked(&s, !liked); toast(if liked { tr!("Прибрано з «Сподобалися»") } else { tr!("Додано в «Сподобалися»") }) },
                     Icon { name: if liked { "check_circle" } else { "add_circle" }, fill: liked, size: 20 } }
             }
-            if !dur.is_empty() { span { class: "dur", "{dur}" } }
+            // Always there (empty when unknown), so like / ⋯ buttons line up in every row.
+            span { class: "dur", "{dur}" }
             button { class: "icon-btn more", title: tr!("Більше"), onclick: move |e| { e.stop_propagation(); open_menu(&e, it3.clone(), queue_index, local) }, Icon { name: "more_horiz" } }
         }
     }
@@ -254,19 +343,29 @@ pub fn ItemCard(item: Item) -> Element {
 pub fn ShelfView(shelf: Shelf, #[props(default)] on_refresh: Option<EventHandler<()>>) -> Element {
     let songs: Vec<Song> = shelf.items.iter().filter_map(|i| if let Item::Song(s) = i { Some(s.clone()) } else { None }).collect();
     let ctx = if shelf.list && !songs.is_empty() { Some(RowQueue::new(songs)) } else { None };
+    // "Title ›" opens everything in the shelf (as a grid / the full list) right here; again = back to one row.
+    let mut all = use_signal(|| false);
+    let expanded = *all.read();
+    // 12 rows fill 1, 2, 3 or 4 columns evenly (16 left a lone row under the last column).
+    let rows = if expanded { usize::MAX } else { 12 };
+    let more = if shelf.list { shelf.items.len() > 12 } else { shelf.items.len() > 5 };
     rsx! {
         section { class: "shelf",
-            h2 { class: "shelf-title", "{shelf.title}"
+            h2 { class: "shelf-title",
+                if more {
+                    button { class: "shelf-open", title: if expanded { tr!("Згорнути") } else { tr!("Показати всі") }, onclick: move |_| { let v = *all.peek(); all.set(!v) },
+                        span { "{shelf.title}" } span { class: if expanded { "chev open" } else { "chev" }, Icon { name: "chevron_right" } } }
+                } else { span { "{shelf.title}" } }
                 if let Some(r) = on_refresh {
                     button { class: "icon-btn shelf-refresh", title: tr!("Оновити добірку"), onclick: move |_| r.call(()), Icon { name: "refresh", size: 20 } }
-                } else { Icon { name: "chevron_right" } }
+                }
             }
             if shelf.list {
                 div { class: "list-grid",
-                    for item in shelf.items.iter().take(16) { ItemRow { key: "{item.key()}", item: item.clone(), context: ctx.clone(), ctx_title: Some(shelf.title.clone()) } }
+                    for item in shelf.items.iter().take(rows) { ItemRow { key: "{item.key()}", item: item.clone(), context: ctx.clone(), ctx_title: Some(shelf.title.clone()) } }
                 }
             } else {
-                div { class: "carousel",
+                div { class: if expanded { "grid shelf-grid" } else { "carousel" },
                     for (i, item) in shelf.items.iter().enumerate() { ItemCard { key: "{i}:{item.key()}", item: item.clone() } }
                 }
             }
@@ -311,6 +410,37 @@ pub async fn songs_of(item: &Item) -> Vec<Song> {
     }
 }
 
+/// "Delete playlist?" with its name — deleting is never one click away.
+pub fn confirm_delete_playlist(id: i64, name: String) {
+    ask(tr!("Видалити плейлист «{0}»?", name), tr!("Плейлист і порядок пісень у ньому буде видалено з цього пристрою. Самі пісні, лайки й завантаження залишаться."),
+        tr!("Видалити"), true, move || { db::delete_playlist(id); if route() == Route::Local(id) { back() } toast(tr!("Плейлист видалено")) });
+}
+
+/// A yes / no question before an action that can't be undone.
+#[derive(Clone)]
+pub struct Ask { pub title: String, pub text: String, pub ok: String, pub danger: bool, pub action: std::rc::Rc<dyn Fn()> }
+pub static ASK: GlobalSignal<Option<Ask>> = Signal::global(|| None);
+pub fn ask(title: String, text: String, ok: String, danger: bool, action: impl Fn() + 'static) {
+    *ASK.write() = Some(Ask { title, text, ok, danger, action: std::rc::Rc::new(action) });
+}
+#[component]
+pub fn AskDialog() -> Element {
+    let Some(a) = ASK.read().clone() else { return rsx! {} };
+    let act = a.action.clone();
+    rsx! {
+        div { class: "scrim dim", onclick: move |_| *ASK.write() = None }
+        div { class: "dialog", role: "alertdialog",
+            h3 { "{a.title}" }
+            p { class: "pre", "{a.text}" }
+            div { class: "pills dialog-btns",
+                button { class: "btn", onclick: move |_| *ASK.write() = None, {tr!("Скасувати")} }
+                button { class: if a.danger { "btn danger" } else { "btn accent" }, onmounted: move |e| async move { let _ = e.set_focus(true).await; },
+                    onclick: move |_| { *ASK.write() = None; act() }, "{a.ok}" }
+            }
+        }
+    }
+}
+
 #[component]
 pub fn Menu() -> Element {
     let Some(req) = MENU.read().clone() else { return rsx!{} };
@@ -332,10 +462,11 @@ pub fn Menu() -> Element {
     }}}
     rsx! {
         div { class: "scrim", onclick: move |_| close(), oncontextmenu: move |e| { e.prevent_default(); close() } }
-        div { class: "menu", style: "left:min({x}px, calc(100vw - 290px)); top:min({y}px, calc(100vh - 460px));",
+        // Placed by assets/ui.js once its height is known: kept inside the window, opening upwards near the bottom edge.
+        div { class: "menu", "data-x": "{x}", "data-y": "{y}", style: "left:{x}px; top:{y}px; visibility:hidden;",
             div { class: "menu-head",
-                Thumb { url: item.thumbnail().map(String::from), class: "t40".to_string(), round: item.is_round(), fallback: fallback_icon(&item) }
-                div { class: "row-text", div { class: "row-title ellipsis", "{item.title()}" } div { class: "row-sub ellipsis", "{item.subtitle()}" } }
+                Thumb { url: item.thumbnail().map(String::from), class: "t48".to_string(), round: item.is_round(), fallback: fallback_icon(&item) }
+                div { class: "row-text", div { class: "row-title ellipsis2", title: "{item.title()}", "{item.title()}" } div { class: "row-sub ellipsis2", "{item.subtitle()}" } }
             }
             {act!(tr!("Відтворити"), "play_arrow", |it: Item| { dioxus::dioxus_core::spawn_forever(async move { let s = songs_of(&it).await; let t = it.title().to_string(); playback::play_queue(s, 0, Some(t), false) }); })}
             if !matches!(item, Item::Song(_)) {
@@ -371,6 +502,9 @@ pub fn Menu() -> Element {
             if let Some(q) = req.queue_index {
                 {act!(tr!("Видалити з черги"), "close", move |_| playback::remove_at(q))}
             }
+            if let Some(s) = song.clone().filter(|_| route() == Route::History) {
+                {act!(tr!("Видалити з історії"), "history", move |_| { db::remove_history(&s.id); toast(tr!("Прибрано з історії")) })}
+            }
             if let Some((pid, pos)) = req.local_playlist {
                 {act!(tr!("Видалити з плейлиста"), "close", move |_| { let mut v = db::playlist_songs(pid); if pos < v.len() { v.remove(pos); db::set_playlist_songs(pid, &v) } })}
             }
@@ -379,7 +513,7 @@ pub fn Menu() -> Element {
                 {act!(tr!("Копіювати посилання"), "link", move |_| { copy(&link); toast(tr!("Посилання скопійовано")) })}
             }
             if let Item::Local { id, .. } = item.clone() {
-                {act!(tr!("Видалити плейлист"), "delete", move |_| { db::delete_playlist(id); if route() == Route::Local(id) { back() } })}
+                {act!(tr!("Видалити плейлист"), "delete", move |it: Item| confirm_delete_playlist(id, it.title().to_string()))}
             }
         }
     }
@@ -453,7 +587,9 @@ fn sort_options(custom: bool) -> Vec<(&'static str, String)> {
     v
 }
 pub fn list_sort(list: &str, custom: bool) -> String {
-    SETTINGS.read().list_sort.get(list).cloned().unwrap_or_else(|| if custom { "custom".into() } else { "recent".into() })
+    // Playlists and albums open in their own order; "Liked" and "Downloads" newest first until you choose otherwise.
+    let own = custom && !matches!(list, "liked" | "downloads");
+    SETTINGS.read().list_sort.get(list).cloned().unwrap_or_else(|| if own { "custom".into() } else { "recent".into() })
 }
 /// Which songs to show, in which order: indexes into `songs`. `newest_first` = the list is already stored newest first
 /// (liked songs, history); otherwise later songs were added later (playlists, downloads).
@@ -564,7 +700,7 @@ fn UpdateCard(rel: crate::update::Release) -> Element {
     let (url, ver) = (rel.url.clone(), rel.version.clone());
     rsx! {
         div { class: "update-card",
-            div { class: "update-title", Icon { name: "new_releases", size: 18 } span { {tr!("Доступна версія {0}", rel.version)} } }
+            div { class: "update-title", Icon { name: "upgrade", size: 18 } span { {tr!("Доступна версія {0}", rel.version)} } }
             div { class: "update-btns",
                 button { class: "btn small accent", onclick: move |_| open.set(true), {tr!("Оновити")} }
                 button { class: "btn small", title: tr!("Не нагадувати про цю версію"), onclick: move |_| { let v = ver.clone(); set(move |s| s.update_skipped = v); *UPDATE.write() = None }, {tr!("Пропустити")} }

@@ -106,7 +106,8 @@ fn main() -> anyhow::Result<()> {
     // only connection allowed is to the local UI engine.
     let head = format!(r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' dioxus:; style-src 'self' 'unsafe-inline' dioxus:; img-src http://pmimg.localhost pmimg: data: dioxus:; font-src data: dioxus:; connect-src 'self' dioxus: ipc: http://ipc.localhost ws://127.0.0.1:*; media-src 'none'; frame-src 'none'"><script>{}</script><script>{}</script>"#, ui::player::LYRICS_JS, include_str!("../assets/ui.js"));
     let cfg = Config::new()
-        .with_window(WindowBuilder::new().with_title("Privacy Music").with_decorations(!tiling_wm()).with_inner_size(test_size().unwrap_or(LogicalSize::new(1280.0, 820.0))).with_min_inner_size(LogicalSize::new(420.0, 360.0)))
+        // Started at login (`--tray`): only the tray icon; the window opens from it.
+        .with_window(WindowBuilder::new().with_visible(!std::env::args().any(|a| a == "--tray")).with_title("Privacy Music").with_decorations(!tiling_wm()).with_inner_size(test_size().unwrap_or(LogicalSize::new(1280.0, 820.0))).with_min_inner_size(LogicalSize::new(420.0, 360.0)))
         .with_background_color((0, 0, 0, 255))
         .with_icon(dioxus::desktop::icon_from_memory(include_bytes!("../assets/icon-256.png")).expect("icon"))
         .with_close_behaviour(if settings::get().close_to_tray { dioxus::desktop::WindowCloseBehaviour::WindowHides } else { dioxus::desktop::WindowCloseBehaviour::WindowCloses })

@@ -17,7 +17,9 @@
     }
     function show(el, text) {
         if (!el.isConnected || cur !== el) return;
-        if (!tip) { tip = document.createElement('div'); tip.className = 'pm-tip'; tip.setAttribute('role', 'tooltip'); document.body.appendChild(tip); }
+        // Inside .app: the theme colours are defined there (on <body> the tip had no background and showed through).
+        const host = document.querySelector('.app') || document.body;
+        if (!tip || tip.parentNode !== host) { tip?.remove(); tip = document.createElement('div'); tip.className = 'pm-tip'; tip.setAttribute('role', 'tooltip'); host.appendChild(tip); }
         tip.textContent = text;
         const r = el.getBoundingClientRect();
         tip.style.left = '0px'; tip.style.top = '0px';
@@ -85,6 +87,43 @@
         for (const m of muts) if (m.type === 'childList' && m.target.dataset && m.target.dataset.flip !== undefined) lists.add(m.target);
         for (const c of lists) flip(c);
     }).observe(document.documentElement, {childList: true, subtree: true});
+
+    // ---------- context menu placement ----------
+    // A menu opens at the pointer; near the right / bottom edge it moves left / opens upwards, and a menu taller than
+    // the window scrolls, so its last item is never cut off at the edge.
+    function placeMenu(m) {
+        const pad = 8, x = +m.dataset.x, y = +m.dataset.y;
+        m.style.maxHeight = (innerHeight - pad * 2) + 'px';
+        const w = m.offsetWidth, h = m.offsetHeight;
+        let left = Math.min(x, innerWidth - w - pad), top = y;
+        if (y + h > innerHeight - pad) top = y - h >= pad ? y - h : Math.max(pad, innerHeight - h - pad);
+        m.style.left = Math.max(pad, left) + 'px'; m.style.top = top + 'px';
+        m.style.transformOrigin = (top < y ? 'bottom' : 'top') + ' left';
+        m.style.visibility = 'visible';
+    }
+    new MutationObserver(() => { for (const m of document.querySelectorAll('.menu[data-x]')) if (m.style.visibility === 'hidden') placeMenu(m); })
+        .observe(document.documentElement, {childList: true, subtree: true});
+
+    // ---------- library panel width ----------
+    // Dragging its right edge sets --lib-w on .app as the pointer moves (no round trip per move); the final width is
+    // handed to the app once, on release, through a hidden input.
+    document.addEventListener('pointerdown', e => {
+        const h = e.target.closest && e.target.closest('.lib-resize');
+        if (!h) return;
+        e.preventDefault();
+        const app = document.querySelector('.app'), side = h.closest('.sidebar');
+        const left = side.getBoundingClientRect().left;
+        let w = side.offsetWidth;
+        app.dataset.resizing = '1';
+        const move = ev => { w = Math.round(Math.min(640, Math.max(220, ev.clientX - left))); app.style.setProperty('--lib-w', w + 'px'); };
+        const up = () => {
+            removeEventListener('pointermove', move); removeEventListener('pointerup', up);
+            delete app.dataset.resizing;
+            const sink = side.querySelector('.lib-w-sink');
+            if (sink) { sink.value = String(w); sink.dispatchEvent(new Event('input', {bubbles: true})); }
+        };
+        addEventListener('pointermove', move); addEventListener('pointerup', up);
+    }, true);
 
     // Scroll the playing song of a queue to the top of its panel (instead of the list's start or end).
     window.pmShowCurrent = () => requestAnimationFrame(() => {

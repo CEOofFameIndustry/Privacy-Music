@@ -78,6 +78,7 @@ pub fn Settings() -> Element {
                                         for v in [75u32, 80, 90, 100, 110, 125, 150, 175, 200] { option { value: "{v}", selected: v == s.ui_scale, "{v}%" } }
                                     }
                                 }
+                                AutostartRow {}
                                 Toggle { icon: "close_fullscreen", title: tr!("Згортати в трей при закритті"), sub: Some(tr!("Хрестик і комбінація закриття ховають вікно, музика грає далі. Повністю вийти — Ctrl+Q або «Закрити Privacy Music» у меню трею")), on: s.close_to_tray, onchange: move |v| set(|s| s.close_to_tray = v) }
                                 label { class: "set-row", Ic { name: "tune" } div { class: "grow", div { {tr!("Апаратне прискорення")} } div { class: "dim small", {tr!("Якщо інтерфейс гальмує, спробуйте інший варіант. Застосовується після перезапуску")} } }
                                     select { onchange: move |e| { let v = e.value(); set(|s| s.gpu = v) },
@@ -105,6 +106,8 @@ pub fn Settings() -> Element {
                                         for v in [0u32, 2, 4, 6, 8, 10, 12] { option { value: "{v}", selected: v == s.crossfade_secs, if v == 0 { {tr!("Вимкнено")} } else { {tr!("{0} с", v)} } } }
                                     }
                                 }
+                                Toggle { icon: "album", title: tr!("Альбоми без переходу"), sub: Some(tr!("Пісні одного альбому йдуть одна за одною без накладання, як задумав виконавець. Вимкніть, щоб плавний перехід був і в альбомах (наприклад, у збірках і саундтреках)")), on: s.album_gapless, onchange: move |v| set(|s| s.album_gapless = v) }
+                                Toggle { icon: "headphones", title: tr!("Моноаудіо"), sub: Some(tr!("Однаковий звук в обох каналах: зручно з одним навушником")), on: s.mono, onchange: move |v| { playback::set_mono(v); *SETTINGS.write() = crate::settings::get() } }
                                 OutputDevice {}
                                 Toggle { icon: "volume_up", title: tr!("Підсилення гучності до 150%"), sub: Some(tr!("Для тихих записів і слабких динаміків. Обмежувач не дає звуку хрипіти")), on: s.volume_boost,
                                     onchange: move |v| { set(|s| { s.volume_boost = v; if !v && s.volume > 1.0 { s.volume = 1.0 } }); playback::set_volume(crate::settings::get().volume) } }
@@ -127,11 +130,13 @@ pub fn Settings() -> Element {
                         },
                         "content" => rsx! {
                             h2 { {tr!("Вміст")} }
+                            p { class: "dim", {tr!("Це те, що віддає YouTube Music. Мова самого застосунку (меню, кнопки) — у розділі «Загальні».")} " "
+                                button { class: "link-btn", onclick: move |_| sec.set("general"), {tr!("Змінити мову інтерфейсу")} } }
                             div { class: "group",
-                                label { class: "set-row", Ic { name: "language" } div { class: "grow", {tr!("Мова вмісту YouTube")} }
-                                    select { value: "{s.hl}", onchange: move |e| { let v = e.value(); set(|s| s.hl = v) }, for (c, n) in HL { option { value: "{c}", selected: s.hl == *c, "{n}" } } } }
-                                label { class: "set-row", Ic { name: "public" } div { class: "grow", {tr!("Регіон вмісту")} }
-                                    select { value: "{s.gl}", onchange: move |e| { let v = e.value(); set(|s| s.gl = v) }, for c in GL { option { value: "{c}", selected: s.gl == *c, "{c}" } } } }
+                                label { class: "set-row", Ic { name: "language" } div { class: "grow", div { {tr!("Мова вмісту YouTube")} } div { class: "dim small", {tr!("Мова назв розділів, описів, підказок пошуку й жанрів від YouTube. Назви пісень лишаються такими, як їх завантажили виконавці")} } }
+                                    select { value: "{s.hl}", onchange: move |e| { let v = e.value(); set(|s| s.hl = v); toast(tr!("Збережено. Розділи оновляться, коли ви їх відкриєте")) }, for (c, n) in HL { option { value: "{c}", selected: s.hl == *c, "{n}" } } } }
+                                label { class: "set-row", Ic { name: "public" } div { class: "grow", div { {tr!("Регіон вмісту")} } div { class: "dim small", {tr!("Країна для нових релізів, чартів і жанрових добірок. Рекомендації «Для вас» і «Схожі» залежать від пісень, які ви слухаєте, тож мова в них може відрізнятися")} } }
+                                    select { value: "{s.gl}", onchange: move |e| { let v = e.value(); set(|s| s.gl = v); toast(tr!("Збережено. Розділи оновляться, коли ви їх відкриєте")) }, for c in GL { option { value: "{c}", selected: s.gl == *c, "{c}" } } } }
                             }
                         },
                         "privacy" => rsx! {
@@ -160,9 +165,8 @@ pub fn Settings() -> Element {
                             h2 { {tr!("Дані")} }
                             div { class: "group",
                                 Link { icon: "upload_file", title: tr!("Імпорт"), sub: Some(tr!("Telegram, посилання, таблиця CSV, резервна копія; перенесення на інший комп'ютер")), onclick: move |_| go(Route::Import) }
-                                Link { icon: "cleaning_services", title: tr!("Очистити кеш"), sub: Some(tr!("Аудіо й обкладинки, які зберігалися для швидкого відтворення")), onclick: move |_| {
-                                    let _ = std::fs::remove_dir_all(crate::settings::cache_dir().join("audio")); let _ = std::fs::remove_dir_all(crate::settings::cache_dir().join("img")); toast(tr!("Кеш очищено")) } }
-                                Link { icon: "delete_forever", title: tr!("Стерти всі дані"), sub: Some(tr!("Медіатека, історія, плейлисти, завантаження, кеш і акаунт")), onclick: move |_| confirm.set(Some("wipe")) }
+                                StorageRows {}
+                                Link { icon: "delete_forever", title: tr!("Стерти всі дані"), sub: Some(tr!("Медіатека, лайки, плейлисти, історія, статистика, завантаження й кеш на цьому комп'ютері")), onclick: move |_| confirm.set(Some("wipe")) }
                             }
                         },
                         "support" => rsx! {
@@ -196,7 +200,7 @@ pub fn Settings() -> Element {
                     }
                 } else {
                     h3 { {tr!("Стерти всі дані?")} }
-                    p { {tr!("Буде видалено всю медіатеку, історію, пошуки, плейлисти, завантаження, кеш, чергу та вихід з акаунта. Це не можна скасувати.")} }
+                    p { class: "pre", {tr!("З цього комп'ютера буде видалено:\n• медіатеку: лайки, плейлисти, збережені альбоми й виконавців\n• історію прослуховування й пошуку, статистику\n• завантажені пісні й кеш\n• збережену чергу\n\nНалаштування залишаться. Акаунта в застосунку немає, тож нічого поза цим комп'ютером не зміниться. Це не можна скасувати.")} }
                     div { class: "pills",
                         button { class: "btn", onclick: move |_| confirm.set(None), {tr!("Скасувати")} }
                         button { class: "btn danger", onclick: move |_| {
@@ -374,7 +378,12 @@ pub fn Stats() -> Element {
     let _ = tick.read();
     let now = db::now_ms();
     let plays = db::plays();
-    let from = if *range.read() > 0 { now - *range.read() * 86_400_000 } else { 0 };
+    // -1 = today (since local midnight); otherwise the last N days; 0 = all time.
+    let from = match *range.read() {
+        -1 => { use chrono::TimeZone; let d = chrono::Local::now().date_naive().and_hms_opt(0, 0, 0).unwrap(); chrono::Local.from_local_datetime(&d).single().map(|t| t.timestamp_millis()).unwrap_or(now - 86_400_000) }
+        n if n > 0 => now - n * 86_400_000,
+        _ => 0,
+    };
     let rows: Vec<&(Song, i64, i64)> = plays.iter().filter(|p| p.1 >= from).collect();
     let is_stream = |r: &(Song, i64, i64)| { let d = r.0.duration.map(|d| d as i64 * 1000).unwrap_or(0); r.2 >= 30_000 || (d > 0 && d < 30_000 && r.2 >= d * 9 / 10) };
     let minutes: i64 = rows.iter().map(|r| r.2).sum::<i64>() / 60_000;
@@ -394,20 +403,35 @@ pub fn Stats() -> Element {
         div { class: "page",
             TopBar { title: tr!("Статистика") }
             div { class: "chips",
-                for (d, l) in [(28, tr!("4 тижні")), (183, tr!("6 місяців")), (0, tr!("Весь час"))] { button { class: if *range.read() == d { "chip on" } else { "chip" }, onclick: move |_| range.set(d), "{l}" } }
+                for (d, l) in [(-1, tr!("Сьогодні")), (7, tr!("7 днів")), (28, tr!("4 тижні")), (183, tr!("6 місяців")), (0, tr!("Весь час"))] { button { class: if *range.read() == d { "chip on" } else { "chip" }, onclick: move |_| range.set(d), "{l}" } }
             }
             if !SETTINGS.read().stats { p { class: "dim", {tr!("Збір статистики вимкнено в налаштуваннях.")} } }
             div { class: "stat-cards",
                 div { class: "stat", b { "{minutes}" } span { {tr!("хвилин прослухано")} } }
                 div { class: "stat", b { "{streams}" } span { {tr!("прослуховувань")} } }
             }
-            h2 { class: "section-head", {tr!("Топ пісень")} }
-            for (i, (s, n, _)) in top_songs.iter().take(20).enumerate() {
-                div { key: "{s.id}", class: "stat-row", span { class: "idx", "{i + 1}" } ItemRow { item: Item::Song(s.clone()) } span { class: "dim", {tr!("{0} разів", n)} } }
-            }
-            h2 { class: "section-head", {tr!("Топ виконавців")} }
-            for (i, (a, (ms, _))) in top_artists.iter().take(20).enumerate() {
-                div { key: "{a}", class: "stat-row plain", span { class: "idx", "{i + 1}" } span { class: "grow", "{a}" } span { class: "dim", {tr!("{0} хв", ms / 60_000)} } }
+            if rows.is_empty() { p { class: "dim", {tr!("За цей час ще нічого не прослухано.")} } }
+            // Wide window: artists next to the songs (not lost under a long list); narrow: one under the other.
+            div { class: "stats-cols",
+                div {
+                    h2 { class: "section-head", {tr!("Топ пісень")} }
+                    for (i, (s, n, _)) in top_songs.iter().take(20).enumerate() {
+                        div { key: "{s.id}", class: "stat-row", span { class: "idx", "{i + 1}" } ItemRow { item: Item::Song(s.clone()) } span { class: "stat-n", {tr!("{0} разів", n)} } }
+                    }
+                }
+                div {
+                    h2 { class: "section-head", {tr!("Топ виконавців")} }
+                    div { class: "artist-stats",
+                        for (i, (a, (ms, n))) in top_artists.iter().take(20).enumerate() {
+                            div { key: "{a}", class: "artist-stat",
+                                span { class: "idx", "{i + 1}" }
+                                span { class: "artist-ini", {a.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()} }
+                                div { class: "grow", div { class: "artist-name ellipsis", "{a}" }
+                                    div { class: "dim small", {tr!("{0} хв", ms / 60_000)} " · " {tr!("{0} прослуховувань", n)} } }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -674,6 +698,7 @@ pub fn Import() -> Element {
             TopBar { title: tr!("Імпорт") }
             match step.read().clone() {
                 Step::Idle => rsx! {
+                    p { class: "dim import-intro", {tr!("Перенесіть музику, яку вже зібрали деінде: аудіо з чатів Telegram, плейлисти Spotify і YouTube Music за посиланням, таблиці CSV / Excel (Exportify, TuneMyMusic, Google Takeout) або всю медіатеку з телефона. Усе стає плейлистами на цьому комп'ютері.")} }
                     div { class: "chips",
                         for (id, label) in [("telegram", "Telegram".to_string()), ("link", tr!("Посилання")), ("table", tr!("Таблиця")), ("phone", tr!("З резервної копії"))] {
                             button { class: if *src_tab.read() == id { "chip on" } else { "chip" }, onclick: move |_| src_tab.set(id), "{label}" }
@@ -801,23 +826,34 @@ fn DevicesSettings() -> Element {
     }
 }
 
-/// Where the sound goes: the system default (follows headphones being plugged in / out) or a fixed device.
+/// Where the sound goes: the system default (follows headphones being plugged in / out) or a fixed output.
+/// A list of rows rather than a drop-down: output names are long, and the system drop-down wrapped them into a narrow column.
 #[component]
 fn OutputDevice() -> Element {
     let _ = SETTINGS.read();
-    let cur = crate::outputs::current();
+    let mut cur = use_signal(crate::outputs::current);
     let list = use_resource(|| async { bg(async { tokio::task::spawn_blocking(crate::outputs::list).await.unwrap_or_default() }).await });
-    let in_use = playback::shared().device.lock().clone();
     let devices = list.read().clone().unwrap_or_default();
-    let cur_name = devices.iter().find(|d| d.id == cur).map(|d| d.name.clone()).unwrap_or_else(|| if cfg!(target_os = "linux") { cur.clone() } else { in_use.clone() });
+    let names: Vec<(String, String)> = devices.iter().map(|o| (o.id.clone(), o.name.clone())).collect();
+    let now = cur.read().clone();
+    let mut rows: Vec<(String, String, String)> = vec![(String::new(), tr!("Як у системі"), tr!("Під'єднані навушники вмикаються одразу, а після від'єднання звук повертається на динаміки"))];
+    rows.extend(devices.iter().map(|d| (d.id.clone(), d.name.clone(), d.card.clone())));
+    if !now.is_empty() && !devices.iter().any(|d| d.id == now) { rows.push((now.clone(), tr!("{0} (не під'єднано)", now), String::new())) }
     rsx! {
-        label { class: "set-row", Ic { name: "speaker" }
-            div { class: "grow", div { {tr!("Пристрій виводу звуку")} }
-                div { class: "dim small", if cur.is_empty() { {tr!("Як у системі: під'єднані навушники вмикаються одразу, а після від'єднання звук повертається на динаміки")} } else { {tr!("Зараз грає: {0}", cur_name)} } } }
-            select { onchange: move |e| { let v = e.value(); spawn(async move { bg(async move { tokio::task::spawn_blocking(move || crate::outputs::choose(v)).await.ok() }).await; *SETTINGS.write() = crate::settings::get(); }); },
-                option { value: "", selected: cur.is_empty(), {tr!("Як у системі")} }
-                for d in devices.iter() { option { value: "{d.id}", selected: d.id == cur, if d.card.is_empty() { "{d.name}" } else { "{d.name} · {d.card}" } } }
-                if !cur.is_empty() && !devices.iter().any(|d| d.id == cur) { option { value: "{cur}", selected: true, {tr!("{0} (не під'єднано)", cur)} } }
+        div { class: "set-row out-head", Ic { name: "speaker" } div { class: "grow", {tr!("Пристрій виводу звуку")} } }
+        for (id, name, sub) in rows {
+            {
+                let on = id == now;
+                let names = names.clone();
+                let id2 = id.clone();
+                rsx! {
+                    button { key: "{id}", class: if on { "set-row out-row on" } else { "set-row out-row" },
+                        onclick: move |_| { let id = id2.clone(); let names = names.clone(); cur.set(id.clone()); spawn(async move { player::switch_output(id, names, cur).await; }); },
+                        span { class: "set-ic" }
+                        div { class: "grow", div { "{name}" } if !sub.is_empty() { div { class: "dim small", "{sub}" } } }
+                        if on { Icon { name: "check", size: 20 } }
+                    }
+                }
             }
         }
     }
@@ -831,7 +867,7 @@ fn UpdateSettings() -> Element {
     let mut busy = use_signal(|| false);
     rsx! {
         div { class: "group",
-            Toggle { icon: "new_releases", title: tr!("Повідомляти про оновлення"), sub: Some(tr!("Двічі на день запитувати в GitHub номер нової версії. GitHub бачить лише IP-адресу")), on: s.update_check, onchange: move |v| set(|s| s.update_check = v) }
+            Toggle { icon: "upgrade", title: tr!("Повідомляти про оновлення"), sub: Some(tr!("Двічі на день запитувати в GitHub номер нової версії. GitHub бачить лише IP-адресу")), on: s.update_check, onchange: move |v| set(|s| s.update_check = v) }
             div { class: "set-row", Ic { name: "info" }
                 div { class: "grow", div { {tr!("Версія {0}", crate::update::VERSION)} }
                     div { class: "dim small",
@@ -856,6 +892,68 @@ fn UpdateSettings() -> Element {
                     });
                 }, if *busy.read() { span { class: "spinner" } } else { Icon { name: "refresh", size: 18 } } {tr!("Перевірити зараз")} }
             }
+        }
+    }
+}
+
+/// "Start at login": reflects whether the system entry really exists (not only the setting).
+#[component]
+fn AutostartRow() -> Element {
+    let mut on = use_signal(crate::sys::autostart::enabled);
+    let v = *on.read();
+    rsx! {
+        label { class: "set-row", Ic { name: "power_settings_new" }
+            div { class: "grow", div { {tr!("Запускати під час входу в систему")} } div { class: "dim small", {tr!("Privacy Music відкривається в треї, без вікна")} } }
+            input { r#type: "checkbox", class: "switch", checked: v, onchange: move |e| {
+                let want = e.checked();
+                let ok = crate::sys::autostart::set(want);
+                set(move |s| s.autostart = want);
+                on.set(crate::sys::autostart::enabled());
+                if !ok { toast(tr!("Не вдалося змінити автозапуск")) }
+            } }
+        }
+    }
+}
+
+fn dir_size(p: &std::path::Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(p) else { return 0 };
+    rd.flatten().map(|e| match e.metadata() { Ok(m) if m.is_dir() => dir_size(&e.path()), Ok(m) => m.len(), _ => 0 }).sum()
+}
+pub fn fmt_size(b: u64) -> String {
+    if b >= 1 << 30 { tr!("{0} ГБ", format!("{:.1}", b as f64 / (1u64 << 30) as f64)) } else if b >= 1 << 20 { tr!("{0} МБ", format!("{:.0}", b as f64 / (1u64 << 20) as f64)) } else { tr!("{0} КБ", b / 1024) }
+}
+
+/// How much space the cache and the downloads take, and clearing the cache (after a yes).
+#[component]
+fn StorageRows() -> Element {
+    let mut ver = use_signal(|| 0u32);
+    let sizes = use_resource(move || async move {
+        let _ = ver.read();
+        bg(async { tokio::task::spawn_blocking(|| {
+            let c = crate::settings::cache_dir();
+            let cache = dir_size(&c.join("audio")) + dir_size(&c.join("img")) + dir_size(&c.join("art"));
+            let dl: u64 = db::downloads().iter().filter_map(|s| db::download_path(&s.id)).filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+            (cache, dl)
+        }).await.unwrap_or((0, 0)) }).await
+    });
+    let (cache, dl) = sizes.read().unwrap_or((0, 0));
+    let known = sizes.read().is_some();
+    rsx! {
+        div { class: "set-row", Ic { name: "download_done" }
+            div { class: "grow", div { {tr!("Завантажені пісні")} } div { class: "dim small", if known { {tr!("Займають {0}. Грають без інтернету; видаляються в «Завантажено» або в меню пісні", fmt_size(dl))} } else { {tr!("Рахую…")} } } }
+            button { class: "btn", onclick: move |_| go(Route::Downloads), {tr!("Відкрити")} }
+        }
+        div { class: "set-row", Ic { name: "cleaning_services" }
+            div { class: "grow", div { {tr!("Кеш")} } div { class: "dim small", if known { {tr!("Займає {0}: прослухані пісні й обкладинки, щоб наступного разу вони вмикалися одразу. Завантаження не зачіпає", fmt_size(cache))} } else { {tr!("Рахую…")} } } }
+            button { class: "btn", disabled: !known || cache == 0, onclick: move |_| {
+                ask(tr!("Очистити кеш ({0})?", fmt_size(cache)), tr!("Будуть видалені збережені копії прослуханих пісень і обкладинок. Завантажені пісні, медіатека й налаштування залишаться. Пісні знову завантажуватимуться з мережі."),
+                    tr!("Очистити"), true, move || {
+                        let c = crate::settings::cache_dir();
+                        for d in ["audio", "img", "art"] { let _ = std::fs::remove_dir_all(c.join(d)); }
+                        let mut v = ver; v += 1;
+                        toast(tr!("Кеш очищено"));
+                    });
+            }, {tr!("Очистити")} }
         }
     }
 }
