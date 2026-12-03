@@ -1,6 +1,6 @@
 pkgbase = privacy-music
 	pkgdesc = Private YouTube Music client: no account, no tracking, local library (desktop)
-	pkgver = 3.1.0
+	pkgver = 3.2.0
 	pkgrel = 1
 	url = https://github.com/CEOofFameIndustry/Privacy-Music
 	arch = x86_64
@@ -20,7 +20,7 @@ pkgbase = privacy-music
 	optdepends = pipewire-alsa: audio output on PipeWire systems
 	options = !lto
 	options = !debug
-	source = privacy-music-3.1.0.tar.gz::https://github.com/CEOofFameIndustry/Privacy-Music/archive/refs/tags/v3.1.0.tar.gz
-	sha256sums = 253579e5698533c7518a352db86eb3c5ab5319422c13a933b85184f4a8b73938
+	source = privacy-music-3.2.0.tar.gz::https://github.com/CEOofFameIndustry/Privacy-Music/archive/refs/tags/v3.2.0.tar.gz
+	sha256sums = aee2cd9ea2302dbfd37fd2682efc52aa5cd8da1a3a73941097573904b2d61ede
 
 pkgname = privacy-music
