@@ -1117,5 +1117,14 @@
  "v0": "This is a file from your computer — it has no YouTube page.",
  "v1": "Couldn't load. Try again later.",
  "v2": "Summary copied",
- "v3": "Copy summary"
+ "v3": "Copy summary",
+ "v4": "On the computer, in Privacy Music, click the devices button next to the volume and turn on “Devices nearby”. Both devices must be on the same Wi‑Fi.",
+ "v5": "Turn on and connect a computer",
+ "v6": "This computer is ready to connect",
+ "v7": "The phone and this computer are on the same Wi‑Fi.",
+ "v8": "On the phone, in Privacy Music, tap the devices button in the player (or Settings → Devices nearby) and choose “{0}”.",
+ "v9": "Compare the six-digit code on both screens and confirm.",
+ "va": "Computer not in the list on the phone? Choose “Enter address manually” there and type: {0}",
+ "vb": "Connect “{0}”?",
+ "vc": "Turn on and connect a phone"
 }

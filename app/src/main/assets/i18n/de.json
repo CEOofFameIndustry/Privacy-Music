@@ -1117,5 +1117,14 @@
  "v0": "Das ist eine Datei vom Computer – sie hat keine YouTube-Seite.",
  "v1": "Konnte nicht geladen werden. Später erneut versuchen.",
  "v2": "Bilanz kopiert",
- "v3": "Bilanz kopieren"
+ "v3": "Bilanz kopieren",
+ "v4": "Am Computer in Privacy Music auf die Geräte-Schaltfläche neben der Lautstärke klicken und „Geräte in der Nähe“ einschalten. Beide Geräte müssen im selben WLAN sein.",
+ "v5": "Einschalten und Computer verbinden",
+ "v6": "Der Computer ist bereit zum Verbinden",
+ "v7": "Telefon und dieser Computer sind im selben WLAN.",
+ "v8": "Am Telefon in Privacy Music im Player auf die Geräte-Schaltfläche tippen (oder Einstellungen → Geräte in der Nähe) und „{0}“ wählen.",
+ "v9": "Den sechsstelligen Code auf beiden Bildschirmen vergleichen und bestätigen.",
+ "va": "Computer nicht in der Liste am Telefon? Dort „Adresse manuell eingeben“ wählen und eintippen: {0}",
+ "vb": "„{0}“ verbinden?",
+ "vc": "Einschalten und Telefon verbinden"
 }

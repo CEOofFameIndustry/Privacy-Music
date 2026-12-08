@@ -827,6 +827,81 @@ fn SyncDirections() -> Element {
     }
 }
 
+/// Connecting a phone: what to do on it, this computer's address, and the code to compare.
+/// Shown in Settings → Devices nearby and in the devices popup.
+#[component]
+pub fn PairingPanel() -> Element {
+    let pairing = LINK.read().pairing.clone();
+    let none_yet = LINK.read().devices.is_empty();
+    rsx! {
+                match pairing {
+                    crate::link::Pairing::Waiting => rsx! {
+                        PairHelp {}
+                        button { class: "btn small", onclick: move |_| crate::link::cancel_pairing(), {tr!("Скасувати")} }
+                    },
+                    crate::link::Pairing::Confirm { code, name } => rsx! {
+                        div { class: "pair-box",
+                            div { {tr!("Перевірте, що на «{0}» показано той самий код:", name)} }
+                            div { class: "pair-code", "{&code[..3]} {&code[3..]}" }
+                            div { class: "dim small", {tr!("Якщо коди відрізняються, хтось у мережі намагається втрутитися — скасуйте.")} }
+                            div { class: "row-btns",
+                                button { class: "btn accent", onclick: move |_| crate::link::confirm_pairing(true), {tr!("Код збігається")} }
+                                button { class: "btn", onclick: move |_| crate::link::confirm_pairing(false), {tr!("Скасувати")} }
+                            }
+                        }
+                    },
+                    other if none_yet && !matches!(other, crate::link::Pairing::Done(_)) => rsx! {
+                        if let crate::link::Pairing::Failed(msg) = &other { div { class: "set-row", Ic { name: "info" } div { class: "grow dim", "{msg}" } } }
+                        PairHelp {}
+                    },
+                    other => rsx! {
+                        if let crate::link::Pairing::Done(name) = &other { div { class: "set-row", Ic { name: "check" } div { class: "grow", {tr!("«{0}» під'єднано", name)} } } }
+                        if let crate::link::Pairing::Failed(msg) = &other { div { class: "set-row", Ic { name: "info" } div { class: "grow dim", "{msg}" } } }
+                        Link { icon: "add", title: tr!("Під'єднати телефон"), sub: Some(tr!("Потрібен Privacy Music на телефоні в тій самій мережі Wi‑Fi")), onclick: move |_| crate::link::start_pairing() }
+                    },
+                }
+    }
+}
+
+/// The steps on the phone, in plain words, with this computer's name and address.
+#[component]
+fn PairHelp() -> Element {
+    let name = crate::link::device_name();
+    rsx! {
+        div { class: "pair-box pair-help",
+            div { class: "pair-wait", span { class: "spinner small" } b { {tr!("Комп'ютер готовий до під'єднання")} } }
+            ol {
+                li { {tr!("Телефон і цей комп'ютер — в одній мережі Wi‑Fi.")} }
+                li { {tr!("На телефоні в Privacy Music натисніть кнопку пристроїв у плеєрі (або Налаштування → Пристрої поруч) і виберіть «{0}».", name)} }
+                li { {tr!("Порівняйте шестизначний код на обох екранах і підтвердьте.")} }
+            }
+            if let Some(ip) = crate::link::local_address() { div { class: "dim small", {tr!("Комп'ютера немає в списку на телефоні? Виберіть там «Ввести адресу вручну» і введіть: {0}", ip)} } }
+            div { class: "dim small", {tr!("На телефоні ще немає Privacy Music? Встановіть застосунок для Android зі сторінки випусків: ")}
+                span { class: "link", onclick: move |_| crate::sys::open_url(RELEASES), "{RELEASES}" } }
+        }
+    }
+}
+
+/// The code to compare, wherever you are in the app, as soon as a phone asks to connect.
+#[component]
+pub fn PairDialog() -> Element {
+    let pairing = LINK.read().pairing.clone();
+    let crate::link::Pairing::Confirm { code, name } = pairing else { return rsx! {} };
+    rsx! {
+        div { class: "scrim dim" }
+        div { class: "dialog", role: "alertdialog",
+            h3 { {tr!("Під'єднати «{0}»?", name)} }
+            p { {tr!("Перевірте, що на «{0}» показано той самий код:", name)} }
+            div { class: "pair-code", "{&code[..3]} {&code[3..]}" }
+            p { class: "dim small", {tr!("Якщо коди відрізняються, хтось у мережі намагається втрутитися — скасуйте.")} }
+            div { class: "pills dialog-btns",
+                button { class: "btn", onclick: move |_| crate::link::confirm_pairing(false), {tr!("Скасувати")} }
+                button { class: "btn accent", onclick: move |_| crate::link::confirm_pairing(true), {tr!("Код збігається")} }
+            }
+        }
+    }
+}
+
 /// Settings → Devices nearby: turn the link on, pair the phone, choose what is shared.
 #[component]
 fn DevicesSettings() -> Element {
@@ -854,34 +929,7 @@ fn DevicesSettings() -> Element {
                         }
                     }
                 }
-                match pairing {
-                    crate::link::Pairing::Waiting => rsx! {
-                        div { class: "pair-box",
-                            div { {tr!("На телефоні відкрийте Налаштування → Пристрої поруч → «Під'єднати комп'ютер» і виберіть «{0}».", crate::link::device_name())} }
-                            div { class: "dim small", {tr!("Обидва пристрої мають бути в одній мережі Wi‑Fi. Очікування до 3 хвилин.")} }
-                            div { class: "dim small", {tr!("На телефоні ще немає Privacy Music? Встановіть застосунок для Android зі сторінки випусків: ")}
-                                span { class: "link", onclick: move |_| crate::sys::open_url(RELEASES), "{RELEASES}" } }
-                            if let Some(ip) = crate::link::local_address() { div { class: "dim small", {tr!("Якщо комп'ютера немає в списку, введіть на телефоні його адресу: {0}", ip)} } }
-                            button { class: "btn", onclick: move |_| crate::link::cancel_pairing(), {tr!("Скасувати")} }
-                        }
-                    },
-                    crate::link::Pairing::Confirm { code, name } => rsx! {
-                        div { class: "pair-box",
-                            div { {tr!("Перевірте, що на «{0}» показано той самий код:", name)} }
-                            div { class: "pair-code", "{&code[..3]} {&code[3..]}" }
-                            div { class: "dim small", {tr!("Якщо коди відрізняються, хтось у мережі намагається втрутитися — скасуйте.")} }
-                            div { class: "row-btns",
-                                button { class: "btn accent", onclick: move |_| crate::link::confirm_pairing(true), {tr!("Код збігається")} }
-                                button { class: "btn", onclick: move |_| crate::link::confirm_pairing(false), {tr!("Скасувати")} }
-                            }
-                        }
-                    },
-                    other => rsx! {
-                        if let crate::link::Pairing::Done(name) = &other { div { class: "set-row", Ic { name: "check" } div { class: "grow", {tr!("«{0}» під'єднано", name)} } } }
-                        if let crate::link::Pairing::Failed(msg) = &other { div { class: "set-row", Ic { name: "info" } div { class: "grow dim", "{msg}" } } }
-                        Link { icon: "add", title: tr!("Під'єднати телефон"), sub: Some(tr!("Потрібен Privacy Music на телефоні в тій самій мережі Wi‑Fi")), onclick: move |_| crate::link::start_pairing() }
-                    },
-                }
+                PairingPanel {}
             }
             div { class: "group-title", {tr!("Що спільне")} }
             div { class: "group",

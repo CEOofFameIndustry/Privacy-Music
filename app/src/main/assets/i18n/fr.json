@@ -1117,5 +1117,14 @@
  "v0": "C'est un fichier de l'ordinateur : il n'a pas de page YouTube.",
  "v1": "Échec du chargement. Réessayez plus tard.",
  "v2": "Bilan copié",
- "v3": "Copier le bilan"
+ "v3": "Copier le bilan",
+ "v4": "Sur l'ordinateur, dans Privacy Music, cliquez sur le bouton des appareils à côté du volume et activez « Appareils à proximité ». Les deux appareils doivent être sur le même Wi‑Fi.",
+ "v5": "Activer et connecter un ordinateur",
+ "v6": "L'ordinateur est prêt à être connecté",
+ "v7": "Le téléphone et cet ordinateur sont sur le même Wi‑Fi.",
+ "v8": "Sur le téléphone, dans Privacy Music, touchez le bouton des appareils dans le lecteur (ou Réglages → Appareils à proximité) et choisissez « {0} ».",
+ "v9": "Comparez le code à six chiffres sur les deux écrans et confirmez.",
+ "va": "L'ordinateur n'apparaît pas sur le téléphone ? Choisissez « Saisir l'adresse manuellement » et tapez : {0}",
+ "vb": "Connecter « {0} » ?",
+ "vc": "Activer et connecter un téléphone"
 }

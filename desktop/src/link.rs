@@ -246,14 +246,22 @@ async fn beacon() {
             Some(hex::encode(&m.finalize().into_bytes()[..8]))
         }).collect();
         let mut msg = json!({"pm": 1, "p": TCP_PORT, "n": hex::encode(n), "t": tags});
-        if *PAIR_UNTIL.lock() > crate::db::now_ms() { msg["pair"] = json!({"name": device_name(), "id": my_id()}) }
+        if pairable() { msg["pair"] = json!({"name": device_name(), "id": my_id()}) }
         let bytes = msg.to_string();
         let _ = sock.send_to(bytes.as_bytes(), ("255.255.255.255", UDP_PORT)).await;
+        // Some routers drop 255.255.255.255 but pass the network's own broadcast address (e.g. 192.168.1.255).
+        if let Some(std::net::IpAddr::V4(ip)) = local_address().and_then(|a| a.parse().ok()) {
+            let o = ip.octets();
+            let _ = sock.send_to(bytes.as_bytes(), ((std::net::Ipv4Addr::new(o[0], o[1], o[2], 255)), UDP_PORT)).await;
+        }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
 
 // ---------- pairing (the UI drives these) ----------
+/// A phone may pair now: after "Connect a phone", and always while no phone is paired yet (the first pairing
+/// needs nothing but switching it on). Both screens still show a code that the user confirms on both devices.
+fn pairable() -> bool { *PAIR_UNTIL.lock() > crate::db::now_ms() || peers().is_empty() }
 pub fn start_pairing() {
     *PAIR_UNTIL.lock() = crate::db::now_ms() + 180_000;
     VIEW.send_modify(|v| v.pairing = Pairing::Waiting);
@@ -287,7 +295,7 @@ async fn session(mut stream: TcpStream) -> Result<()> {
     let known = peers().into_iter().find(|p| p.id == them.id);
     let pairing = match &known {
         Some(p) if B64.decode(&p.spk).ok().as_deref() == Some(&them.spk[..]) => false,
-        _ if them.pair && *PAIR_UNTIL.lock() > crate::db::now_ms() && !PAIR_BUSY.swap(true, Relaxed) => true,
+        _ if them.pair && pairable() && !PAIR_BUSY.swap(true, Relaxed) => true,
         _ => bail!("unknown device"),
     };
     let result = run(stream, me, them, esk, sk, pairing).await;

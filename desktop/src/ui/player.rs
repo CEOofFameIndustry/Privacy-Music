@@ -274,7 +274,7 @@ fn DevicesPopover() -> Element {
             div { class: "dev-head", {tr!("Пристрої поруч")} }
             if !enabled {
                 p { class: "dim small", {tr!("Перемикайте, де грає музика, керуйте нею з телефона й синхронізуйте медіатеку. Лише у вашій локальній мережі, із наскрізним шифруванням.")} }
-                button { class: "btn accent", onclick: move |_| { set(|s| s.link = true); crate::link::apply() }, {tr!("Увімкнути")} }
+                button { class: "btn accent", onclick: move |_| { set(|s| s.link = true); crate::link::apply() }, {tr!("Увімкнути й під'єднати телефон")} }
             } else {
                 div { class: if here { "dev-row on" } else { "dev-row" },
                     Icon { name: "devices", size: 22 }
@@ -303,10 +303,8 @@ fn DevicesPopover() -> Element {
                         }
                     }
                 }
-                if link.devices.is_empty() {
-                    p { class: "dim small", {tr!("Ще немає під'єднаних пристроїв. Щоб під'єднати телефон, на ньому потрібен застосунок Privacy Music для Android у тій самій мережі Wi‑Fi.")} }
-                    button { class: "btn accent small", onclick: move |_| { crate::link::start_pairing(); *DEVICES.write() = false; *SETTINGS_SECTION.write() = Some("devices"); go(Route::Settings) }, Icon { name: "add", size: 18 } {tr!("Під'єднати телефон")} }
-                }
+                // Connecting a phone happens right here (no trip to Settings).
+                super::settings_ui::PairingPanel {}
                 button { class: "dev-link", onclick: open_settings, {tr!("Налаштування пристроїв")} }
             }
         }

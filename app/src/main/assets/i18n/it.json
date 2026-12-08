@@ -1117,5 +1117,14 @@
  "v0": "È un file del computer: non ha una pagina su YouTube.",
  "v1": "Impossibile caricare. Riprova più tardi.",
  "v2": "Riepilogo copiato",
- "v3": "Copia riepilogo"
+ "v3": "Copia riepilogo",
+ "v4": "Sul computer, in Privacy Music, fai clic sul pulsante dei dispositivi accanto al volume e attiva «Dispositivi vicini». Entrambi devono essere sulla stessa Wi‑Fi.",
+ "v5": "Attiva e collega un computer",
+ "v6": "Il computer è pronto per il collegamento",
+ "v7": "Il telefono e questo computer sono sulla stessa Wi‑Fi.",
+ "v8": "Sul telefono, in Privacy Music, tocca il pulsante dei dispositivi nel lettore (o Impostazioni → Dispositivi vicini) e scegli «{0}».",
+ "v9": "Confronta il codice a sei cifre su entrambi gli schermi e conferma.",
+ "va": "Il computer non è nell'elenco del telefono? Scegli «Inserisci indirizzo manualmente» e digita: {0}",
+ "vb": "Collegare «{0}»?",
+ "vc": "Attiva e collega un telefono"
 }

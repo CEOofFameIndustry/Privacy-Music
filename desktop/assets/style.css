@@ -419,9 +419,8 @@ progress { width: 100%; accent-color: var(--accent); }
   .volume { width: 80px; }
   .page { padding: 4px 28px 60px; }
 }
+@media (max-width: 760px) { .sidebar { padding: 12px 8px; align-items: center; } }
 @media (max-width: 980px) {
-  .app { grid-template-columns: 68px minmax(0, 1fr) auto; }
-  .sidebar { padding: 12px 8px; align-items: center; }
   .sidebar .nav-item { justify-content: center; padding: 9px; width: 44px; }
   .sidebar .nav-item > span, .sidebar .side-section > span, .sidebar .side-search span { display: none; }
   .sidebar .side-section { margin: 12px 0 4px; } .sidebar .side-section:not(.side-head) { height: 1px; width: 32px; background: var(--line); font-size: 0; }
@@ -636,14 +635,21 @@ html, body { font-family: "Circular", "Spotify Mix", "Inter", "SF Pro Text", "He
 /* ---- narrow windows / big scales ---- */
 @media (max-width: 1180px) { .app { grid-template-columns: 260px minmax(0, 1fr) auto; } .sidepanel { width: 300px; } }
 @media (max-width: 980px) {
-  .app { grid-template-columns: 72px minmax(0, 1fr) auto; }
-  .sidebar { align-items: stretch; padding: 0; }
-  .yl-head { justify-content: center; padding: 12px 0 8px; } .yl-head .tn-round, .yl-name span, .yl-chips, .yl-text, .yl-item .side-more { display: none; }
-  .yl-item { justify-content: center; padding: 6px; } .yl-list { padding: 0 4px 8px; }
   .sidepanel { top: 64px; bottom: 80px; right: 8px; border-radius: 8px; }
-  .tn-search span { display: none; } .tn-search { flex: 0 0 48px; padding: 0; justify-content: center; }
-  .topnav { grid-template-columns: auto 1fr auto; }
+  /* The search field stays a field (it only gets narrower); the side columns take what they need. */
+  .topnav { grid-template-columns: auto minmax(0, 1fr) auto; }
 }
+/* Only a really narrow window folds the library to covers — and then the column is narrow too. */
+@media (max-width: 760px) {
+  .app.app { grid-template-columns: 72px minmax(0, 1fr) auto; }
+  .sidebar { align-items: stretch; padding: 0; }
+  .sidebar .yl-head { justify-content: center; padding: 12px 0 8px; }
+  .sidebar :is(.yl-name span, .yl-actions, .yl-chips, .yl-tools, .yl-text, .side-more, .lib-resize, .yl-empty, .yl-head .tn-round) { display: none; }
+  .sidebar .yl-list { display: block; padding: 0 4px 8px; } .sidebar .yl-item { justify-content: center; padding: 6px; flex-direction: row; }
+  .sidebar .yl-cover, .sidebar .yl-tile { width: 48px; height: 48px; display: grid; }
+}
+/* Very narrow: the search becomes a round button that opens the search page. */
+@media (max-width: 520px) { .tn-search span { display: none; } .tn-search { flex: 0 0 48px; padding: 0; justify-content: center; } }
 @media (max-width: 640px) { .tn-left { display: none; } .page { padding: 8px 12px 40px; } }
 @media (max-height: 540px) { .app { grid-template-rows: 56px minmax(0, 1fr) 72px; } .tn-home, .tn-search { height: 40px; } .tn-home { width: 40px; } }
 
@@ -857,3 +863,7 @@ html, body { font-family: "Circular", "Spotify Mix", "Inter", "SF Pro Text", "He
 .sync-seg { display: grid; grid-template-columns: repeat(4, 1fr); width: 100%; }
 .sync-seg button { display: inline-flex; align-items: center; justify-content: center; gap: 2px; padding: 7px 4px; }
 .cmt-av.ini { display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 15px; color: #fff; background: color-mix(in srgb, var(--accent) 55%, #333); }
+.pair-help ol { margin: 8px 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.4; }
+.pair-wait { display: flex; align-items: center; gap: 10px; }
+.dev-pop .pair-box { margin: 6px 0; } .dev-pop .set-row { padding: 8px 4px; }
+.dialog .pair-code { font-size: 40px; font-weight: 900; letter-spacing: .12em; text-align: center; margin: 12px 0; }

@@ -1117,5 +1117,14 @@
  "v0": "Bu bilgisayardaki bir dosya — YouTube sayfası yok.",
  "v1": "Yüklenemedi. Daha sonra tekrar deneyin.",
  "v2": "Özet kopyalandı",
- "v3": "Özeti kopyala"
+ "v3": "Özeti kopyala",
+ "v4": "Bilgisayarda Privacy Music'te ses düzeyinin yanındaki cihazlar düğmesine tıklayın ve “Yakındaki cihazlar”ı açın. İki cihaz da aynı Wi‑Fi'de olmalı.",
+ "v5": "Aç ve bilgisayar bağla",
+ "v6": "Bilgisayar bağlantıya hazır",
+ "v7": "Telefon ve bu bilgisayar aynı Wi‑Fi'de.",
+ "v8": "Telefonda Privacy Music'te oynatıcıdaki cihazlar düğmesine (veya Ayarlar → Yakındaki cihazlar) dokunun ve “{0}” seçin.",
+ "v9": "İki ekrandaki altı haneli kodu karşılaştırıp onaylayın.",
+ "va": "Bilgisayar telefondaki listede yok mu? Orada “Adresi elle gir”i seçip şunu yazın: {0}",
+ "vb": "“{0}” bağlansın mı?",
+ "vc": "Aç ve telefon bağla"
 }

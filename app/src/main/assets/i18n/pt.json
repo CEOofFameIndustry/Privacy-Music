@@ -1117,5 +1117,14 @@
  "v0": "É um arquivo do computador — não tem página no YouTube.",
  "v1": "Não foi possível carregar. Tente mais tarde.",
  "v2": "Resumo copiado",
- "v3": "Copiar resumo"
+ "v3": "Copiar resumo",
+ "v4": "No computador, no Privacy Music, clique no botão de dispositivos ao lado do volume e ative “Dispositivos próximos”. Os dois devem estar na mesma Wi‑Fi.",
+ "v5": "Ativar e conectar um computador",
+ "v6": "O computador está pronto para conectar",
+ "v7": "O telefone e este computador estão na mesma Wi‑Fi.",
+ "v8": "No telefone, no Privacy Music, toque no botão de dispositivos do player (ou Configurações → Dispositivos próximos) e escolha “{0}”.",
+ "v9": "Compare o código de seis dígitos nas duas telas e confirme.",
+ "va": "O computador não aparece no telefone? Escolha “Inserir endereço manualmente” e digite: {0}",
+ "vb": "Conectar “{0}”?",
+ "vc": "Ativar e conectar um telefone"
 }

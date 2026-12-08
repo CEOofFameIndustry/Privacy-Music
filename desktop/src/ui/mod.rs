@@ -375,6 +375,7 @@ pub fn App() -> Element {
             components::AskDialog {}
             components::ShareDialog {}
             components::IncomingDialog {}
+            settings_ui::PairDialog {}
             if ADD_TO.read().is_some() { components::AddToPlaylist {} }
             if *components::NEW_PLAYLIST.read() { components::NewPlaylistDialog {} }
             if let Some(t) = TOAST.read().clone() { div { class: "toast", "{t}" } }

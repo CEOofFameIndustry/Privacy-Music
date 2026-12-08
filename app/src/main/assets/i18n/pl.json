@@ -1117,5 +1117,14 @@
  "v0": "To plik z komputera — nie ma strony na YouTube.",
  "v1": "Nie udało się wczytać. Spróbuj później.",
  "v2": "Skopiowano podsumowanie",
- "v3": "Kopiuj podsumowanie"
+ "v3": "Kopiuj podsumowanie",
+ "v4": "Na komputerze w Privacy Music kliknij przycisk urządzeń obok głośności i włącz „Urządzenia w pobliżu”. Oba urządzenia muszą być w tej samej sieci Wi‑Fi.",
+ "v5": "Włącz i połącz komputer",
+ "v6": "Komputer jest gotowy do połączenia",
+ "v7": "Telefon i ten komputer są w tej samej sieci Wi‑Fi.",
+ "v8": "Na telefonie w Privacy Music dotknij przycisku urządzeń w odtwarzaczu (lub Ustawienia → Urządzenia w pobliżu) i wybierz „{0}”.",
+ "v9": "Porównaj sześciocyfrowy kod na obu ekranach i potwierdź.",
+ "va": "Komputera nie ma na liście w telefonie? Wybierz tam „Wpisz adres ręcznie” i wpisz: {0}",
+ "vb": "Połączyć „{0}”?",
+ "vc": "Włącz i połącz telefon"
 }

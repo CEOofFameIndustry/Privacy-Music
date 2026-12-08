@@ -144,7 +144,7 @@ private fun SyncDirections() {
 private fun PairingBlock(pairing: Link.Pairing, found: List<Link.Pairable>) {
     when (pairing) {
         is Link.Pairing.Searching -> {
-            SettingRow(null, T("Пошук комп'ютера…"), T("На комп'ютері відкрийте Налаштування → Пристрої поруч → «Під'єднати телефон»")) {
+            SettingRow(null, T("Пошук комп'ютера…"), T("На комп'ютері в Privacy Music натисніть кнопку пристроїв біля гучності й увімкніть «Пристрої поруч». Обидва пристрої — в одній мережі Wi‑Fi.")) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Pal.accent)
             }
             found.forEach { p -> SettingRow(Icons.Rounded.Computer, p.name, T("Натисніть, щоб під'єднати"), { Link.pairWith(p) }) }
@@ -194,10 +194,21 @@ fun DevicesSheet(onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Pal.card) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Text(T("Пристрої поруч"), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            // Everything happens right here: switch on, find the computer, compare the code.
+            var denied by remember { mutableStateOf(false) }
+            val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+                if (ok) { Settings.link.set(true); Link.apply(); Link.startPairing() } else denied = true
+            }
             if (!enabled) {
                 Text(T("Перемикайте, де грає музика, керуйте комп'ютером з телефона й синхронізуйте медіатеку. Лише у вашій локальній мережі, із наскрізним шифруванням."),
                     Modifier.padding(horizontal = 20.dp, vertical = 6.dp), color = Dim, fontSize = 14.sp)
-                TextButton(onClick = { onDismiss(); app.nav.navigate("devices") }, Modifier.padding(horizontal = 12.dp)) { Text(T("Налаштувати")) }
+                if (denied) Text(T("Дозвольте «Пристрої поблизу» для Privacy Music у налаштуваннях Android"), Modifier.padding(horizontal = 20.dp), color = Dim, fontSize = 13.sp)
+                Button(onClick = {
+                    if (Link.needsPermission() && !Link.hasPermission()) permission.launch(Link.PERMISSION)
+                    else { Settings.link.set(true); Link.apply(); Link.startPairing() }
+                }, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Pal.accent, contentColor = Pal.onAccent)) {
+                    Text(T("Увімкнути й під'єднати комп'ютер"))
+                }
                 return@Column
             }
             val here = playing || controlling == null
@@ -210,10 +221,12 @@ fun DevicesSheet(onDismiss: () -> Unit) {
                     if (d.online && r?.playing == true) TextButton(onClick = { Link.pull(d.id); onDismiss() }) { Text(T("Слухати тут")) }
                 }
             }
-            if (devices.isEmpty()) Text(T("Ще немає під'єднаних пристроїв."), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), color = Dim)
-            TextButton(onClick = { onDismiss(); app.nav.navigate("devices") }, Modifier.padding(horizontal = 12.dp)) {
-                Text(if (devices.isEmpty()) T("Під'єднати комп'ютер…") else T("Налаштування пристроїв"))
-            }
+            // No computer yet: start looking at once and show what was found, the code, the manual address.
+            val pairing by Link.pairing.collectAsState()
+            val found by Link.pairable.collectAsState()
+            LaunchedEffect(devices.isEmpty()) { if (devices.isEmpty() && pairing !is Link.Pairing.Searching && pairing !is Link.Pairing.Confirm) Link.startPairing() }
+            if (devices.isEmpty() || pairing !is Link.Pairing.Idle) PairingBlock(pairing, found)
+            TextButton(onClick = { onDismiss(); app.nav.navigate("devices") }, Modifier.padding(horizontal = 12.dp)) { Text(T("Налаштування пристроїв")) }
         }
     }
 }
