@@ -21,8 +21,8 @@ android {
         applicationId = "com.example.privacymusic"
         minSdk = 26
         targetSdk = 37
-        versionCode = 22
-        versionName = "3.3.0"
+        versionCode = 23
+        versionName = "3.3.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
