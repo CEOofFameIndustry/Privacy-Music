@@ -356,6 +356,7 @@ async fn run(stream: TcpStream, me: Hello, them: Hello, esk: EphemeralSecret, sk
     publish();
     let _ = tx.send(json!({"t": "info", "name": device_name()}));
     let _ = tx.send(state_msg());
+    let _ = tx.send(dirs_msg());
     if crate::settings::get().link_sync { let _ = tx.send(sync_snapshot()); }
 
     let tx_ch = std::sync::Arc::new(Mutex::new(ch));
@@ -452,6 +453,8 @@ fn handle(from: &str, v: Value) {
             if v["next"].as_bool().unwrap_or(false) { crate::playback::play_next(songs) } else { crate::playback::add_to_queue(songs) }
             crate::ui::toast_from_bg(crate::tr!("«{0}» надіслав пісень: {1}", peer_name(from), n));
         }
+        // The phone changed what syncs and which way: same choice here, then send what is now allowed.
+        "dirs" => if adopt_dirs(&v) { publish(); sync_now() },
         "sync" if settings.link_sync => {
             let changed = sync_merge(&v);
             *LAST_FP.lock() = crate::db::sync_fingerprint();
@@ -521,21 +524,112 @@ fn wire_to_item(o: &Value) -> Option<Item> {
     })
 }
 
-// ---------- library sync (likes, playlists, saved albums / playlists / artists) ----------
-fn sync_snapshot() -> Value {
-    let l = crate::db::sync_dump();
-    json!({"t": "sync",
-        "likes": l.likes.iter().map(|(s, at)| json!([song_to_wire(s), at])).collect::<Vec<_>>(),
-        "unlikes": l.tombs.iter().filter(|(k, _, _)| k == "like").map(|(_, key, at)| json!([key, at])).collect::<Vec<_>>(),
-        "saved": l.saved.iter().filter_map(|(item, at)| Some(json!([item_to_wire(item)?, at]))).collect::<Vec<_>>(),
-        "unsaved": l.tombs.iter().filter(|(k, _, _)| k == "saved").map(|(_, key, at)| json!([key, at])).collect::<Vec<_>>(),
-        "playlists": l.playlists.iter().map(|p| json!({"uid": p.uid, "name": p.name, "desc": p.description, "created": p.created, "modified": p.modified,
-            "songs": p.songs.iter().map(song_to_wire).collect::<Vec<_>>()})).collect::<Vec<_>>(),
-        "pldel": l.tombs.iter().filter(|(k, _, _)| k == "playlist").map(|(_, key, at)| json!([key, at])).collect::<Vec<_>>(),
-    })
+// ---------- what syncs, and which way (same rules as the phone's net/SyncDirs.kt) ----------
+/// Liked songs, playlists, saved albums / artists, listening statistics, equalizer presets.
+pub const CATS: [&str; 5] = ["likes", "playlists", "saved", "stats", "eq"];
+pub const DIRS: [&str; 4] = ["to_pc", "both", "to_phone", "off"];
+/// What an older phone app sends and accepts (its messages have no "cats" list).
+const LEGACY: [&str; 3] = ["likes", "playlists", "saved"];
+pub fn dir(cat: &str) -> String { crate::settings::get().link_dirs.get(cat).filter(|d| DIRS.contains(&d.as_str())).cloned().unwrap_or_else(|| "both".into()) }
+/// This computer sends / accepts these kinds.
+fn sends() -> Vec<&'static str> { CATS.into_iter().filter(|c| matches!(dir(c).as_str(), "both" | "to_phone")).collect() }
+fn accepts() -> Vec<&'static str> { CATS.into_iter().filter(|c| matches!(dir(c).as_str(), "both" | "to_pc")).collect() }
+fn dirs_msg() -> Value {
+    let v: serde_json::Map<String, Value> = CATS.iter().map(|c| (c.to_string(), json!(dir(c)))).collect();
+    json!({"t": "dirs", "v": v, "at": crate::settings::get().link_dirs_at})
+}
+/// The user changed a direction here: remember it, tell the phone, send what may now be sent.
+pub fn set_dir(cat: &str, d: &str) {
+    let (c, d) = (cat.to_string(), d.to_string());
+    crate::settings::update(move |s| { s.link_dirs.insert(c, d); s.link_dirs_at = crate::db::now_ms(); });
+    broadcast(dirs_msg());
+    sync_now();
+}
+/// The phone's choice, if newer. True when it changed here.
+fn adopt_dirs(v: &Value) -> bool {
+    let at = v["at"].as_i64().unwrap_or(0);
+    if at <= crate::settings::get().link_dirs_at { return false }
+    let m: std::collections::HashMap<String, String> = CATS.iter().map(|c| (c.to_string(),
+        v["v"][*c].as_str().filter(|d| DIRS.contains(d)).unwrap_or("both").to_string())).collect();
+    crate::settings::update(move |s| { s.link_dirs = m; s.link_dirs_at = at; });
+    true
 }
 
-fn sync_merge(v: &Value) -> bool {
+// ---------- library sync (likes, playlists, saved albums / playlists / artists, statistics, equalizer) ----------
+fn sync_snapshot() -> Value {
+    let cats = sends();
+    let l = crate::db::sync_dump();
+    let mut o = json!({"t": "sync", "cats": cats});
+    if cats.contains(&"likes") {
+        o["likes"] = json!(l.likes.iter().map(|(s, at)| json!([song_to_wire(s), at])).collect::<Vec<_>>());
+        o["unlikes"] = json!(l.tombs.iter().filter(|(k, _, _)| k == "like").map(|(_, key, at)| json!([key, at])).collect::<Vec<_>>());
+    }
+    if cats.contains(&"saved") {
+        o["saved"] = json!(l.saved.iter().filter_map(|(item, at)| Some(json!([item_to_wire(item)?, at]))).collect::<Vec<_>>());
+        o["unsaved"] = json!(l.tombs.iter().filter(|(k, _, _)| k == "saved").map(|(_, key, at)| json!([key, at])).collect::<Vec<_>>());
+    }
+    if cats.contains(&"playlists") {
+        o["playlists"] = json!(l.playlists.iter().map(|p| json!({"uid": p.uid, "name": p.name, "desc": p.description, "created": p.created, "modified": p.modified,
+            "songs": p.songs.iter().map(song_to_wire).collect::<Vec<_>>()})).collect::<Vec<_>>());
+        o["pldel"] = json!(l.tombs.iter().filter(|(k, _, _)| k == "playlist").map(|(_, key, at)| json!([key, at])).collect::<Vec<_>>());
+    }
+    if cats.contains(&"stats") {
+        // Each song once, then [song id, start, ms heard] per play.
+        let mut songs = serde_json::Map::new();
+        let mut plays = Vec::new();
+        for (s, at, ms) in crate::db::plays_for_sync() {
+            if !songs.contains_key(&s.id) { songs.insert(s.id.clone(), song_to_wire(&s)); }
+            plays.push(json!([s.id, at, ms]));
+        }
+        o["pl_songs"] = Value::Object(songs);
+        o["plays"] = json!(plays);
+    }
+    if cats.contains(&"eq") {
+        let s = crate::settings::get();
+        o["eq"] = json!({"presets": s.eq_presets.iter().map(|(n, g)| json!([n, g])).collect::<Vec<_>>(),
+            "songs": s.eq_songs.iter().map(|(k, g)| (k.clone(), json!(g))).collect::<serde_json::Map<String, Value>>()});
+    }
+    o
+}
+
+/// Equalizer presets and per-song settings from the phone: only what is missing here is added.
+fn merge_eq(v: &Value) -> bool {
+    let bands = |x: &Value| -> Option<[f32; 10]> { let a = x.as_array()?; if a.len() != 10 { return None } let mut g = [0f32; 10]; for (i, b) in a.iter().enumerate() { g[i] = (b.as_f64()? as f32).clamp(-12.0, 12.0) } Some(g) };
+    let s = crate::settings::get();
+    let mut presets = s.eq_presets.clone();
+    let mut songs = s.eq_songs.clone();
+    for p in v["presets"].as_array().cloned().unwrap_or_default() {
+        let (Some(n), Some(g)) = (p[0].as_str(), bands(&p[1])) else { continue };
+        if !n.trim().is_empty() && !presets.iter().any(|x| x.0 == n) { presets.push((n.to_string(), g)) }
+    }
+    if let Some(m) = v["songs"].as_object() { for (k, g) in m { if let Some(g) = bands(g) { songs.entry(k.clone()).or_insert(g); } } }
+    if presets.len() == s.eq_presets.len() && songs.len() == s.eq_songs.len() { return false }
+    crate::settings::update(move |st| { st.eq_presets = presets; st.eq_songs = songs; });
+    true
+}
+
+fn sync_merge(v0: &Value) -> bool {
+    // Only the kinds the phone sent AND this computer accepts (older phone apps send just the library).
+    let sent: Vec<String> = v0["cats"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_else(|| LEGACY.iter().map(|x| x.to_string()).collect());
+    let acc = accepts();
+    let take = |c: &str| sent.iter().any(|x| x == c) && acc.contains(&c);
+    let mut v = v0.clone();
+    if let Some(o) = v.as_object_mut() {
+        if !take("likes") { o.remove("likes"); o.remove("unlikes"); }
+        if !take("saved") { o.remove("saved"); o.remove("unsaved"); }
+        if !take("playlists") { o.remove("playlists"); o.remove("pldel"); }
+    }
+    let mut extra = false;
+    if take("eq") && merge_eq(&v["eq"]) { extra = true; crate::playback::apply_eq() }
+    if take("stats") {
+        let songs = v["pl_songs"].as_object().cloned().unwrap_or_default();
+        let list: Vec<(Song, i64, i64)> = v["plays"].as_array().cloned().unwrap_or_default().iter().filter_map(|p| {
+            let s = wire_to_song(songs.get(p[0].as_str()?)?)?;
+            Some((s, p[1].as_i64()?, p[2].as_i64()?))
+        }).collect();
+        extra |= crate::db::merge_plays(list);
+    }
+    let v = &v;
     let arr = |k: &str| v[k].as_array().cloned().unwrap_or_default();
     let pair = |x: &Value| (x[0].clone(), x[1].as_i64().unwrap_or(0));
     let likes = arr("likes").iter().map(pair).filter_map(|(s, at)| Some((wire_to_song(&s)?, at))).collect();
@@ -547,7 +641,7 @@ fn sync_merge(v: &Value) -> bool {
         created: p["created"].as_i64().unwrap_or(0), modified: p["modified"].as_i64().unwrap_or(0),
         songs: p["songs"].as_array().map(|a| a.iter().filter_map(wire_to_song).collect()).unwrap_or_default() })).collect();
     let pldel = arr("pldel").iter().map(pair).filter_map(|(k, at)| Some((k.as_str()?.to_string(), at))).collect();
-    crate::db::sync_merge(crate::db::SyncData { likes, saved, playlists, tombs: vec![] }, unlikes, unsaved, pldel)
+    crate::db::sync_merge(crate::db::SyncData { likes, saved, playlists, tombs: vec![] }, unlikes, unsaved, pldel) || extra
 }
 
 #[cfg(test)]

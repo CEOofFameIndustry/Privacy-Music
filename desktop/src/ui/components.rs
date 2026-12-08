@@ -113,7 +113,7 @@ pub fn Sidebar() -> Element {
     let mut fixed: Vec<Entry> = Vec::new();
     if f.is_empty() || f == "playlists" {
         for (key, to, cover, title, sub) in [
-            ("liked", Route::Liked, tile("favorite", "liked"), tr!("Сподобалися"), tr!("Плейлист • {0} пісень", liked)),
+            ("liked", Route::Liked, tile("thumb_up", "liked"), tr!("Сподобалися"), tr!("Плейлист • {0} пісень", liked)),
             ("dl", Route::Downloads, tile(if dl_active > 0 { "download" } else { "download_done" }, "dl"), tr!("Завантажено"), if dl_active > 0 { tr!("Завантажується: {0}", dl_active) } else { tr!("Плейлист • {0} пісень", downloads) }),
             ("hist", Route::History, tile("history", "hist"), tr!("Історія"), tr!("Нещодавно прослухані")),
         ] {
@@ -441,6 +441,106 @@ pub fn AskDialog() -> Element {
     }
 }
 
+/// "Share playlist": a link that opens as a playlist (YouTube or Privacy Music), a playlist file, or plain text.
+#[derive(Clone, PartialEq)]
+pub struct ShareReq { pub name: String, pub desc: String, pub songs: Vec<Song> }
+pub static SHARE: GlobalSignal<Option<ShareReq>> = Signal::global(|| None);
+pub fn share_playlist(id: i64) {
+    let Some(p) = db::playlists().into_iter().find(|p| p.id == id) else { return };
+    *SHARE.write() = Some(ShareReq { name: p.name.clone(), desc: p.description.clone(), songs: db::playlist_songs(id) });
+}
+#[component]
+pub fn ShareDialog() -> Element {
+    let Some(r) = SHARE.read().clone() else { return rsx! {} };
+    let online: Vec<Song> = r.songs.iter().filter(|s| !s.id.starts_with("file:")).cloned().collect();
+    let link = crate::share::link(&r.name, &online);
+    let close = move || *SHARE.write() = None;
+    let (r1, r2, l1) = (r.clone(), r.clone(), link.clone());
+    rsx! {
+        div { class: "scrim dim", onclick: move |_| close() }
+        div { class: "dialog share-dialog", role: "dialog",
+            h3 { {tr!("Поділитися плейлистом")} }
+            p { class: "dim small", "{r.name} · " {tr!("{0} пісень", online.len())} }
+            if online.len() < r.songs.len() { p { class: "dim small", {tr!("Файли з цього комп'ютера не передаються — лише пісні з YouTube Music.")} } }
+            button { class: "share-opt", disabled: link.is_none(), onclick: move |_| { if let Some(l) = l1.clone() { copy(&l); toast(tr!("Посилання скопійовано")) } close() },
+                Icon { name: "link", size: 24 }
+                div { b { {tr!("Скопіювати посилання")} }
+                    span { class: "dim small", {tr!("Відкривається як плейлист у Privacy Music на телефоні й комп'ютері, а також у YouTube")} if online.len() > 50 { " " {tr!("(у YouTube — перші 50 пісень)")} } } }
+            }
+            button { class: "share-opt", disabled: online.is_empty(), onclick: move |_| {
+                    let r = r1.clone();
+                    spawn(async move {
+                        let file = format!("{}.pmplaylist.json", r.name.chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' || c == '_' { c } else { '_' }).collect::<String>().trim());
+                        let Some(f) = rfd::AsyncFileDialog::new().set_file_name(file).add_filter(tr!("Плейлист Privacy Music"), &["json"]).save_file().await else { return };
+                        match std::fs::write(f.path(), crate::share::file_json(&r.name, &r.desc, &r.songs)) {
+                            Ok(_) => toast(tr!("Файл плейлиста збережено")),
+                            Err(e) => toast(e.to_string()),
+                        }
+                    });
+                    close()
+                },
+                Icon { name: "upload_file", size: 24 }
+                div { b { {tr!("Зберегти файл плейлиста")} } span { class: "dim small", {tr!("Усі пісні з назвами — відкривається в Privacy Music, навіть без інтернету")} } }
+            }
+            button { class: "share-opt", onclick: move |_| { copy(&crate::share::as_text(&r2.name, &r2.songs)); toast(tr!("Список скопійовано")); close() },
+                Icon { name: "format_list_bulleted", size: 24 }
+                div { b { {tr!("Скопіювати текстом")} } span { class: "dim small", {tr!("Список «виконавець — назва» з посиланнями")} } }
+            }
+            div { class: "pills dialog-btns", button { class: "btn", onclick: move |_| close(), {tr!("Закрити")} } }
+        }
+    }
+}
+
+/// Someone sent a playlist (link or file): shown, then saved to the library or played.
+#[derive(Clone, PartialEq)]
+pub struct Incoming { pub name: String, pub desc: String, pub songs: Option<Vec<Song>>, pub failed: bool }
+pub static INCOMING: GlobalSignal<Option<Incoming>> = Signal::global(|| None);
+/// Opens a shared link: the songs' titles are looked up, then the "save it?" dialog shows them.
+pub fn open_shared_link(name: String, ids: Vec<String>) {
+    *INCOMING.write() = Some(Incoming { name, desc: String::new(), songs: None, failed: false });
+    spawn(async move {
+        let songs = bg(crate::share::resolve(ids)).await;
+        if let Some(i) = INCOMING.write().as_mut() { if songs.is_empty() { i.failed = true } else { i.songs = Some(songs) } }
+    });
+}
+#[component]
+pub fn IncomingDialog() -> Element {
+    let Some(inc) = INCOMING.read().clone() else { return rsx! {} };
+    let name = if inc.name.trim().is_empty() { tr!("Плейлист від друга") } else { inc.name.clone() };
+    let close = move || *INCOMING.write() = None;
+    let (n1, n2, s1, s2, desc) = (name.clone(), name.clone(), inc.songs.clone(), inc.songs.clone(), inc.desc.clone());
+    rsx! {
+        div { class: "scrim dim", onclick: move |_| close() }
+        div { class: "dialog", role: "dialog",
+            h3 { "{name}" }
+            match &inc.songs {
+                Some(list) => rsx! {
+                    p { class: "dim", {tr!("{0} пісень", list.len())} }
+                    div { class: "dialog-list",
+                        for (i, s) in list.iter().take(200).enumerate() { div { key: "{i}", class: "set-row", span { class: "grow ellipsis", {format!("{} — {}", s.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", "), s.title)} } } }
+                    }
+                },
+                None if inc.failed => rsx! { p { class: "dim", {tr!("Не вдалося отримати пісні. Перевірте з'єднання.")} } },
+                None => rsx! { div { class: "loading", span { class: "spinner" } } },
+            }
+            div { class: "pills dialog-btns",
+                button { class: "btn", onclick: move |_| close(), {tr!("Скасувати")} }
+                button { class: "btn", disabled: s1.is_none(), onclick: move |_| { if let Some(l) = s1.clone() { playback::play_queue(l, 0, Some(n1.clone()), false) } close() }, Icon { name: "play_arrow" } {tr!("Відтворити")} }
+                button { class: "btn accent", disabled: s2.is_none(), onclick: move |_| {
+                        if let Some(l) = s2.clone() {
+                            let id = db::create_playlist(&n2);
+                            db::add_to_playlist(id, &l);
+                            if !desc.trim().is_empty() { db::rename_playlist(id, &n2, desc.trim()) }
+                            toast(tr!("Плейлист «{0}» збережено", n2.clone()));
+                            go(Route::Local(id));
+                        }
+                        close()
+                    }, {tr!("Зберегти в медіатеку")} }
+            }
+        }
+    }
+}
+
 #[component]
 pub fn Menu() -> Element {
     let Some(req) = MENU.read().clone() else { return rsx!{} };
@@ -513,6 +613,7 @@ pub fn Menu() -> Element {
                 {act!(tr!("Копіювати посилання"), "link", move |_| { copy(&link); toast(tr!("Посилання скопійовано")) })}
             }
             if let Item::Local { id, .. } = item.clone() {
+                {act!(tr!("Поділитися плейлистом"), "share", move |_| share_playlist(id))}
                 {act!(tr!("Видалити плейлист"), "delete", move |it: Item| confirm_delete_playlist(id, it.title().to_string()))}
             }
         }

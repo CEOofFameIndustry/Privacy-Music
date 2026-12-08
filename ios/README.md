@@ -1,9 +1,13 @@
-# Privacy Music for iPhone and iPad (0.2.0)
+# Privacy Music for iPhone and iPad (0.2.1)
 
 The iOS/iPadOS app. It plays music files you add, shows the playing song on the lock screen, in Control Center and
 in the Dynamic Island, and imports the encrypted backup from the Android app. Same privacy rules as the other
 apps: no Google SDKs, no analytics, no accounts, and nothing leaves the device. The app makes no network
 connections at all and never asks for local-network access.
+
+New in 0.2.1:
+
+- **Repeat** in the player: off → the whole queue → this track (remembered between launches).
 
 New in 0.2.0:
 

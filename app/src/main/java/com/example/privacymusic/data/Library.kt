@@ -358,7 +358,7 @@ object Library {
     fun syncFingerprint(): String = q("SELECT (SELECT COUNT(*) FROM songs WHERE liked_at IS NOT NULL AND local=0) || ':' || IFNULL((SELECT MAX(liked_at) FROM songs),0) || ':' || (SELECT COUNT(*) FROM saved) || ':' || IFNULL((SELECT MAX(saved_at) FROM saved),0) || ':' || (SELECT COUNT(*) FROM playlists) || ':' || IFNULL((SELECT MAX(modified) FROM playlists),0) || ':' || (SELECT COUNT(*) FROM tombstones) || ':' || IFNULL((SELECT MAX(at) FROM tombstones),0)").use { it.moveToFirst(); it.getString(0) }
 
     /** Likes, saved albums / playlists / artists, local playlists and remembered removals, in the shared wire format. */
-    fun syncDump(): JSONObject {
+    fun syncDump(cats: Set<String> = setOf("likes", "playlists", "saved")): JSONObject {
         val arr = { org.json.JSONArray() }
         val likes = arr(); q("SELECT json, liked_at FROM songs WHERE liked_at IS NOT NULL AND local=0").list { likes.put(org.json.JSONArray().put(JSONObject(getString(0))).put(getLong(1))) }
         val saved = arr(); q("SELECT kind,id,title,subtitle,thumbnail,playlist_id,saved_at FROM saved").list {
@@ -375,15 +375,66 @@ object Library {
             val e = org.json.JSONArray().put(getString(1)).put(getLong(2))
             when (getString(0)) { "like" -> unlikes.put(e); "saved" -> unsaved.put(e); "playlist" -> pldel.put(e) }
         }
-        return JSONObject().put("t", "sync").put("likes", likes).put("unlikes", unlikes).put("saved", saved).put("unsaved", unsaved).put("playlists", playlists).put("pldel", pldel)
+        val o = JSONObject().put("t", "sync").put("cats", org.json.JSONArray(cats.toList()))
+        if ("likes" in cats) o.put("likes", likes).put("unlikes", unlikes)
+        if ("saved" in cats) o.put("saved", saved).put("unsaved", unsaved)
+        if ("playlists" in cats) o.put("playlists", playlists).put("pldel", pldel)
+        if ("stats" in cats) {
+            // Listening statistics: each song once, then [song id, start, ms heard] per play.
+            val songs = JSONObject(); val plays = arr()
+            q("SELECT s.json, p.started_at, p.listened_ms FROM plays p JOIN songs s ON s.id=p.song_id WHERE p.listened_ms>0 AND s.local=0").list {
+                val js = JSONObject(getString(0)); val id = js.optString("id")
+                if (!songs.has(id)) songs.put(id, js)
+                plays.put(org.json.JSONArray().put(id).put(getLong(1)).put(getLong(2)))
+            }
+            o.put("pl_songs", songs).put("plays", plays)
+        }
+        if ("eq" in cats) o.put("eq", JSONObject(com.example.privacymusic.playback.Eq.encode(com.example.privacymusic.playback.Eq.state.value)))
+        return o
+    }
+
+    /** Plays from the other device that are not here yet (same song and start within a second); longer listening wins. */
+    private fun mergePlays(o: JSONObject): Boolean {
+        val songs = o.optJSONObject("pl_songs") ?: return false
+        val plays = o.optJSONArray("plays") ?: return false
+        var changed = false
+        for (i in 0 until plays.length()) {
+            val p = plays.optJSONArray(i) ?: continue
+            val id = p.optString(0); val at = p.optLong(1); val ms = p.optLong(2)
+            if (id.isEmpty() || at <= 0 || ms <= 0) continue
+            val row = q("SELECT id, listened_ms FROM plays WHERE song_id=? AND started_at BETWEEN ? AND ?", id, at - 1000, at + 1000).use { if (it.moveToFirst()) it.getLong(0) to it.getLong(1) else null }
+            if (row != null) { if (ms > row.second) { db.execSQL("UPDATE plays SET listened_ms=? WHERE id=?", arrayOf<Any>(ms, row.first)); changed = true }; continue }
+            val song = songs.optJSONObject(id)?.let { runCatching { Song.fromJson(it) }.getOrNull() } ?: continue
+            if (song(id) == null) upsert(song)
+            val duration = (song.duration ?: 0) * 1000L
+            val skipped = ms < 30_000 && (duration == 0L || ms < duration - 10_000)
+            db.execSQL("INSERT INTO plays(song_id, started_at, listened_ms, skipped) VALUES(?,?,?,?)", arrayOf<Any>(id, at, ms, if (skipped) 1 else 0))
+            if (q("SELECT 1 FROM history WHERE song_id=? AND played_at BETWEEN ? AND ?", id, at - 5000, at + 5000).use { !it.moveToFirst() }) {
+                db.execSQL("INSERT INTO history(song_id, played_at) VALUES(?,?)", arrayOf<Any>(id, at))
+                db.execSQL("UPDATE songs SET play_count=play_count+1, last_played=MAX(IFNULL(last_played,0), ?) WHERE id=?", arrayOf<Any>(at, id))
+            }
+            changed = true
+        }
+        return changed
     }
 
     /** Merges the computer's library: the newest change wins per like, saved item and playlist. True if anything changed. */
-    fun syncMerge(o: JSONObject): Boolean {
+    fun syncMerge(o0: JSONObject, accept: Set<String> = setOf("likes", "playlists", "saved")): Boolean {
+        // Only the kinds the other device sent AND this phone accepts (older versions send just the library).
+        val sent = o0.optJSONArray("cats")?.let { a -> (0 until a.length()).map { a.optString(it) }.toSet() } ?: com.example.privacymusic.net.SyncDirs.LEGACY
+        val take = sent intersect accept
+        val o = JSONObject(o0.toString()).apply {
+            if ("likes" !in take) { remove("likes"); remove("unlikes") }
+            if ("saved" !in take) { remove("saved"); remove("unsaved") }
+            if ("playlists" !in take) { remove("playlists"); remove("pldel") }
+        }
+        var extra = false
+        if ("eq" in take) o.optJSONObject("eq")?.let { extra = com.example.privacymusic.playback.Eq.mergeFrom(it) || extra }
         fun pairs(k: String) = o.optJSONArray(k)?.let { a -> (0 until a.length()).mapNotNull { a.optJSONArray(it) } }.orEmpty()
-        var changed = false
+        var changed = extra
         db.beginTransaction()
         try {
+            if ("stats" in take && mergePlays(o)) changed = true
             for (p in pairs("likes")) {
                 val song = runCatching { Song.fromJson(p.getJSONObject(0)) }.getOrNull() ?: continue
                 val at = p.optLong(1)

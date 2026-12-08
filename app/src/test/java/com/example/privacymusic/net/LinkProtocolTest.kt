@@ -65,7 +65,15 @@ class LinkProtocolTest {
         assertEquals("info", s2.receive().getString("t"))
         s2.send(JSONObject().put("t", "sync").put("likes", org.json.JSONArray().put(org.json.JSONArray()
             .put(JSONObject().put("id", "7wtfhZwyrcc").put("title", "Believer").put("artists", org.json.JSONArray().put(JSONObject().put("n", "Imagine Dragons")))).put(1700000000000L))))
-        Thread.sleep(500)
+        // New format: the phone's choice of directions (newer wins), then only the kinds it may send, statistics included.
+        s2.send(JSONObject().put("t", "dirs").put("at", 1900000000000L).put("v", JSONObject().put("likes", "both").put("playlists", "both")
+            .put("saved", "both").put("stats", "to_pc").put("eq", "off")))
+        s2.send(JSONObject().put("t", "sync").put("cats", org.json.JSONArray().put("stats").put("eq"))
+            .put("pl_songs", JSONObject().put("XFkzRNyygfk", JSONObject().put("id", "XFkzRNyygfk").put("title", "Creep")
+                .put("artists", org.json.JSONArray().put(JSONObject().put("n", "Radiohead"))).put("duration", 239)))
+            .put("plays", org.json.JSONArray().put(org.json.JSONArray().put("XFkzRNyygfk").put(1700000000000L).put(200000L)))
+            .put("eq", JSONObject().put("presets", org.json.JSONArray().put(org.json.JSONArray().put("Phone preset").put(org.json.JSONArray(List(10) { 1.0 }))))))
+        Thread.sleep(800)
         s2.close()
         // 4. Its beacon now carries a tag only we can recognise.
         val key = LinkProtocol.beaconKey(me.private, desktopSpk)

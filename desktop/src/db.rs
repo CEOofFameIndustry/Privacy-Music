@@ -214,6 +214,29 @@ pub fn plays() -> Vec<(Song, i64, i64)> {
     st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
         .map(|it| it.filter_map(|r| r.ok()).filter_map(|(j, a, b)| serde_json::from_str(&j).ok().map(|s| (s, a, b))).collect()).unwrap_or_default()
 }
+/// For sync: every play of a song that exists outside this computer (song id, start, ms heard).
+pub fn plays_for_sync() -> Vec<(Song, i64, i64)> { plays().into_iter().filter(|p| p.2 > 0 && !p.0.id.starts_with("file:")).collect() }
+/// Plays from the other device that are not here yet (same song, start within a second); longer listening wins.
+pub fn merge_plays(list: Vec<(Song, i64, i64)>) -> bool {
+    let db = DB.lock();
+    let Ok(tx) = db.unchecked_transaction() else { return false };
+    let mut any = false;
+    for (s, at, ms) in list {
+        if s.id.is_empty() || at <= 0 || ms <= 0 { continue }
+        let row: Option<(i64, i64)> = tx.query_row("SELECT id, ms FROM plays WHERE song_id=? AND started BETWEEN ? AND ?", params![s.id, at - 1000, at + 1000], |r| Ok((r.get(0)?, r.get(1)?))).optional().ok().flatten();
+        if let Some((id, old)) = row { if ms > old { let _ = tx.execute("UPDATE plays SET ms=? WHERE id=?", params![ms, id]); any = true } continue }
+        let exists: bool = tx.query_row("SELECT 1 FROM songs WHERE id=?", params![s.id], |_| Ok(())).optional().ok().flatten().is_some();
+        if !exists { let _ = tx.execute("INSERT OR REPLACE INTO songs(id,json) VALUES(?,?)", params![s.id, serde_json::to_string(&s).unwrap_or_default()]); }
+        let _ = tx.execute("INSERT INTO plays(song_id,started,ms) VALUES(?,?,?)", params![s.id, at, ms]);
+        let seen: bool = tx.query_row("SELECT 1 FROM history WHERE song_id=? AND at BETWEEN ? AND ?", params![s.id, at - 5000, at + 5000], |_| Ok(())).optional().ok().flatten().is_some();
+        if !seen { let _ = tx.execute("INSERT INTO history(song_id,at) VALUES(?,?)", params![s.id, at]); }
+        any = true;
+    }
+    let _ = tx.commit();
+    drop(db);
+    if any { changed() }
+    any
+}
 pub fn clear_plays() { let _ = DB.lock().execute("DELETE FROM plays", []); changed() }
 
 // ---------- pins ----------

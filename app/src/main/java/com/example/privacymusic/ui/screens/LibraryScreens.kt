@@ -411,6 +411,9 @@ fun LocalPlaylistScreen(id: Long, startEditing: Boolean) {
     Column(Modifier.fillMaxSize()) {
         TopBar(null, onBack = { app.nav.popBackStack() }) {
             IconButton(onClick = { editing = true }) { Icon(Icons.Rounded.Edit, T("Редагувати")) }
+            IconButton(onClick = { playlist?.let { p -> app.sharePlaylist = com.example.privacymusic.data.SharedPlaylist(p.name, p.description, songs) } }, enabled = songs.isNotEmpty()) {
+                Icon(Icons.Rounded.Share, T("Поділитися плейлистом"))
+            }
             IconButton(onClick = { item?.let { app.menu = AppController.MenuRequest(it) } }) { Icon(Icons.Rounded.MoreVert, T("Більше")) }
         }
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {

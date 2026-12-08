@@ -23,7 +23,14 @@ class PersonalHomeModel : ViewModel() {
     var empty by mutableStateOf(false); private set
     private var job: Job? = null
 
+    // What the last round used and showed, so "pick again" really gives something new.
+    private var lastSeeds = emptySet<String>()
+    private var shown = emptySet<String>()
+
     init { refresh() }
+
+    /** "Pick again": new seed songs and artists, skipping what was just shown. */
+    fun reshuffle() = refresh()
 
     fun refresh() {
         job?.cancel()
@@ -38,33 +45,41 @@ class PersonalHomeModel : ViewModel() {
         val now = System.currentTimeMillis()
         val day = 86_400_000L
         val recent = withContext(Dispatchers.IO) { Library.recentSongs(24) }
-        val top = withContext(Dispatchers.IO) { Library.topSongs(now - 60 * day, 12) }
-        val liked = withContext(Dispatchers.IO) { Library.likedSongs().take(10) }
+        val top = withContext(Dispatchers.IO) { Library.topSongs(now - 60 * day, 30) }
         val forgotten = withContext(Dispatchers.IO) { Library.forgottenLikes(12) }
         val recentIds = withContext(Dispatchers.IO) { Library.recentlyPlayedIds(now - 2 * day) }
+        val liked = withContext(Dispatchers.IO) { Library.likedSongs().take(40) }
         val favourites = (top + liked + recent).filterNot { it.isLocal }.distinctBy { it.id }
         empty = favourites.isEmpty() && recent.isEmpty()
 
         // Local sections appear instantly.
         val local = mutableListOf<Shelf>()
         if (recent.isNotEmpty()) local += Shelf(T("Слухати знову"), null, recent.take(16), style = ShelfStyle.CAROUSEL, id = "again")
-        shelves = local.toList()
+        // On "pick again" the old picks stay until the new ones are ready (no flicker).
+        val first = shelves.isEmpty()
+        if (first) shelves = local.toList()
         if (empty) return@coroutineScope
 
         // Top artists by how much you listen to them.
         val artists = (top + recent).flatMap { s -> s.artists.filter { it.id?.startsWith("UC") == true }.map { it to s } }
-            .groupBy { it.first.id }.entries.sortedByDescending { it.value.size }.take(4)
+            .groupBy { it.first.id }.entries.sortedByDescending { it.value.size }.take(10).shuffled().take(4)
 
         // Quick picks: the radios of your favourite songs, mixed, minus what you heard in the last two days.
-        val seeds = favourites.take(3)
+        // Seeds are drawn at random (more often from the most played), never the same three as last time.
+        val pool = favourites.take(40)
+        val fresh0 = pool.filter { it.id !in lastSeeds }.ifEmpty { pool }
+        val seeds = fresh0.mapIndexed { i, s -> s to Math.random() / (1.0 + i / 8.0) }.sortedByDescending { it.second }.take(4).map { it.first }
+        lastSeeds = seeds.map { it.id }.toSet()
         val radios = seeds.map { seed -> async { runCatching { YouTubeMusic.next(WatchEndpoint(seed.id, "RDAMVM${seed.id}")).songs }.getOrDefault(emptyList()) } }
         val artistPages = artists.take(3).map { (id, _) -> async { runCatching { YouTubeMusic.browse(id!!, auth = false) }.getOrNull() } }
 
         val dislikedIds = withContext(Dispatchers.IO) { favourites.filter { Library.isDisliked(it.id) }.map { it.id }.toSet() }
         val lists = radios.awaitAll()
         val interleaved = buildList { for (i in 0 until (lists.maxOfOrNull { it.size } ?: 0)) lists.forEach { l -> l.getOrNull(i)?.let(::add) } }
-        val quick = interleaved.filter { it.id !in recentIds && it.id !in dislikedIds && !it.isVideo && seeds.none { s -> s.id == it.id } }
-            .distinctBy { it.id }.take(20)
+        val candidates = interleaved.filter { it.id !in recentIds && it.id !in dislikedIds && !it.isVideo && seeds.none { s -> s.id == it.id } }.distinctBy { it.id }
+        // Prefer songs not shown last round; fill up with the rest if the radios are short.
+        val quick = (candidates.filter { it.id !in shown } + candidates.filter { it.id in shown }).take(20)
+        shown = quick.map { it.id }.toSet()
         if (quick.isNotEmpty()) local.add(0.coerceAtMost(local.size), Shelf(T("Швидкий вибір"), T("НА ОСНОВІ ВАШИХ ПРОСЛУХОВУВАНЬ"), quick, style = ShelfStyle.QUICK_PICKS, id = "quick"))
 
         // Mixes: one per favourite artist, starting from your most-played song of theirs.
@@ -74,7 +89,7 @@ class PersonalHomeModel : ViewModel() {
             PlaylistItem("mix:${song.id}", T("Мікс: {0}", name), T("{0} та схожі виконавці", name), photos[id] ?: song.thumbnail, null, WatchEndpoint(song.id, "RDAMVM${song.id}"))
         }
         if (mixes.isNotEmpty()) local += Shelf(T("Мікси для вас"), null, mixes, style = ShelfStyle.CAROUSEL, id = "mixes")
-        shelves = local.toList()
+        if (first) shelves = local.toList()
 
         val pages = artistPages.awaitAll().filterNotNull()
         val year = Calendar.getInstance().get(Calendar.YEAR)

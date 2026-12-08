@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -165,7 +166,7 @@ fun NavButton(item: NavItem, onClick: () -> Unit, modifier: Modifier = Modifier)
 }
 
 @Composable
-fun ShelfHeader(title: String?, strapline: String? = null, onMore: (() -> Unit)? = null, onPlay: (() -> Unit)? = null, thumbnail: String? = null) {
+fun ShelfHeader(title: String?, strapline: String? = null, onMore: (() -> Unit)? = null, onPlay: (() -> Unit)? = null, thumbnail: String? = null, onRefresh: (() -> Unit)? = null) {
     if (title == null && strapline == null) { Spacer(Modifier.height(8.dp)); return }
     if (Pal.minimal) {
         // Minimal: plain title with a chevron (tap the header for "more"), no outlined buttons.
@@ -178,6 +179,7 @@ fun ShelfHeader(title: String?, strapline: String? = null, onMore: (() -> Unit)?
             }
             if (onMore != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, T("Більше"), tint = Dim)
             Spacer(Modifier.weight(0.001f))
+            if (onRefresh != null) RefreshIcon(onRefresh, Pal.accent)
             if (onPlay != null) IconButton(onClick = onPlay) { Icon(Icons.Rounded.PlayArrow, T("Відтворити все"), tint = Pal.accent) }
         }
         return
@@ -188,9 +190,18 @@ fun ShelfHeader(title: String?, strapline: String? = null, onMore: (() -> Unit)?
             if (strapline != null) Text(strapline.uppercase(), color = Dim, fontSize = 12.sp, letterSpacing = 0.6.sp)
             if (title != null) Text(title, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
+        if (onRefresh != null) RefreshIcon(onRefresh, androidx.compose.ui.graphics.Color.White)
         if (onPlay != null) OutlinedButton(onClick = onPlay, contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.height(32.dp)) { Text(T("Відтворити все"), fontSize = 12.sp) }
         if (onMore != null) OutlinedButton(onClick = onMore, contentPadding = PaddingValues(horizontal = 12.dp), modifier = Modifier.padding(start = 6.dp).height(32.dp)) { Text(T("Більше"), fontSize = 12.sp) }
     }
+}
+
+/** "Pick again": spins once per tap so the new picks feel like a fresh shuffle. */
+@Composable
+private fun RefreshIcon(onClick: () -> Unit, tint: androidx.compose.ui.graphics.Color) {
+    var turns by remember { mutableStateOf(0) }
+    val angle by androidx.compose.animation.core.animateFloatAsState(turns * 360f, androidx.compose.animation.core.tween(600), label = "spin")
+    IconButton(onClick = { turns++; onClick() }) { Icon(Icons.Rounded.Refresh, T("Підібрати наново"), Modifier.graphicsLayer { rotationZ = angle }, tint = tint) }
 }
 
 /** Callbacks a shelf needs; provided by the screen. */
@@ -201,12 +212,12 @@ class ItemActions(
 )
 
 @Composable
-fun ShelfView(shelf: Shelf, actions: ItemActions, startIndex: Int = 0, numbered: Boolean = false) {
+fun ShelfView(shelf: Shelf, actions: ItemActions, startIndex: Int = 0, numbered: Boolean = false, onRefresh: (() -> Unit)? = null) {
     val onMore = shelf.more?.let { e -> { actions.endpoint(e, shelf.title) } }
     val onPlay = shelf.play?.let { e -> { actions.endpoint(e, shelf.title) } }
     when (shelf.style) {
         ShelfStyle.QUICK_PICKS -> {
-            ShelfHeader(shelf.title, shelf.strapline, onMore, onPlay)
+            ShelfHeader(shelf.title, shelf.strapline, onMore, onPlay, onRefresh = onRefresh)
             val pages = shelf.items.chunked(4)
             val pager = rememberPagerState { pages.size }
             HorizontalPager(pager, pageSize = PageSize.Fixed(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 48.dp),
@@ -215,7 +226,7 @@ fun ShelfView(shelf: Shelf, actions: ItemActions, startIndex: Int = 0, numbered:
             }
         }
         ShelfStyle.CAROUSEL -> {
-            ShelfHeader(shelf.title, shelf.strapline, onMore, onPlay)
+            ShelfHeader(shelf.title, shelf.strapline, onMore, onPlay, onRefresh = onRefresh)
             LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 itemsIndexed(shelf.items, key = { i, it -> "${i}:${it.key}" }) { _, item -> ItemCard(item, { actions.open(item, shelf.items) }, { actions.menu(item) }) }
             }

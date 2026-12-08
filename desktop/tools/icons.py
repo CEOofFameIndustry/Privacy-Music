@@ -16,7 +16,8 @@ bedtime drag_indicator visibility visibility_off star sync thumb_up thumb_down a
 timer new_releases trending_up open_in_full close_fullscreen key queue_play_next library_add library_add_check format_quote
 cancel login lock radio subscriptions settings_backup_restore phone_iphone mobile swap_vert fiber_new phonelink devices backup sync_alt
 refresh arrow_upward arrow_downward menu format_list_bulleted image image_search speaker system_update hide_image headphones add_photo_alternate open_in_new equalizer
-error checklist power_settings_new upgrade restart_alt""".split()
+error checklist power_settings_new upgrade restart_alt calendar_month comment laptop_mac arrow_forward sync_disabled auto_awesome
+celebration emoji_events schedule local_fire_department bolt nights_stay wb_sunny sync_lock pause_circle play_circle""".split()
 
 f = TTFont(SRC)
 codes = {}

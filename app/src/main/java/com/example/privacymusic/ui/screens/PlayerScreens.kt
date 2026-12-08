@@ -5,7 +5,6 @@ import com.example.privacymusic.i18n.T
 import com.example.privacymusic.ui.theme.Pal
 
 import android.content.Intent
-import android.media.audiofx.AudioEffect
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.activity.compose.BackHandler
@@ -34,7 +33,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.outlined.ThumbUp
@@ -90,6 +88,8 @@ private fun rememberProgress(): Pair<Long, Long> {
     return pos to dur
 }
 
+private fun repeatLabel(mode: Int) = when (mode) { Player.REPEAT_MODE_ALL -> T("Повторювати чергу / плейлист"); Player.REPEAT_MODE_ONE -> T("Повторювати цей трек"); else -> T("Повтор вимкнено") }
+
 private fun time(ms: Long) = formatDuration((ms / 1000).toInt()).ifEmpty { "0:00" }
 
 @Composable
@@ -127,7 +127,7 @@ fun MiniPlayer(onOpen: () -> Unit) {
     }
 }
 
-private enum class PlayerTab(private val raw: String) { QUEUE("Далі"), LYRICS("Текст"), RELATED("Схожі") ; val label: String get() = T(raw) }
+private enum class PlayerTab(private val raw: String) { QUEUE("Далі"), LYRICS("Текст"), RELATED("Схожі"), ABOUT("Про пісню") ; val label: String get() = T(raw) }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -145,6 +145,7 @@ fun PlayerScreen(onClose: () -> Unit) {
     val disliked by remember(s.id) { Library.observe { Library.isDisliked(s.id) } }.collectAsState(false)
     var tab by remember { mutableStateOf<PlayerTab?>(null) }
     var extras by remember { mutableStateOf(false) }
+    var eqOpen by remember { mutableStateOf(false) }
     val (pos, dur) = rememberProgress()
     var seeking by remember { mutableStateOf<Float?>(null) }
 
@@ -159,7 +160,6 @@ fun PlayerScreen(onClose: () -> Unit) {
     }
 
     val dragScope = rememberCoroutineScope()
-    fun repeatLabel(mode: Int) = when (mode) { Player.REPEAT_MODE_ALL -> T("Повторювати чергу / плейлист"); Player.REPEAT_MODE_ONE -> T("Повторювати цей трек"); else -> T("Повтор вимкнено") }
     if (Pal.minimal) MinimalPlayer(s, playing, buffering, liked, pos, dur, onClose, like = { like(true) }, openTab = { tab = it }, openExtras = { extras = true })
     else Box(Modifier.fillMaxSize().background(Pal.bg).clickable(enabled = false) {}
         .draggable(rememberDraggableState { app.dragSheet(it) }, Orientation.Vertical, onDragStarted = { app.startSheetDrag() }, onDragStopped = { app.releaseSheet(it) })) {
@@ -250,13 +250,8 @@ fun PlayerScreen(onClose: () -> Unit) {
         LaunchedEffect(tab) { tab?.let { shownTab = it } }
         NowPlayingPanel(s, shownTab, { shownTab = it; tab = it }, onClose = { tab = null }, closePlayer = { tab = null; onClose() })
     }
-    if (extras) ExtrasSheet(s, onDismiss = { extras = false }, openEq = {
-        runCatching {
-            context.startActivity(Intent(AudioEffect.ACTION_DISPLAY_AUDIO_EFFECT_CONTROL_PANEL)
-                .putExtra(AudioEffect.EXTRA_AUDIO_SESSION, Playback.player.audioSessionId)
-                .putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC))
-        }.onFailure { app.toast(T("Системний еквалайзер недоступний")) }
-    })
+    if (extras) ExtrasSheet(s, onDismiss = { extras = false }, openEq = { extras = false; eqOpen = true })
+    if (eqOpen) EqualizerSheet(s) { eqOpen = false }
 }
 
 /** Minimal player: blurred artwork backdrop, artwork that settles back when paused, slim seek bar, plain controls.
@@ -292,7 +287,7 @@ private fun MinimalPlayer(s: Song, playing: Boolean, buffering: Boolean, liked: 
                     Text(s.artistText, Modifier.clickable(enabled = s.artists.firstOrNull()?.id != null) { s.artists.firstOrNull()?.id?.let { onClose(); app.browse(it) } },
                         color = Color.White.copy(alpha = .65f), fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                IconButton(onClick = like) { Icon(if (liked) Icons.Rounded.Favorite else Icons.Outlined.FavoriteBorder, T("Подобається"), tint = if (liked) Pal.accent else Color.White) }
+                IconButton(onClick = like) { Icon(if (liked) Icons.Rounded.ThumbUp else Icons.Outlined.ThumbUp, T("Подобається"), tint = if (liked) Pal.accent else Color.White) }
                 IconButton(onClick = { app.menu = AppController.MenuRequest(s) }, Modifier.size(34.dp).background(Color.White.copy(alpha = .15f), CircleShape)) {
                     Icon(Icons.Rounded.MoreHoriz, T("Більше"), Modifier.size(20.dp))
                 }
@@ -310,6 +305,13 @@ private fun MinimalPlayer(s: Song, playing: Boolean, buffering: Boolean, liked: 
             Spacer(Modifier.weight(0.3f))
             Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceAround) {
                 IconButton(onClick = { openTab(PlayerTab.LYRICS) }) { Icon(Icons.Rounded.Lyrics, PlayerTab.LYRICS.label, tint = Color.White.copy(alpha = .75f)) }
+                // Repeat (off → all → one) right under the controls, not only in the Up next panel.
+                val repeat by Playback.repeat.collectAsState()
+                IconButton(onClick = { Playback.cycleRepeat(); app.toast(repeatLabel(Playback.repeat.value)) }) {
+                    Icon(if (repeat == Player.REPEAT_MODE_ONE) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat, T("Повтор"),
+                        tint = if (repeat != Player.REPEAT_MODE_OFF) Color.White else Color.White.copy(alpha = .45f))
+                }
+                IconButton(onClick = { openTab(PlayerTab.ABOUT) }) { Icon(Icons.Rounded.ChatBubbleOutline, PlayerTab.ABOUT.label, tint = Color.White.copy(alpha = .75f)) }
                 IconButton(onClick = openExtras) { Icon(Icons.Rounded.Bedtime, T("Таймер сну"), tint = Color.White.copy(alpha = .75f)) }
                 DevicesButton(tint = Color.White.copy(alpha = .75f))
                 IconButton(onClick = { openTab(PlayerTab.QUEUE) }) { Icon(Icons.AutoMirrored.Rounded.QueueMusic, PlayerTab.QUEUE.label, tint = Color.White.copy(alpha = .75f)) }
@@ -413,6 +415,90 @@ private fun QueueView(onClosePlayer: () -> Unit) {
     }
 }
 
+/** "About the song": views, likes, date, the description and the comments, like YouTube Music. */
+@Composable
+private fun AboutView(song: Song) {
+    if (song.isLocal) { EmptyState(Icons.Rounded.Info, T("Це файл з телефона — у нього немає сторінки на YouTube."), ""); return }
+    val app = LocalApp.current
+    var info by remember(song.id) { mutableStateOf<com.example.privacymusic.net.SongInfo.Info?>(null) }
+    var comments by remember(song.id) { mutableStateOf<com.example.privacymusic.net.SongInfo.Comments?>(null) }
+    var failed by remember(song.id) { mutableStateOf(false) }
+    var loadingMore by remember(song.id) { mutableStateOf(false) }
+    var descOpen by remember(song.id) { mutableStateOf(false) }
+    LaunchedEffect(song.id) {
+        try { info = com.example.privacymusic.net.SongInfo.info(song.id) } catch (e: CancellationException) { throw e } catch (_: Exception) { failed = true }
+        try { comments = com.example.privacymusic.net.SongInfo.comments(song.id) } catch (e: CancellationException) { throw e } catch (_: Exception) {
+            comments = com.example.privacymusic.net.SongInfo.Comments(emptyList(), -1, false, null, null)
+        }
+    }
+    val i = info
+    if (i == null) { if (failed) ErrorBox(T("Не вдалося завантажити"), null) else Loading(); return }
+    LazyColumn(contentPadding = PaddingValues(16.dp, 4.dp, 16.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                @Composable fun stat(icon: androidx.compose.ui.graphics.vector.ImageVector, value: String, label: String) =
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .08f)).padding(12.dp)) {
+                        Icon(icon, null, Modifier.size(20.dp), tint = Pal.accent)
+                        Text(value, Modifier.padding(top = 6.dp), fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(label, color = Dim, fontSize = 12.sp, maxLines = 1)
+                    }
+                stat(Icons.Rounded.Visibility, com.example.privacymusic.net.SongInfo.count(i.views), T("переглядів"))
+                if (i.likes >= 0) stat(Icons.Rounded.ThumbUp, com.example.privacymusic.net.SongInfo.count(i.likes), T("лайків"))
+                if (i.date.isNotBlank()) stat(Icons.Rounded.CalendarMonth, i.date, T("опубліковано"))
+            }
+        }
+        if (i.description.isNotBlank()) item {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .06f)).clickable { descOpen = !descOpen }.padding(14.dp)) {
+                if (i.channel.isNotBlank()) Text(i.channel, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text(i.description, Modifier.padding(top = 4.dp).animateContentSize(), color = Dim, fontSize = 13.sp, maxLines = if (descOpen) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis)
+                Text(if (descOpen) T("Згорнути") else T("Більше"), Modifier.padding(top = 6.dp), fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+            }
+        }
+        item {
+            Text(T("Коментарі") + (comments?.count?.takeIf { it > 0 }?.let { " · " + com.example.privacymusic.net.SongInfo.count(it.toLong()) } ?: ""),
+                fontWeight = FontWeight.Bold, fontSize = 17.sp)
+        }
+        val c = comments
+        if (c == null) item { Loading() }
+        else {
+            if (c.items.isEmpty()) item { Text(if (c.disabled) T("Коментарі вимкнено.") else T("Коментарів немає або їх вимкнено."), color = Dim) }
+            itemsIndexed(c.items) { _, m ->
+                Row {
+                    if (m.avatar != null) AsyncImage(m.avatar, null, Modifier.size(34.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                    else Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = .12f)))
+                    Column(Modifier.padding(start = 10.dp).weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(m.author, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
+                                .then(if (m.owner) Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = .16f)).padding(horizontal = 6.dp) else Modifier))
+                            Text("  " + m.date, color = Dim, fontSize = 12.sp, maxLines = 1)
+                            if (m.pinned) Icon(Icons.Rounded.PushPin, T("Закріплено"), Modifier.padding(start = 4.dp).size(14.dp), tint = Dim)
+                        }
+                        Text(m.text, Modifier.padding(vertical = 3.dp), fontSize = 14.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.ThumbUp, null, Modifier.size(14.dp), tint = Dim)
+                            if (m.likes > 0) Text(" " + com.example.privacymusic.net.SongInfo.count(m.likes.toLong()), color = Dim, fontSize = 12.sp)
+                            if (m.hearted) Icon(Icons.Rounded.Favorite, T("Сподобалося автору"), Modifier.padding(start = 10.dp).size(14.dp), tint = Color(0xFFFF4E6A))
+                            if (m.replies > 0) Text("   " + T("Відповідей: {0}", m.replies), color = Dim, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+            if (c.hasMore) item {
+                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    if (loadingMore) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                    else TextButton(onClick = {
+                        loadingMore = true
+                        app.scope.launch {
+                            try { comments = com.example.privacymusic.net.SongInfo.more(c) } catch (e: CancellationException) { throw e } catch (_: Exception) { app.toast(T("Не вдалося завантажити")) }
+                            loadingMore = false
+                        }
+                    }) { Text(T("Показати ще коментарі")) }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RelatedView(song: Song, onNavigate: () -> Unit) {
     val app = LocalApp.current
@@ -497,6 +583,7 @@ private fun NowPlayingPanel(song: Song, tab: PlayerTab, onTab: (PlayerTab) -> Un
                             PlayerTab.QUEUE -> QueueView(closePlayer)
                             PlayerTab.LYRICS -> LyricsPane(song)
                             PlayerTab.RELATED -> RelatedView(song) { closePlayer() }
+                            PlayerTab.ABOUT -> AboutView(song)
                         }
                     }
                 }
@@ -509,7 +596,7 @@ private fun NowPlayingPanel(song: Song, tab: PlayerTab, onTab: (PlayerTab) -> Un
                     }
                 }
                 Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.SpaceAround) {
-                    listOf(PlayerTab.LYRICS to Icons.Rounded.Lyrics, PlayerTab.RELATED to Icons.Rounded.Explore, PlayerTab.QUEUE to Icons.AutoMirrored.Rounded.QueueMusic).forEach { (t, icon) ->
+                    listOf(PlayerTab.LYRICS to Icons.Rounded.Lyrics, PlayerTab.ABOUT to Icons.Rounded.ChatBubbleOutline, PlayerTab.RELATED to Icons.Rounded.Explore, PlayerTab.QUEUE to Icons.AutoMirrored.Rounded.QueueMusic).forEach { (t, icon) ->
                         val on = tab == t
                         IconButton(onClick = { if (on) onClose() else onTab(t) }, Modifier.background(if (on) Color.White.copy(alpha = .9f) else Color.Transparent, CircleShape)) {
                             Icon(icon, t.label, tint = if (on) Color.Black else Color.White.copy(alpha = .75f))
@@ -541,6 +628,7 @@ private fun NowPlayingPanel(song: Song, tab: PlayerTab, onTab: (PlayerTab) -> Un
                         PlayerTab.QUEUE -> QueueView(closePlayer)
                         PlayerTab.LYRICS -> LyricsPane(song)
                         PlayerTab.RELATED -> RelatedView(song) { closePlayer() }
+                            PlayerTab.ABOUT -> AboutView(song)
                     }
                 }
             }

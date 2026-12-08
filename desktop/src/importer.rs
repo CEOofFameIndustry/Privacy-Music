@@ -104,6 +104,11 @@ pub async fn link(url: &str) -> Result<(String, Vec<Entry>, Vec<Song>)> {
                 duration: t["duration"].as_u64().filter(|d| *d > 0).map(|d| (d / 1000) as u32), file: None }).collect() };
         return Ok((name, entries, vec![]));
     }
+    if let Some((name, ids)) = crate::share::parse_link(url) {
+        let songs = crate::share::resolve(ids).await;
+        if songs.is_empty() { return Err(anyhow!(crate::tr!("Не вдалося отримати пісні. Перевірте з'єднання."))) }
+        return Ok((if name.is_empty() { crate::tr!("Плейлист від друга") } else { name }, vec![], songs));
+    }
     match crate::yt::parse_link(url) {
         Some(('p', id)) => { let p = crate::yt::playlist_page(&id).await?; Ok((p.title, vec![], p.songs)) }
         Some(('a', id)) => { let p = crate::yt::album_page(&id).await?; Ok((p.title, vec![], p.songs)) }

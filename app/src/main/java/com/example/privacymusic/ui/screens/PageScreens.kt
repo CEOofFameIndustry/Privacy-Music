@@ -213,7 +213,11 @@ fun HomeScreen() {
                         }
                         shelves(model, actions)
                     }
-                    else -> personal.shelves.forEachIndexed { i, shelf -> if (shelf.id == block) item("p${i}:${shelf.title}") { ShelfView(shelf, actions) } }
+                    else -> personal.shelves.forEachIndexed { i, shelf ->
+                        if (shelf.id == block) item("p${i}:${shelf.title}") {
+                            ShelfView(shelf, actions, onRefresh = if (shelf.id in setOf("quick", "mixes", "forgotten")) personal::reshuffle else null)
+                        }
+                    }
                 }
             }
         }

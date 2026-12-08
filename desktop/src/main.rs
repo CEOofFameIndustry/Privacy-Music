@@ -18,6 +18,7 @@ mod settings;
 mod sys;
 mod outputs;
 mod yt;
+mod share;
 
 /// Render node and kernel driver of the GPU that drives a connected display (e.g. "/dev/dri/renderD129", "i915").
 #[cfg(target_os = "linux")]

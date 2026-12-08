@@ -258,3 +258,43 @@ pub async fn genre(id: &str) -> Result<Vec<Shelf>> {
     let g = rp().music_genre(id).await?;
     Ok(g.sections.iter().filter(|s| !s.playlists.is_empty()).map(|s| Shelf { id: None, title: s.name.clone(), items: s.playlists.iter().map(playlist).collect(), list: false }).collect())
 }
+
+// ---------- about the song: views, likes, date, description, comments (like YouTube Music) ----------
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct CommentItem { pub author: String, pub avatar: Option<String>, pub text: String, pub likes: u32, pub date: String, pub replies: u32, pub pinned: bool, pub hearted: bool, pub by_owner: bool }
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct SongInfo { pub views: u64, pub likes: Option<u32>, pub date: Option<String>, pub channel: String, pub description: String,
+    pub comment_count: Option<u64>, pub comments: Vec<CommentItem>, pub more: Option<String>, pub visitor: Option<String> }
+
+fn comment(c: &rustypipe::model::Comment) -> CommentItem {
+    // Avatars can come without the scheme ("//yt3.ggpht.com/…").
+    let avatar = c.author.as_ref().and_then(|a| thumb(&a.avatar, 88)).map(|u| if u.starts_with("//") { format!("https:{u}") } else { u });
+    CommentItem { author: c.author.as_ref().map(|a| a.name.clone()).unwrap_or_default(), avatar,
+        text: c.text.to_plaintext(), likes: c.like_count.unwrap_or(0), date: c.publish_date_txt.clone(), replies: c.reply_count,
+        pinned: c.pinned, hearted: c.hearted, by_owner: c.by_owner }
+}
+
+/// The same guest request YouTube's own page makes for a video; the first comments come with it.
+pub async fn song_info(video_id: &str) -> Result<SongInfo> {
+    offline()?;
+    let q = rp();
+    let d = q.video_details(video_id).await?;
+    let mut top = d.top_comments.clone();
+    if top.items.is_empty() && top.ctoken.is_some() { if let Ok(Some(p)) = top.next(&q).await { top = p } }
+    Ok(SongInfo { views: d.view_count, likes: d.like_count, date: d.publish_date_txt.clone(), channel: d.channel.name.clone(),
+        description: d.description.to_plaintext(), comment_count: top.count.or(d.top_comments.count),
+        comments: top.items.iter().map(comment).collect(), more: top.ctoken.clone(), visitor: d.visitor_data.clone() })
+}
+
+/// The next page of comments.
+pub async fn more_comments(ctoken: &str, visitor: Option<&str>) -> Result<(Vec<CommentItem>, Option<String>)> {
+    offline()?;
+    let p = rp().video_comments(ctoken, visitor).await?;
+    Ok((p.items.iter().map(comment).collect(), p.ctoken.clone()))
+}
+
+/// An artist's photo (the header only, not the discography).
+pub async fn artist_image(id: &str) -> Result<Option<String>> {
+    offline()?;
+    Ok(thumb(&rp().music_artist(id, false).await?.header_image, 544))
+}

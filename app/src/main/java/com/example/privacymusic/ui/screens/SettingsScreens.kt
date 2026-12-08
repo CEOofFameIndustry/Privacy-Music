@@ -167,6 +167,10 @@ fun SettingsScreen() {
             item { Toggle(Icons.Rounded.AllInclusive, T("Автовідтворення"), T("Коли черга закінчується, продовжувати схожими піснями (як у YouTube Music)"), Settings.autoplay) }
             item { Toggle(Icons.Rounded.PlayCircle, T("Грати після закриття застосунку"), T("Вимкнено: коли ви змахуєте застосунок зі списку недавніх, музика зупиняється"), Settings.playAfterClose) }
             item { Toggle(Icons.Rounded.GraphicEq, T("Пропускати тишу"), null, Settings.skipSilence) { Playback.setSkipSilence(it) } }
+            item {
+                val eq by com.example.privacymusic.playback.Eq.state.collectAsState()
+                SettingRow(Icons.Rounded.Equalizer, T("Еквалайзер"), if (eq.on) T("Увімкнено") else T("Вимкнено"), { dialog = "eq" })
+            }
             item { Toggle(Icons.Rounded.Restore, T("Пам'ятати чергу"), T("Зберігати поточну чергу на пристрої між запусками"), Settings.persistQueue) { if (!it) Playback.forgetQueueFile() } }
             item { GroupEnd() }
             item { SectionTitle(T("Пристрої поруч")) }
@@ -221,6 +225,7 @@ fun SettingsScreen() {
         "ui" -> ChoiceDialog(T("Мова інтерфейсу"), listOf("system" to T("Як у системі")) + I18n.languages, Settings.uiLanguage.value,
             { Settings.uiLanguage.set(it) }, { dialog = null })
 
+        "eq" -> EqualizerSheet(com.example.privacymusic.playback.Playback.current.collectAsState().value) { dialog = null }
         "quality" -> ChoiceDialog(T("Якість звуку"), AudioQuality.entries.map { it.name to it.label }, quality, { Settings.quality.set(it) }, { dialog = null })
         "hl" -> ChoiceDialog(T("Мова вмісту YouTube"), languages, hl, { Settings.language.set(it); YouTubeMusic.resetSession() }, { dialog = null })
         "gl" -> ChoiceDialog(T("Регіон вмісту"), regions, gl, { Settings.region.set(it); YouTubeMusic.resetSession() }, { dialog = null })

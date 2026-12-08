@@ -79,6 +79,7 @@ fun SearchScreen() {
     fun submit(q: String) {
         val text = q.trim(); if (text.isEmpty()) return
         keyboard?.hide()
+        com.example.privacymusic.data.PlaylistShare.parseLink(text)?.let { query = ""; com.example.privacymusic.data.PlaylistShare.incoming.value = it; return }
         YouTubeMusic.parseLink(text)?.takeIf { text.contains("youtu") }?.let { query = ""; app.endpoint(it); return }
         scope.launch(Dispatchers.IO) { Library.addSearch(text) }
         app.search(text)

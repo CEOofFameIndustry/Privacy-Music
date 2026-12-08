@@ -294,7 +294,8 @@ object Link {
         publish()
         s.send(JSONObject().put("t", "info").put("name", deviceName()))
         runCatching { s.send(withContext(Dispatchers.Main) { stateMsg() }) }
-        if (Settings.linkSync.value) withContext(Dispatchers.IO) { s.send(Library.syncDump()) }
+        s.send(SyncDirs.message())
+        if (Settings.linkSync.value) withContext(Dispatchers.IO) { s.send(Library.syncDump(SyncDirs.sends())) }
         val ping = scope.launch { while (isActive) { delay(15_000); runCatching { s.send(JSONObject().put("t", "ping")) } } }
         try {
             while (true) {
@@ -368,7 +369,9 @@ object Link {
                 if (Playback.queue.value.isEmpty()) Playback.playQueue(list) else if (o.optBoolean("next")) Playback.playNext(list) else Playback.addToQueue(list)
                 events.tryEmit(T("«{0}» надіслав пісень: {1}", peers().firstOrNull { it.id == from }?.name ?: "", list.size))
             }
-            "sync" -> if (Settings.linkSync.value) { Library.syncMerge(o); lastFingerprint = Library.syncFingerprint(); lastSync.value = System.currentTimeMillis() }
+            "sync" -> if (Settings.linkSync.value) { Library.syncMerge(o, SyncDirs.accepts()); lastFingerprint = Library.syncFingerprint(); lastSync.value = System.currentTimeMillis() }
+            // The other device changed what syncs and which way: same choice here, then send what is now allowed.
+            "dirs" -> if (SyncDirs.adopt(o)) syncNow()
         }
     }
 
@@ -393,5 +396,7 @@ object Link {
         }
         send(id, JSONObject().put("t", "cmd").put("c", command).apply { if (value != null) put("v", value) })
     }
-    fun syncNow() { if (Settings.linkSync.value) scope.launch { val d = Library.syncDump(); broadcast(d) } }
+    fun syncNow() { if (Settings.linkSync.value) scope.launch { val d = Library.syncDump(SyncDirs.sends()); broadcast(d) } }
+    /** After the user changed a direction: tell the computer, then send what this phone may now send. */
+    fun dirsChanged() { scope.launch { broadcast(SyncDirs.message()); if (Settings.linkSync.value) broadcast(Library.syncDump(SyncDirs.sends())) } }
 }

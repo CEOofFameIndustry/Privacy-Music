@@ -62,6 +62,7 @@ fun StatsScreen() {
     var range by remember { mutableStateOf(Range.MONTH) }
     val stats by remember(range) { Library.observe { compute(range) } }.collectAsState(null)
     var confirm by remember { mutableStateOf(false) }
+    var story by remember { mutableStateOf(false) }
     // Real artist photos instead of album covers: fetched once per artist, then cached in the local database.
     val missing = stats?.topArtists?.mapNotNull { it.id }?.filter { it.startsWith("UC") }.orEmpty()
     LaunchedEffect(missing) {
@@ -89,21 +90,12 @@ fun StatsScreen() {
             }
             val s = stats ?: run { item { Loading() }; return@LazyColumn }
             if (s.streams + s.skips == 0) { item { EmptyState(Icons.Rounded.BarChart, T("Поки немає даних"), T("Послухайте музику — тут з'являться хвилини, топ пісень і виконавців, години прослуховування.")) }; return@LazyColumn }
+            item { WrappedPager(s, range.label) { story = true } }
+            item { ShelfHeader(T("Детальніше")) }
             item {
-                Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(16.dp))
-                    .background(Brush.linearGradient(listOf(androidx.compose.ui.graphics.lerp(Pal.accent, Color.Black, .55f), androidx.compose.ui.graphics.lerp(Pal.accent, Color(0xff7b2ff7), .5f))))) {
-                    Column(Modifier.padding(20.dp)) {
-                        Text(T("Ви слухали"), fontSize = 14.sp)
-                        Text(prettyMinutes(s.totalMs), fontSize = 44.sp, fontWeight = FontWeight.Black)
-                        Text(T("{0} прослуховувань • {1} пісень • {2} виконавців", s.streams, s.tracks, s.artists), fontSize = 14.sp)
-                        Text(T("у середньому {0} на день", prettyMinutes(s.avgDayMs)), fontSize = 13.sp, color = Color.White.copy(alpha = .8f))
-                    }
-                }
-            }
-            item {
-                Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StatTile(prettyMinutes(s.avgDayMs), T("у середньому на день"), Modifier.weight(1f))
                     StatTile("${s.streak}", if (s.streak == 1) T("день поспіль") else T("днів поспіль"), Modifier.weight(1f))
-                    StatTile("${s.newArtists}", T("нових виконавців"), Modifier.weight(1f))
                     StatTile("${if (s.streams + s.skips > 0) s.skips * 100 / (s.streams + s.skips) else 0}%", T("пропущено до 30 с"), Modifier.weight(1f))
                 }
             }
@@ -148,6 +140,7 @@ fun StatsScreen() {
             }
         }
     }
+    if (story) stats?.let { WrappedStory(it, range.label) { story = false } }
     if (confirm) AlertDialog(onDismissRequest = { confirm = false }, title = { Text(T("Видалити статистику?")) },
         text = { Text(T("Усі записи про час прослуховування буде видалено з пристрою. Історія, лайки й плейлисти не зміняться.")) },
         confirmButton = { TextButton(onClick = { confirm = false; app.scope.launch(Dispatchers.IO) { Library.clearStats() } }) { Text(T("Видалити"), color = Danger) } },

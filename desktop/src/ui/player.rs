@@ -5,7 +5,7 @@ use crate::lyrics::{karaoke, Lyrics};
 use crate::model::{fmt_ms, Item, Song};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Tab { Queue, Lyrics, Related }
+pub enum Tab { Queue, Lyrics, Related, About }
 
 pub fn space_pressed() { playback::toggle() }
 
@@ -334,7 +334,7 @@ pub fn SidePanel() -> Element {
     rsx! {
         aside { class: "sidepanel", inert: (*FULL.read()).then_some(""),
             div { class: "sp-tabs",
-                for (t, label) in [(Tab::Lyrics, tr!("Текст")), (Tab::Queue, tr!("Далі")), (Tab::Related, tr!("Схожі"))] {
+                for (t, label) in [(Tab::Lyrics, tr!("Текст")), (Tab::Queue, tr!("Далі")), (Tab::Related, tr!("Схожі")), (Tab::About, tr!("Про пісню"))] {
                     button { class: if tab == t { "on" } else { "" }, onclick: move |_| *PANEL.write() = Some(t), "{label}" }
                 }
             }
@@ -344,6 +344,7 @@ pub fn SidePanel() -> Element {
                     (Tab::Queue, _) => rsx! { QueueView {} },
                     (Tab::Lyrics, Some(s)) => if *FULL.read() { rsx! {} } else { rsx! { LyricsView { key: "{s.id}", song: s } } },
                     (Tab::Related, Some(s)) => rsx! { RelatedView { key: "{s.id}", song: s } },
+                    (Tab::About, Some(s)) => rsx! { AboutView { key: "{s.id}", song: s } },
                 }
             }
         }
@@ -415,7 +416,7 @@ fn FullPlayer(mut tab: Signal<Tab>) -> Element {
                     }
                 }
                 div { class: "full-actions",
-                    button { class: if liked { "act on" } else { "act" }, onclick: move |_| db::set_liked(&s1, !liked), Icon { name: "favorite", fill: liked } span { if liked { {tr!("Подобається ✓")} } else { {tr!("Подобається")} } } }
+                    button { class: if liked { "act on" } else { "act" }, onclick: move |_| db::set_liked(&s1, !liked), Icon { name: "thumb_up", fill: liked } span { if liked { {tr!("Подобається ✓")} } else { {tr!("Подобається")} } } }
                     button { class: "act", onclick: move |_| *ADD_TO.write() = Some(vec![s2.clone()]), Icon { name: "playlist_add" } span { {tr!("Зберегти")} } }
                     if !song.id.starts_with("file:") {
                         button { class: "act", onclick: move |_| if downloaded { db::remove_download(&s3.id) } else { download(vec![s3.clone()]) },
@@ -428,7 +429,7 @@ fn FullPlayer(mut tab: Signal<Tab>) -> Element {
             }
             div { class: "full-right",
                 div { class: "full-tabs",
-                    for (t, label) in [(Tab::Queue, tr!("Далі")), (Tab::Lyrics, tr!("Текст")), (Tab::Related, tr!("Схожі"))] {
+                    for (t, label) in [(Tab::Queue, tr!("Далі")), (Tab::Lyrics, tr!("Текст")), (Tab::Related, tr!("Схожі")), (Tab::About, tr!("Про пісню"))] {
                         button { class: if cur == t { "on" } else { "" }, onclick: move |_| tab.set(t), "{label}" }
                     }
                 }
@@ -437,6 +438,7 @@ fn FullPlayer(mut tab: Signal<Tab>) -> Element {
                         Tab::Queue => rsx! { QueueView {} },
                         Tab::Lyrics => rsx! { LyricsView { key: "{song.id}", song: song.clone() } },
                         Tab::Related => rsx! { RelatedView { key: "{song.id}", song: song.clone() } },
+                        Tab::About => rsx! { AboutView { key: "{song.id}", song: song.clone() } },
                     }
                 }
             }
@@ -593,6 +595,96 @@ fn RelatedView(song: Song) -> Element {
         Some(Err(_)) => rsx! { div { class: "dim center", {tr!("Не вдалося завантажити схожі пісні. Спробуйте пізніше.")} } },
         Some(Ok(sh)) if sh.is_empty() => rsx! { div { class: "dim center", {tr!("Схожих пісень не знайдено.")} } },
         Some(Ok(sh)) => rsx! { for s in sh.clone() { ShelfView { key: "{s.title}", shelf: s } } },
+    };
+    out
+}
+
+/// 1 234 567 → "1,2 млн" (the words follow the interface language).
+pub fn count(n: u64) -> String {
+    let short = |v: f64| { let t = format!("{:.1}", v); t.trim_end_matches(".0").replace('.', ",") };
+    match n {
+        n if n >= 1_000_000_000 => tr!("{0} млрд", short(n as f64 / 1e9)),
+        n if n >= 1_000_000 => tr!("{0} млн", short(n as f64 / 1e6)),
+        n if n >= 10_000 => tr!("{0} тис.", format!("{:.0}", n as f64 / 1e3)),
+        n if n >= 1_000 => tr!("{0} тис.", short(n as f64 / 1e3)),
+        n => n.to_string(),
+    }
+}
+
+/// "About the song", like YouTube Music: views, likes, date, the description and the comments.
+/// Loaded only when this tab is opened (one guest request, the same as YouTube's own page).
+#[component]
+fn AboutView(song: Song) -> Element {
+    let id = song.id.clone();
+    let local = id.starts_with("file:");
+    let mut extra = use_signal(Vec::<crate::yt::CommentItem>::new);
+    let mut more = use_signal(|| None::<String>);
+    let mut loading_more = use_signal(|| false);
+    let mut open_desc = use_signal(|| false);
+    let info = use_resource(move || { let id = id.clone(); async move {
+        if local { return Err(String::new()) }
+        let r = bg(async move { crate::yt::song_info(&id).await }).await.map_err(|e| e.to_string());
+        if let Ok(i) = &r { more.set(i.more.clone()) }
+        r
+    } });
+    let out = match &*info.read() {
+        _ if local => rsx! { div { class: "dim center", {tr!("Це файл з комп'ютера — у нього немає сторінки на YouTube.")} } },
+        None => rsx! { div { class: "loading", span { class: "spinner" } } },
+        Some(Err(_)) => rsx! { div { class: "dim center", {tr!("Не вдалося завантажити. Спробуйте пізніше.")} } },
+        Some(Ok(i)) => {
+            let visitor = i.visitor.clone();
+            let mut comments = i.comments.clone();
+            comments.extend(extra.read().iter().cloned());
+            rsx! {
+                div { class: "about",
+                    div { class: "about-stats",
+                        div { class: "about-stat", Icon { name: "visibility", size: 22 } b { {count(i.views)} } span { {tr!("переглядів")} } }
+                        if let Some(l) = i.likes { div { class: "about-stat", Icon { name: "thumb_up", size: 22 } b { {count(l as u64)} } span { {tr!("лайків")} } } }
+                        if let Some(d) = i.date.clone() { div { class: "about-stat", Icon { name: "calendar_month", size: 22 } b { "{d}" } span { {tr!("опубліковано")} } } }
+                    }
+                    if !i.description.trim().is_empty() {
+                        div { class: if *open_desc.read() { "about-desc open" } else { "about-desc" }, onclick: move |_| { let v = *open_desc.peek(); open_desc.set(!v) },
+                            if !i.channel.is_empty() { b { "{i.channel}" } }
+                            p { class: "pre", "{i.description.trim()}" }
+                            span { class: "about-more", if *open_desc.read() { {tr!("Згорнути")} } else { {tr!("Більше")} } }
+                        }
+                    }
+                    h3 { class: "about-h", {tr!("Коментарі")} if let Some(n) = i.comment_count { span { class: "dim", " · {count(n)}" } } }
+                    if comments.is_empty() { p { class: "dim", {tr!("Коментарів немає або їх вимкнено.")} } }
+                    for (n, c) in comments.into_iter().enumerate() {
+                        div { key: "{n}", class: "cmt",
+                            if let Some(a) = c.avatar.clone() { img { class: "cmt-av", src: "{img(Some(&a))}", decoding: "async", draggable: "false" } } else { div { class: "cmt-av ini", {c.author.trim_start_matches('@').chars().next().map(|x| x.to_uppercase().to_string()).unwrap_or_default()} } }
+                            div { class: "cmt-body",
+                                div { class: "cmt-head",
+                                    b { class: if c.by_owner { "owner" } else { "" }, "{c.author}" }
+                                    span { class: "dim", "{c.date}" }
+                                    if c.pinned { span { class: "cmt-pin", Icon { name: "push_pin", size: 14 } {tr!("Закріплено")} } }
+                                }
+                                p { class: "pre", "{c.text}" }
+                                div { class: "cmt-foot dim",
+                                    Icon { name: "thumb_up", size: 15 } span { if c.likes > 0 { {count(c.likes as u64)} } }
+                                    if c.hearted { Icon { name: "favorite", size: 15, fill: true } }
+                                    if c.replies > 0 { span { {tr!("Відповідей: {0}", c.replies)} } }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(tok) = more.read().clone() {
+                        button { class: "btn small about-load", disabled: *loading_more.read(), onclick: move |_| {
+                                let (tok, v) = (tok.clone(), visitor.clone());
+                                loading_more.set(true);
+                                spawn(async move {
+                                    match bg(async move { crate::yt::more_comments(&tok, v.as_deref()).await }).await {
+                                        Ok((items, next)) => { extra.write().extend(items); more.set(next) }
+                                        Err(_) => toast(tr!("Не вдалося завантажити. Спробуйте пізніше.")),
+                                    }
+                                    loading_more.set(false);
+                                });
+                            }, if *loading_more.read() { span { class: "spinner small" } } else { {tr!("Показати ще коментарі")} } }
+                    }
+                }
+            }
+        }
     };
     out
 }

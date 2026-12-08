@@ -81,6 +81,8 @@ object Settings {
     /** Keep playing after the app is swiped away from recent apps (off = closing the app stops the music). */
     val playAfterClose = pref("play_after_close", false)
     val skipSilence = pref("skip_silence", false)
+    /** Equalizer (playback/Equalizer.kt): main bands, per-song bands and own presets, as JSON. */
+    val eq = pref("eq", "")
     val accountHome = pref("account_home", false)
     val accountLibrary = pref("account_library", true)
     val accountSync = pref("account_sync", false)
@@ -89,6 +91,9 @@ object Settings {
     /** Devices nearby: encrypted link to the user's own computer, only on the local network (off = nothing sent or listened for). */
     val link = pref("link", false)
     val linkSync = pref("link_sync", true)
+    /** Per kind of data: which way it syncs (net/SyncDirs.kt), and when that was last changed (ms, as text). */
+    val linkDirs = pref("link_dirs", "")
+    val linkDirsAt = pref("link_dirs_at", "0")
     val linkControl = pref("link_control", true)
     val linkSingle = pref("link_single", true)
 

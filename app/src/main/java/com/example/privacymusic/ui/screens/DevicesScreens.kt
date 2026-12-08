@@ -10,10 +10,13 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,13 +75,68 @@ fun DevicesScreen() {
                 item { PairingBlock(pairing, found) }
                 item { GroupEnd() }
                 item { SectionTitle(T("Що спільне")) }
-                item { Toggle(Icons.Rounded.Sync, T("Синхронізувати медіатеку"), T("Вподобані пісні, плейлисти, збережені альбоми й виконавці. Історія та статистика лишаються на кожному пристрої окремо"), Settings.linkSync) { if (it) Link.syncNow() } }
-                if (sync) item { SettingRow(Icons.Rounded.SyncAlt, T("Синхронізувати зараз"), null, { Link.syncNow(); app.toast(T("Медіатеку надіслано")) }) }
+                item { Toggle(Icons.Rounded.Sync, T("Синхронізація"), T("Телефон і комп'ютер обмінюються даними, щойно бачать одне одного. Нижче — що саме і в який бік."), Settings.linkSync) { if (it) Link.syncNow() } }
+                if (sync) {
+                    item { SyncDirections() }
+                    item {
+                        val last by Link.lastSync.collectAsState()
+                        SettingRow(Icons.Rounded.SyncAlt, T("Синхронізувати зараз"), last?.let { T("Останній обмін: {0}", java.text.SimpleDateFormat("HH:mm").format(java.util.Date(it))) },
+                            { Link.syncNow(); app.toast(T("Надіслано на комп'ютер")) })
+                    }
+                }
                 item { Toggle(Icons.Rounded.Tune, T("Керування з інших пристроїв"), T("Комп'ютер може ставити на паузу, перемикати пісні, змінювати гучність і забирати музику на себе"), Settings.linkControl) }
                 item { Toggle(Icons.Rounded.Devices, T("Грати лише на одному пристрої"), T("Коли музика вмикається тут, вона ставиться на паузу на іншому пристрої (як у Spotify)"), Settings.linkSingle) }
                 item { GroupEnd() }
             }
         }
+    }
+}
+
+/** One row per kind of data with four choices: phone → computer, both ways, computer → phone, off. */
+@Composable
+private fun SyncDirections() {
+    val raw by Settings.linkDirs.state.collectAsState()
+    val dirs = remember(raw) { com.example.privacymusic.net.SyncDirs.get() }
+    val labels = mapOf(
+        "likes" to (T("Вподобані пісні") to Icons.Rounded.ThumbUp), "playlists" to (T("Плейлисти") to Icons.AutoMirrored.Rounded.QueueMusic),
+        "saved" to (T("Збережені альбоми й виконавці") to Icons.Rounded.LibraryMusic), "stats" to (T("Статистика й історія прослуховувань") to Icons.Rounded.BarChart),
+        "eq" to (T("Пресети еквалайзера") to Icons.Rounded.Equalizer))
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+        com.example.privacymusic.net.SyncDirs.CATS.forEach { cat ->
+            val (title, icon) = labels.getValue(cat)
+            val dir = dirs.getValue(cat)
+            Column(Modifier.padding(vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, null, Modifier.size(20.dp), tint = Dim)
+                    Text(title, Modifier.padding(start = 10.dp).weight(1f), fontWeight = FontWeight.Medium)
+                    Text(when (dir) { "to_pc" -> T("Телефон → комп'ютер"); "to_phone" -> T("Комп'ютер → телефон"); "off" -> T("Не синхронізується"); else -> T("В обидва боки") },
+                        color = Dim, fontSize = 12.sp)
+                }
+                Row(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Pal.chip).padding(3.dp)) {
+                    com.example.privacymusic.net.SyncDirs.DIRS.forEach { d ->
+                        val on = d == dir
+                        Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (on) Pal.accent else Color.Transparent)
+                            .clickable { com.example.privacymusic.net.SyncDirs.set(cat, d); Link.dirsChanged() }.padding(vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                            val tint = if (on) Pal.onAccent else Color.White
+                            when (d) {
+                                "off" -> Icon(Icons.Rounded.SyncDisabled, T("Не синхронізувати"), Modifier.size(20.dp), tint = tint)
+                                else -> {
+                                    val (a, b) = if (d == "to_phone") Icons.Rounded.Computer to Icons.Rounded.Smartphone else Icons.Rounded.Smartphone to Icons.Rounded.Computer
+                                    Icon(a, null, Modifier.size(18.dp), tint = tint)
+                                    Icon(if (d == "both") Icons.Rounded.SyncAlt else Icons.AutoMirrored.Rounded.ArrowForward,
+                                        when (d) { "to_pc" -> T("Телефон → комп'ютер"); "to_phone" -> T("Комп'ютер → телефон"); else -> T("В обидва боки") },
+                                        Modifier.padding(horizontal = 3.dp).size(16.dp), tint = tint)
+                                    Icon(b, null, Modifier.size(18.dp), tint = tint)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Text(T("Вибір однаковий на обох пристроях: змінили тут — зміниться й на комп'ютері. Файли, що є лише на телефоні, не передаються."),
+            Modifier.padding(top = 4.dp), color = Dim, fontSize = 12.sp)
     }
 }
 

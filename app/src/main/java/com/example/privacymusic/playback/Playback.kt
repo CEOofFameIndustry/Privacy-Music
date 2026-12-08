@@ -67,7 +67,17 @@ object Playback {
     fun init(context: Context) {
         app = context.applicationContext
         cache = SimpleCache(File(app.cacheDir, "audio"), LeastRecentlyUsedCacheEvictor(Settings.cacheMb.value * 1024L * 1024L), StandaloneDatabaseProvider(app))
-        player = ExoPlayer.Builder(app)
+        Eq.init()
+        // The app's own equalizer sits in the audio chain (works on every phone, heard at once).
+        val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(app) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
+                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(EqProcessor()))
+                    .build()
+        }
+        player = ExoPlayer.Builder(app, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory()))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
@@ -79,6 +89,8 @@ object Playback {
         // Save listening progress periodically so statistics survive the process being killed mid-song.
         scope.launch { while (isActive) { delay(30_000); if (player.isPlaying) { tick(); persist(session, final = false) } } }
         restoreQueue()
+        // Each song can have its own equalizer setting.
+        scope.launch { current.collect { Eq.forSong(it?.id) } }
     }
 
     /** Binding a controller starts [PlaybackService] (notification, lock screen, headset buttons). */

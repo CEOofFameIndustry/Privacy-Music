@@ -57,6 +57,7 @@ object Streams {
         init()
         val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=${videoId}")
         extractor.fetchPage()
+        SongInfo.remember(videoId, extractor)
         val audio = extractor.audioStreams.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP && it.isUrl }
         if (audio.isEmpty()) throw IOException("No audio stream for ${videoId}")
         // Prefer the original audio track (not an auto-dubbed one).

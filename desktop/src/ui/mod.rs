@@ -5,6 +5,7 @@ pub mod icon_map;
 pub mod pages;
 pub mod player;
 pub mod settings_ui;
+pub mod wrapped;
 
 use crate::model::{Item, Song};
 use crate::playback;
@@ -233,7 +234,7 @@ pub fn App() -> Element {
                 }
             });
         }
-        match std::env::var("PM_PANEL").as_deref() { Ok("lyrics") => *PANEL.write() = Some(player::Tab::Lyrics), Ok("queue") => *PANEL.write() = Some(player::Tab::Queue), Ok("full") => *FULL.write() = true, _ => {} }
+        match std::env::var("PM_PANEL").as_deref() { Ok("lyrics") => *PANEL.write() = Some(player::Tab::Lyrics), Ok("about") => *PANEL.write() = Some(player::Tab::About), Ok("queue") => *PANEL.write() = Some(player::Tab::Queue), Ok("full") => *FULL.write() = true, _ => {} }
         spawn(async {
             let mut rx = playback::STATE.subscribe();
             loop {
@@ -372,6 +373,8 @@ pub fn App() -> Element {
             player::PlayerOverlay {}
             if MENU.read().is_some() { components::Menu {} }
             components::AskDialog {}
+            components::ShareDialog {}
+            components::IncomingDialog {}
             if ADD_TO.read().is_some() { components::AddToPlaylist {} }
             if *components::NEW_PLAYLIST.read() { components::NewPlaylistDialog {} }
             if let Some(t) = TOAST.read().clone() { div { class: "toast", "{t}" } }

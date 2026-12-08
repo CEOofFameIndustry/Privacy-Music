@@ -67,6 +67,8 @@ sealed interface PlayContext {
 class AppController(val nav: NavHostController, val scope: CoroutineScope, val snackbar: SnackbarHostState) {
     var menu by mutableStateOf<MenuRequest?>(null)
     var addToPlaylist by mutableStateOf<List<Song>?>(null)
+    /** A playlist being shared (the share sheet is open). */
+    var sharePlaylist by mutableStateOf<com.example.privacymusic.data.SharedPlaylist?>(null)
     /** Player sheet position: 0 = collapsed into the mini player, 1 = full screen. Follows the finger while dragging. */
     val sheet = Animatable(0f)
     var sheetHeight = 2000f
@@ -337,6 +339,9 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
             }
             app.menu?.let { ItemMenu(it, onDismiss = { app.menu = null }) }
             app.addToPlaylist?.let { AddToPlaylistDialog(it, onDismiss = { app.addToPlaylist = null }) }
+            app.sharePlaylist?.let { SharePlaylistSheet(it) { app.sharePlaylist = null } }
+            val incoming by com.example.privacymusic.data.PlaylistShare.incoming.collectAsState()
+            incoming?.let { IncomingPlaylistDialog(it) { com.example.privacymusic.data.PlaylistShare.incoming.value = null } }
         } }
     }
 }

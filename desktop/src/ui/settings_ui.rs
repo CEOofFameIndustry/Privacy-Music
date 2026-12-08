@@ -385,6 +385,15 @@ pub fn Stats() -> Element {
         _ => 0,
     };
     let rows: Vec<&(Song, i64, i64)> = plays.iter().filter(|p| p.1 >= from).collect();
+    // The year-in-review cards (with real photos of the top artists once they are fetched).
+    let mut photos_v = use_signal(|| 0u32);
+    let _ = photos_v.read();
+    let wrap = super::wrapped::with_photos(super::wrapped::compute(&plays, from));
+    let want: Vec<String> = wrap.artists.iter().take(5).filter_map(|a| a.id.clone()).filter(|i| i.starts_with("UC")).collect();
+    use_effect(use_reactive!(|want| { spawn(async move { if super::wrapped::fetch_photos(want).await { *photos_v.write() += 1 } }); }));
+    let mut story = use_signal(|| false);
+    let period = match *range.read() { -1 => tr!("Сьогодні"), 7 => tr!("7 днів"), 28 => tr!("4 тижні"), 183 => tr!("6 місяців"), _ => tr!("Весь час") };
+    let cards = super::wrapped::cards(&wrap);
     let is_stream = |r: &(Song, i64, i64)| { let d = r.0.duration.map(|d| d as i64 * 1000).unwrap_or(0); r.2 >= 30_000 || (d > 0 && d < 30_000 && r.2 >= d * 9 / 10) };
     let minutes: i64 = rows.iter().map(|r| r.2).sum::<i64>() / 60_000;
     let streams = rows.iter().filter(|r| is_stream(r)).count();
@@ -406,11 +415,23 @@ pub fn Stats() -> Element {
                 for (d, l) in [(-1, tr!("Сьогодні")), (7, tr!("7 днів")), (28, tr!("4 тижні")), (183, tr!("6 місяців")), (0, tr!("Весь час"))] { button { class: if *range.read() == d { "chip on" } else { "chip" }, onclick: move |_| range.set(d), "{l}" } }
             }
             if !SETTINGS.read().stats { p { class: "dim", {tr!("Збір статистики вимкнено в налаштуваннях.")} } }
-            div { class: "stat-cards",
-                div { class: "stat", b { "{minutes}" } span { {tr!("хвилин прослухано")} } }
-                div { class: "stat", b { "{streams}" } span { {tr!("прослуховувань")} } }
-            }
             if rows.is_empty() { p { class: "dim", {tr!("За цей час ще нічого не прослухано.")} } }
+            else {
+                div { class: "wr-carousel",
+                    for c in cards.clone() { super::wrapped::WrapCard { key: "{c:?}", card: c, w: wrap.clone(), period: period.clone() } }
+                }
+                div { class: "wr-actions",
+                    button { class: "btn accent", onclick: move |_| story.set(true), Icon { name: "play_arrow" } {tr!("Переглянути як історію")} }
+                }
+                h2 { class: "section-head", {tr!("Детальніше")} }
+                div { class: "stat-cards",
+                    div { class: "stat", b { "{minutes}" } span { {tr!("хвилин прослухано")} } }
+                    div { class: "stat", b { "{streams}" } span { {tr!("прослуховувань")} } }
+                    div { class: "stat", b { "{wrap.streak}" } span { {tr!("днів поспіль")} } }
+                    div { class: "stat", b { "{wrap.new_artists}" } span { {tr!("нових виконавців")} } }
+                }
+            }
+            if *story.read() { super::wrapped::Story { w: wrap.clone(), period: period.clone(), on_close: move |_| story.set(false) } }
             // Wide window: artists next to the songs (not lost under a long list); narrow: one under the other.
             div { class: "stats-cols",
                 div {
@@ -700,7 +721,7 @@ pub fn Import() -> Element {
                 Step::Idle => rsx! {
                     p { class: "dim import-intro", {tr!("Перенесіть музику, яку вже зібрали деінде: аудіо з чатів Telegram, плейлисти Spotify і YouTube Music за посиланням, таблиці CSV / Excel (Exportify, TuneMyMusic, Google Takeout) або всю медіатеку з телефона. Усе стає плейлистами на цьому комп'ютері.")} }
                     div { class: "chips",
-                        for (id, label) in [("telegram", "Telegram".to_string()), ("link", tr!("Посилання")), ("table", tr!("Таблиця")), ("phone", tr!("З резервної копії"))] {
+                        for (id, label) in [("telegram", "Telegram".to_string()), ("link", tr!("Посилання")), ("pmfile", tr!("Файл плейлиста")), ("table", tr!("Таблиця")), ("phone", tr!("З резервної копії"))] {
                             button { class: if *src_tab.read() == id { "chip on" } else { "chip" }, onclick: move |_| src_tab.set(id), "{label}" }
                         }
                     }
@@ -712,7 +733,7 @@ pub fn Import() -> Element {
                     } }
                     if *src_tab.read() == "link" { div { class: "card-note",
                         b { {tr!("Посилання")} }
-                        p { class: "dim", {tr!("Плейлист або альбом YouTube Music, чи публічний плейлист Spotify.")} }
+                        p { class: "dim", {tr!("Плейлист або альбом YouTube Music, публічний плейлист Spotify або посилання на плейлист з Privacy Music.")} }
                         div { class: "row-form",
                             input { class: "field", placeholder: "https://…", value: "{link}", oninput: move |e| link.set(e.value()) }
                             button { class: "btn accent", disabled: link.read().trim().is_empty(), onclick: move |_| {
@@ -726,6 +747,17 @@ pub fn Import() -> Element {
                                 });
                             }, {tr!("Імпортувати")} }
                         }
+                    } }
+                    if *src_tab.read() == "pmfile" { div { class: "card-note",
+                        b { {tr!("Файл плейлиста")} }
+                        p { class: "dim", {tr!("Файл «….pmplaylist.json», яким з вами поділилися з Privacy Music на телефоні чи комп'ютері.")} }
+                        button { class: "btn accent", onclick: move |_| { spawn(async move {
+                            let Some(f) = rfd::AsyncFileDialog::new().add_filter(tr!("Плейлист Privacy Music"), &["json"]).pick_file().await else { return };
+                            match std::fs::read_to_string(f.path()).ok().and_then(|t| crate::share::parse_file(&t)) {
+                                Some((name, desc, songs)) if !songs.is_empty() => *INCOMING.write() = Some(Incoming { name, desc, songs: Some(songs), failed: false }),
+                                _ => step.set(Step::Done(tr!("Це не файл плейлиста Privacy Music"))),
+                            }
+                        }); }, Icon { name: "folder_open" } {tr!("Вибрати файл")} }
                     } }
                     if *src_tab.read() == "table" { div { class: "card-note",
                         b { {tr!("Таблиця")} }
@@ -752,6 +784,45 @@ pub fn Import() -> Element {
                 },
                 Step::Done(msg) => rsx! { div { class: "card-note center", p { "{msg}" } button { class: "btn", onclick: move |_| step.set(Step::Idle), {tr!("Готово")} } } },
             }
+        }
+    }
+}
+
+/// One row per kind of data with four choices, drawn as icons: phone → computer, both ways, computer → phone, off.
+/// The choice is the same on both devices (changed here → changed on the phone).
+#[component]
+fn SyncDirections() -> Element {
+    let _ = SETTINGS.read();
+    let rows = [("likes", "thumb_up", tr!("Вподобані пісні")), ("playlists", "queue_music", tr!("Плейлисти")), ("saved", "library_music", tr!("Збережені альбоми й виконавці")),
+        ("stats", "bar_chart", tr!("Статистика й історія прослуховувань")), ("eq", "equalizer", tr!("Пресети еквалайзера"))];
+    rsx! {
+        div { class: "sync-dirs",
+            for (cat, icon, title) in rows {
+                {
+                    let cur = crate::link::dir(cat);
+                    let label = match cur.as_str() { "to_pc" => tr!("Телефон → комп'ютер"), "to_phone" => tr!("Комп'ютер → телефон"), "off" => tr!("Не синхронізується"), _ => tr!("В обидва боки") };
+                    rsx! {
+                        div { key: "{cat}", class: "sync-dir",
+                            div { class: "sync-dir-head", Icon { name: icon, size: 20 } span { class: "grow", "{title}" } span { class: "dim small", "{label}" } }
+                            div { class: "seg sync-seg",
+                                for d in crate::link::DIRS {
+                                    button { class: if cur == d { "on" } else { "" },
+                                        title: match d { "to_pc" => tr!("Телефон → комп'ютер"), "to_phone" => tr!("Комп'ютер → телефон"), "off" => tr!("Не синхронізувати"), _ => tr!("В обидва боки") },
+                                        onclick: move |_| crate::link::set_dir(cat, d),
+                                        match d {
+                                            "off" => rsx! { Icon { name: "sync_disabled", size: 20 } },
+                                            "to_phone" => rsx! { Icon { name: "laptop_mac", size: 20 } Icon { name: "arrow_forward", size: 16 } Icon { name: "mobile", size: 20 } },
+                                            "both" => rsx! { Icon { name: "mobile", size: 20 } Icon { name: "sync_alt", size: 16 } Icon { name: "laptop_mac", size: 20 } },
+                                            _ => rsx! { Icon { name: "mobile", size: 20 } Icon { name: "arrow_forward", size: 16 } Icon { name: "laptop_mac", size: 20 } },
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            p { class: "dim small", {tr!("Вибір однаковий на обох пристроях: змінили тут — зміниться й на телефоні. Файли, що є лише на комп'ютері, не передаються.")} }
         }
     }
 }
@@ -814,10 +885,11 @@ fn DevicesSettings() -> Element {
             }
             div { class: "group-title", {tr!("Що спільне")} }
             div { class: "group",
-                Toggle { icon: "sync", title: tr!("Синхронізувати медіатеку"), sub: Some(tr!("Вподобані пісні, плейлисти, збережені альбоми й виконавці. Історія та статистика лишаються на кожному пристрої окремо")), on: s.link_sync,
+                Toggle { icon: "sync", title: tr!("Синхронізація"), sub: Some(tr!("Телефон і комп'ютер обмінюються даними, щойно бачать одне одного. Нижче — що саме і в який бік.")), on: s.link_sync,
                     onchange: move |v| { set(|s| s.link_sync = v); if v { crate::link::sync_now() } } }
                 if s.link_sync {
-                    Link { icon: "sync_alt", title: tr!("Синхронізувати зараз"), sub: link.last_sync.map(|_| tr!("Останній обмін — у цьому сеансі")), onclick: move |_| { crate::link::sync_now(); toast(tr!("Медіатеку надіслано")) } }
+                    SyncDirections {}
+                    Link { icon: "sync_alt", title: tr!("Синхронізувати зараз"), sub: link.last_sync.map(|_| tr!("Останній обмін — у цьому сеансі")), onclick: move |_| { crate::link::sync_now(); toast(tr!("Надіслано на телефон")) } }
                 }
                 Toggle { icon: "tune", title: tr!("Керування з інших пристроїв"), sub: Some(tr!("Телефон може ставити на паузу, перемикати пісні, змінювати гучність і забирати музику на себе")), on: s.link_control, onchange: move |v| set(|s| s.link_control = v) }
                 Toggle { icon: "devices", title: tr!("Грати лише на одному пристрої"), sub: Some(tr!("Коли музика вмикається тут, вона ставиться на паузу на іншому пристрої (як у Spotify)")), on: s.link_single, onchange: move |v| set(|s| s.link_single = v) }

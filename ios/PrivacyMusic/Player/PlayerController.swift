@@ -24,8 +24,12 @@ final class PlayerController: ObservableObject {
     @Published private(set) var duration: Double = 0
     @Published var failure: Failure?
 
+    /// Repeat: off → the whole queue → this track (same order as on Android and the computer).
+    enum RepeatMode: Int { case off, all, one }
+    @Published private(set) var repeatMode: RepeatMode = RepeatMode(rawValue: UserDefaults.standard.integer(forKey: "repeatMode")) ?? .off
+
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
-    var hasNext: Bool { index + 1 < queue.count }
+    var hasNext: Bool { index + 1 < queue.count || (repeatMode == .all && !queue.isEmpty) }
 
     /// The controller the Live Activity buttons drive (see PlaybackIntentHandler).
     private(set) static weak var shared: PlayerController?
@@ -178,8 +182,10 @@ final class PlayerController: ObservableObject {
     }
 
     private func finishedCurrent() {
-        if hasNext {
-            index += 1
+        if repeatMode == .one {
+            loadCurrent(autoplay: true)
+        } else if hasNext {
+            index = index + 1 < queue.count ? index + 1 : 0
             loadCurrent(autoplay: true)
         } else {
             // End of the queue: stop at the start of the last track, and close the Live Activity.
@@ -223,8 +229,14 @@ final class PlayerController: ObservableObject {
     func next() {
         guard hasNext else { return }
         let wasPlaying = isPlaying
-        index += 1
+        index = index + 1 < queue.count ? index + 1 : 0
         loadCurrent(autoplay: wasPlaying)
+    }
+
+    func cycleRepeat() {
+        repeatMode = RepeatMode(rawValue: (repeatMode.rawValue + 1) % 3) ?? .off
+        UserDefaults.standard.set(repeatMode.rawValue, forKey: "repeatMode")
+        publishState()
     }
 
     func previous() {

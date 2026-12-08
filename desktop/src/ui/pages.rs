@@ -126,8 +126,18 @@ pub fn Home() -> Element {
     // Which blocks and in what order: Settings → Home page.
     let order = visible(&SETTINGS.read().layout_home, &home_blocks().into_iter().map(|b| b.0).collect::<Vec<_>>());
     let history = db::history(16);
-    let recent_ids: std::collections::HashSet<String> = db::history(60).into_iter().map(|s| s.id).collect();
-    let forgotten: Vec<Song> = db::liked().into_iter().filter(|s| !recent_ids.contains(&s.id)).take(12).collect();
+    // Liked songs not heard lately: a different random dozen on every "pick again".
+    let mut fg_round = use_signal(|| 0u32);
+    let forgotten_m = use_memo(move || {
+        use rand::seq::SliceRandom;
+        let _ = fg_round.read();
+        let recent: std::collections::HashSet<String> = db::history(60).into_iter().map(|s| s.id).collect();
+        let mut v: Vec<Song> = db::liked().into_iter().filter(|s| !recent.contains(&s.id)).collect();
+        v.shuffle(&mut rand::rng());
+        v.truncate(12);
+        v
+    });
+    let forgotten = forgotten_m.read().clone();
     let pins = db::pins();
     let mut added: Vec<Item> = db::saved("album");
     added.extend(db::saved("playlist"));
@@ -160,7 +170,7 @@ pub fn Home() -> Element {
                             section { class: "shelf for-you",
                                 h2 { class: "shelf-title",
                                     span { {tr!("Для вас")} }
-                                    button { class: "icon-btn shelf-refresh", title: tr!("Інші добірки"), onclick: move |_| *fy_round.write() += 1, Icon { name: "refresh", size: 20 } }
+                                    button { class: "icon-btn shelf-refresh", title: tr!("Підібрати наново"), onclick: move |_| *fy_round.write() += 1, Icon { name: "refresh", size: 20 } }
                                 }
                                 p { class: "dim small for-you-why", {tr!("Бо ви слухаєте «{0}»", seed.title)} }
                                 for s in shelves.clone() { ShelfView { key: "{s.title}", shelf: s } }
@@ -170,7 +180,7 @@ pub fn Home() -> Element {
                     "again" => rsx! { if !history.is_empty() { ShelfView { shelf: Shelf { id: None, title: tr!("Слухати знову"), items: history.iter().cloned().map(Item::Song).collect(), list: false } } } },
                     "recent" => rsx! { if !added.is_empty() { ShelfView { shelf: Shelf { id: None, title: tr!("Нещодавно додане"), items: added.clone(), list: false } } } },
                     "my_artists" => rsx! { if !my_artists.is_empty() { ShelfView { shelf: Shelf { id: None, title: tr!("Ваші виконавці"), items: my_artists.clone(), list: false } } } },
-                    "forgotten" => rsx! { if forgotten.len() >= 3 { ShelfView { shelf: Shelf { id: None, title: tr!("Давно не слухали"), items: forgotten.iter().cloned().map(Item::Song).collect(), list: true } } } },
+                    "forgotten" => rsx! { if forgotten.len() >= 3 { ShelfView { shelf: Shelf { id: None, title: tr!("Давно не слухали"), items: forgotten.iter().cloned().map(Item::Song).collect(), list: true }, on_refresh: move |_| *fg_round.write() += 1 } } },
                     id => rsx! {
                         if let Some(sh) = yt.iter().find(|s| s.id.as_deref() == Some(id)) { ShelfView { key: "{id}", shelf: sh.clone() } }
                         else if yt_loading && id == "new" { div { class: "loading", span { class: "spinner" } } }
@@ -301,7 +311,7 @@ pub fn Results(query: String) -> Element {
 
 // ---------- library ----------
 fn lib_entries() -> Vec<(&'static str, &'static str, String, Route)> {
-    vec![("PLAYLISTS", "queue_music", tr!("Плейлисти"), Route::LibSection("playlists".into())), ("SONGS", "favorite", tr!("Сподобалися"), Route::Liked),
+    vec![("PLAYLISTS", "queue_music", tr!("Плейлисти"), Route::LibSection("playlists".into())), ("SONGS", "thumb_up", tr!("Сподобалися"), Route::Liked),
         ("ALBUMS", "album", tr!("Альбоми"), Route::LibSection("albums".into())), ("ARTISTS", "mic", tr!("Виконавці"), Route::LibSection("artists".into())),
         ("DOWNLOADS", "download_done", tr!("Завантажено"), Route::Downloads), ("HISTORY", "history", tr!("Історія"), Route::History)]
 }
@@ -642,6 +652,7 @@ pub fn LocalPlaylist(id: i64) -> Element {
                 button { class: "icon-btn", title: tr!("Перейменувати"), onclick: { let n = p.name.clone(); move |_| { name.set(n.clone()); renaming.set(true) } }, Icon { name: "edit" } }
                 button { class: "icon-btn", title: tr!("Змінити обкладинку"), onclick: pick_cover, Icon { name: "add_photo_alternate" } }
                 button { class: "icon-btn", title: tr!("Завантажити"), onclick: move |_| player::download(s3.to_vec()), Icon { name: "download" } }
+                button { class: "icon-btn", title: tr!("Поділитися плейлистом"), onclick: move |_| share_playlist(id), Icon { name: "share" } }
                 button { class: "icon-btn", title: tr!("Видалити плейлист"), onclick: { let n = p.name.clone(); move |_| confirm_delete_playlist(id, n.clone()) }, Icon { name: "delete" } }
             }
             div { class: "collection-head glass",
@@ -793,6 +804,7 @@ pub static PICK_SEL: GlobalSignal<i32> = Signal::global(|| -1);
 pub fn submit_search(text: String) {
     let t = text.trim().to_string(); if t.is_empty() { return }
     *PICK_SEL.write() = -1;
+    if let Some((name, ids)) = crate::share::parse_link(&t) { QUERY.write().clear(); open_shared_link(name, ids); return }
     if let Some((k, id)) = crate::yt::parse_link(&t) {
         match k { 'a' => go(Route::Album(id)), 'p' => go(Route::Playlist(id)), 'r' => go(Route::Artist(id)),
             _ => { spawn(async move { if let Ok(s) = bg(async move { crate::yt::track(&id).await }).await { playback::play_song(s) } }); } }

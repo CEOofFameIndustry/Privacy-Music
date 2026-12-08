@@ -196,7 +196,7 @@ fun ItemMenu(request: AppController.MenuRequest, onDismiss: () -> Unit) {
                         }
                     }
                     MenuEntry(Icons.Rounded.Download, T("Завантажити")) { bulk(T("Завантаження розпочато")) { Downloads.download(it) } }
-                    MenuEntry(Icons.Rounded.Share, T("Поділитися списком")) { bulk(null) { shareText(context, playlistAsText(item.title, it)) } }
+                    MenuEntry(Icons.Rounded.Share, T("Поділитися плейлистом")) { act { app.scope.launch { app.sharePlaylist = sharedOf(item.id, item.title) } } }
                     MenuEntry(Icons.Rounded.TableView, T("Експортувати таблицю (CSV)")) { bulk(null) { exportCsv(context, item.title, it) } }
                     pinEntry()
                     MenuEntry(Icons.Rounded.DeleteOutline, T("Видалити плейлист"), Danger) { dialog = "delete" }

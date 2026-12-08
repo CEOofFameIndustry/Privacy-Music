@@ -100,6 +100,13 @@ struct NowPlayingView: View {
                         .disabled(!player.hasNext)
                         .accessibilityLabel(T("Наступна"))
                 }
+                // Repeat: off → the whole queue → this track.
+                Button { player.cycleRepeat() } label: {
+                    Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat").font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(player.repeatMode == .off ? Color.secondary : Color.accentColor)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(player.repeatMode == .one ? T("Повторювати цей трек") : player.repeatMode == .all ? T("Повторювати чергу / плейлист") : T("Повтор вимкнено"))
                 .buttonStyle(.plain)
                 .disabled(player.current == nil)
                 Spacer(minLength: 0)
