@@ -1126,5 +1126,19 @@
  "v9": "Compara el código de seis dígitos en ambas pantallas y confirma.",
  "va": "¿El ordenador no aparece en el teléfono? Elige allí «Introducir dirección manualmente» y escribe: {0}",
  "vb": "¿Conectar «{0}»?",
- "vc": "Activar y conectar un teléfono"
+ "vc": "Activar y conectar un teléfono",
+ "vd": "YouTube solo permite esta canción tras iniciar sesión (restricción de edad).",
+ "ve": "YouTube no ha entregado esta canción.",
+ "vf": "Esta canción no tiene audio en un formato compatible con iPhone.",
+ "vg": "Se perdió la conexión con YouTube.",
+ "vh": "Solicitud de red bloqueada: {0}",
+ "vi": "No se pudo reproducir la canción de YouTube Music. Inténtalo de nuevo.",
+ "vj": "No se pudo iniciar la descodificación de la dirección del audio.",
+ "vk": "No se pudieron obtener los datos del reproductor de YouTube.",
+ "vl": "No se pudo descodificar la dirección del audio.",
+ "vm": "Aún no hay me gusta",
+ "vn": "Error del servidor: {0}",
+ "vo": "Buscar en YouTube Music",
+ "vp": "Quitar me gusta",
+ "vq": "Canciones, álbumes, artistas y listas. Las búsquedas no están vinculadas a una cuenta."
 }

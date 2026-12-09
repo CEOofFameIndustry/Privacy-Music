@@ -10,6 +10,11 @@ struct Track: Identifiable, Codable, Hashable {
     var fileName: String
     var hasCover: Bool
     var addedAt: Date
+    /// Set for songs that play from YouTube Music (stage 2); nil for files on the device.
+    var videoId: String? = nil
+    var thumbnail: String? = nil
+    var artistID: String? = nil
+    var albumID: String? = nil
 
     static let testToneID = "bundled:test-tone"
 
@@ -18,11 +23,13 @@ struct Track: Identifiable, Codable, Hashable {
                                 fileName: "TestTone.wav", hasCover: false, addedAt: Date(timeIntervalSince1970: 0))
 
     var isBundled: Bool { id.hasPrefix("bundled:") }
+    var isRemote: Bool { videoId != nil }
 
     var displayTitle: String { id == Track.testToneID ? T("Тестовий трек") : title }
     var displayArtist: String { artist?.isEmpty == false ? artist! : T("Невідомий виконавець") }
 
     var fileURL: URL? {
+        if isRemote { return nil }
         if isBundled {
             let name = (fileName as NSString).deletingPathExtension
             let ext = (fileName as NSString).pathExtension
@@ -31,5 +38,9 @@ struct Track: Identifiable, Codable, Hashable {
         return Storage.music.appendingPathComponent(fileName)
     }
 
-    var coverURL: URL? { hasCover ? Storage.covers.appendingPathComponent("\(id).jpg") : nil }
+    /// A local picture: the cover saved at import, or a YouTube Music cover once it is in the cache.
+    var coverURL: URL? {
+        if isRemote { return ImageCache.cached(thumbnail) }
+        return hasCover ? Storage.covers.appendingPathComponent("\(id).jpg") : nil
+    }
 }

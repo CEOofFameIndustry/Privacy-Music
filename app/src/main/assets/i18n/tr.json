@@ -1126,5 +1126,19 @@
  "v9": "İki ekrandaki altı haneli kodu karşılaştırıp onaylayın.",
  "va": "Bilgisayar telefondaki listede yok mu? Orada “Adresi elle gir”i seçip şunu yazın: {0}",
  "vb": "“{0}” bağlansın mı?",
- "vc": "Aç ve telefon bağla"
+ "vc": "Aç ve telefon bağla",
+ "vd": "YouTube bu şarkıya yalnızca oturum açınca izin veriyor (yaş sınırı).",
+ "ve": "YouTube bu şarkıyı vermedi.",
+ "vf": "Bu şarkının iPhone'un desteklediği biçimde sesi yok.",
+ "vg": "YouTube bağlantısı kesildi.",
+ "vh": "Ağ isteği engellendi: {0}",
+ "vi": "Şarkı YouTube Music'ten çalınamadı. Tekrar deneyin.",
+ "vj": "Ses adresinin çözümü başlatılamadı.",
+ "vk": "YouTube oynatıcı verileri alınamadı.",
+ "vl": "Ses adresi çözülemedi.",
+ "vm": "Henüz beğeni yok",
+ "vn": "Sunucu hatası: {0}",
+ "vo": "YouTube Music'te ara",
+ "vp": "Beğeniyi kaldır",
+ "vq": "Şarkılar, albümler, sanatçılar ve çalma listeleri. Aramalar bir hesaba bağlı değil."
 }

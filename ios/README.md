@@ -1,9 +1,23 @@
-# Privacy Music for iPhone and iPad (0.2.1)
+# Privacy Music for iPhone and iPad (0.3.0)
 
-The iOS/iPadOS app. It plays music files you add, shows the playing song on the lock screen, in Control Center and
-in the Dynamic Island, and imports the encrypted backup from the Android app. Same privacy rules as the other
-apps: no Google SDKs, no analytics, no accounts, and nothing leaves the device. The app makes no network
-connections at all and never asks for local-network access.
+The iOS/iPadOS app. Stage 2 brings **YouTube Music** to the iPhone: home, search, albums, artists, playlists and
+streaming, as a guest (no account, no cookies). It also plays music files you add, shows the playing song on the
+lock screen, in Control Center and in the Dynamic Island, and imports the encrypted backup from the Android app.
+Same privacy rules as the other apps: no Google SDKs, no analytics, no accounts. Network requests go only to
+YouTube's own hosts (`Music/Net.swift` is the allowlist); the app never asks for local-network access.
+
+New in 0.3.0 (stage 2):
+
+- **Home, Search, Library, Settings** tabs. Home shows YouTube Music's shelves; Search has suggestions and recent
+  searches (kept on the device); albums, artists and playlists open as pages with Play and Shuffle.
+- **Streaming:** tap a song to play it, followed by its radio (what YouTube Music plays after it). Albums and
+  playlists play in full. Likes (👍) are kept on the device (Library → Liked).
+- **How the audio address is found:** the same open method yt-dlp uses. YouTube's TV player answer carries two small
+  puzzles from YouTube's player script; they are solved on the phone by yt-dlp's public-domain solver
+  ([yt-dlp/ejs](https://github.com/yt-dlp/ejs), in `Resources/ejs`, with its MIT/ISC notices) running in Apple's
+  JavaScriptCore. YouTube opens the address only after the length of the ad it would have shown (about 6 seconds),
+  so **the first song takes a few seconds to start**; the next song is prepared while the current one plays.
+- Songs play as AAC (128 kbps), the format the iPhone plays natively.
 
 New in 0.2.1:
 
@@ -38,8 +52,8 @@ Stage 1 (0.1.0):
 - **Languages:** Ukrainian by default, plus English, Spanish, French, German, Portuguese, Italian, Polish,
   Turkish, Chinese and Japanese (Settings → Interface language).
 
-Not yet (later stages): AirPlay picker, syncing with the phone or computer over the local network, and the
-YouTube Music catalogue.
+Not yet (later stages): playlists of your own, downloads for offline, lyrics, statistics, AirPlay picker, syncing
+with the phone or computer over the local network.
 
 ## Getting the IPA
 

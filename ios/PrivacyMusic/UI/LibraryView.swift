@@ -8,6 +8,14 @@ struct LibraryView: View {
 
     var body: some View {
         List {
+            Section {
+                NavigationLink { LikedSongsView() } label: {
+                    Label(T("Сподобалися"), systemImage: "hand.thumbsup.fill")
+                }
+                NavigationLink { QueueView() } label: {
+                    Label(T("Черга"), systemImage: "list.bullet")
+                }
+            }
             if library.tracks.isEmpty {
                 Section {
                     emptyState

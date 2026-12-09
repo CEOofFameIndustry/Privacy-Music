@@ -10,8 +10,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "0.2.1"
-    CURRENT_PROJECT_VERSION: "2"
+    MARKETING_VERSION: "0.3.0"
+    CURRENT_PROJECT_VERSION: "3"
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -30,7 +30,12 @@ targets:
       - path: PrivacyMusic
         excludes:
           - "Resources/i18n/**"
+          - "Resources/ejs/**"
           - "Info.plist"
+      # yt-dlp's public-domain solver for YouTube's player puzzles (run in JavaScriptCore), copied as ejs/*.js.
+      - path: PrivacyMusic/Resources/ejs
+        type: folder
+        buildPhase: resources
       # Folder reference: generated at build time by scripts/sync_i18n.py, copied as i18n/<lang>.json.
       - path: PrivacyMusic/Resources/i18n
         type: folder
@@ -84,7 +89,8 @@ targets:
             UTTypeTagSpecification:
               public.filename-extension: [pmbackup]
         # Deliberately absent: NSLocalNetworkUsageDescription / NSBonjourServices (no local-network prompt),
-        # NSAppTransportSecurity exceptions, any tracking keys. The app makes no network connections.
+        # NSAppTransportSecurity exceptions, any tracking keys. Network requests go only to YouTube's own hosts
+        # (Music/Net.swift), as a guest, without cookies.
     scheme:
       testTargets:
         - PrivacyMusicTests

@@ -1126,5 +1126,19 @@
  "v9": "Compare o código de seis dígitos nas duas telas e confirme.",
  "va": "O computador não aparece no telefone? Escolha “Inserir endereço manualmente” e digite: {0}",
  "vb": "Conectar “{0}”?",
- "vc": "Ativar e conectar um telefone"
+ "vc": "Ativar e conectar um telefone",
+ "vd": "O YouTube só permite esta música após entrar na conta (restrição de idade).",
+ "ve": "O YouTube não entregou esta música.",
+ "vf": "Esta música não tem áudio num formato suportado pelo iPhone.",
+ "vg": "A ligação ao YouTube foi interrompida.",
+ "vh": "Pedido de rede bloqueado: {0}",
+ "vi": "Não foi possível tocar a música do YouTube Music. Tente de novo.",
+ "vj": "Não foi possível iniciar a descodificação do endereço do áudio.",
+ "vk": "Não foi possível obter os dados do player do YouTube.",
+ "vl": "Não foi possível descodificar o endereço do áudio.",
+ "vm": "Ainda sem curtidas",
+ "vn": "Erro do servidor: {0}",
+ "vo": "Pesquisar no YouTube Music",
+ "vp": "Remover curtida",
+ "vq": "Músicas, álbuns, artistas e playlists. As pesquisas não estão ligadas a uma conta."
 }

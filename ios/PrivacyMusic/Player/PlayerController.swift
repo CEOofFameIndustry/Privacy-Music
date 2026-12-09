@@ -44,6 +44,9 @@ final class PlayerController: ObservableObject {
     private var itemObservers: [NSObjectProtocol] = []
     private var sessionObservers: [NSObjectProtocol] = []
     private var pendingSeek: Double?
+    /// Waiting for a YouTube Music song's address (shown as buffering).
+    private var resolving = false
+    private var loadToken: UUID?
     private var lastSaved = Date.distantPast
 
     init(library: LibraryStore) {
@@ -93,8 +96,8 @@ final class PlayerController: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 let wasPlaying = self.isPlaying
-                self.isBuffering = waitingForData
-                self.isPlaying = status != .paused
+                self.isBuffering = waitingForData || self.resolving
+                self.isPlaying = status != .paused || (self.resolving && self.isPlaying)
                 if wasPlaying != self.isPlaying {
                     let now = player.currentTime().seconds
                     if self.pendingSeek == nil, player.currentItem != nil, now.isFinite { self.position = now }
@@ -125,6 +128,38 @@ final class PlayerController: ObservableObject {
             publishState()
             return
         }
+        if let videoId = track.videoId {
+            // A YouTube Music song: find its audio address first (a few seconds; the next one is prepared ahead).
+            player.replaceCurrentItem(with: nil)
+            resolving = true
+            isBuffering = true
+            if autoplay { isPlaying = true }
+            let token = UUID()
+            loadToken = token
+            if let thumb = track.thumbnail {
+                Task { [weak self] in _ = await ImageCache.shared.load(thumb); self?.publishState() }
+            }
+            Task { [weak self] in
+                do {
+                    let url = try await StreamResolver.shared.url(for: videoId)
+                    guard let self, self.loadToken == token else { return }
+                    self.resolving = false
+                    self.attach(AVPlayerItem(url: url), track: track, autoplay: autoplay, startAt: startAt)
+                } catch {
+                    guard let self, self.loadToken == token else { return }
+                    self.resolving = false
+                    self.isBuffering = false
+                    self.isPlaying = false
+                    self.report(track, error.localizedDescription)
+                    self.publishState()
+                }
+            }
+            saveState()
+            publishState()
+            return
+        }
+        loadToken = nil
+        resolving = false
         guard let url = track.fileURL, FileManager.default.fileExists(atPath: url.path) else {
             player.replaceCurrentItem(with: nil)
             report(track, T("Файл не знайдено. Можливо, його видалено."))
@@ -132,7 +167,11 @@ final class PlayerController: ObservableObject {
             publishState()
             return
         }
-        let item = AVPlayerItem(url: url)
+        attach(AVPlayerItem(url: url), track: track, autoplay: autoplay, startAt: startAt)
+    }
+
+    /// Puts a ready item into the player (a local file, or a YouTube Music song once its address is known).
+    private func attach(_ item: AVPlayerItem, track: Track, autoplay: Bool, startAt: Double) {
         pendingSeek = startAt > 0 ? startAt : nil
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             let status = item.status
@@ -144,7 +183,7 @@ final class PlayerController: ObservableObject {
             Task { @MainActor in self?.finishedCurrent() }
         })
         itemObservers.append(center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.report(track, T("Файл пошкоджено або цей формат не підтримується.")) }
+            Task { @MainActor in self?.report(track, track.isRemote ? T("Зв'язок із YouTube перервався.") : T("Файл пошкоджено або цей формат не підтримується.")) }
         })
         player.replaceCurrentItem(with: item)
         if autoplay {
@@ -155,6 +194,13 @@ final class PlayerController: ObservableObject {
         }
         saveState()
         publishState()
+        prepareNext()
+    }
+
+    /// The next YouTube Music song's address is found while this one plays, so it starts at once.
+    private func prepareNext() {
+        let next = index + 1 < queue.count ? queue[index + 1] : (repeatMode == .all ? queue.first : nil)
+        if let id = next?.videoId { StreamResolver.shared.prefetch(id) }
     }
 
     private func itemStatusChanged(_ status: AVPlayerItem.Status, duration seconds: Double, track: Track) {
@@ -169,7 +215,8 @@ final class PlayerController: ObservableObject {
             }
             publishState()
         case .failed:
-            report(track, T("Файл пошкоджено або цей формат не підтримується."))
+            if let id = track.videoId { Task { await StreamResolver.shared.forget(id) } }
+            report(track, track.isRemote ? T("Не вдалося відтворити пісню з YouTube Music. Спробуйте ще раз.") : T("Файл пошкоджено або цей формат не підтримується."))
         default:
             break
         }
@@ -207,6 +254,27 @@ final class PlayerController: ObservableObject {
         loadCurrent(autoplay: true)
     }
 
+    /// Plays a YouTube Music song and then what YouTube Music would play after it (its radio).
+    func playRadio(_ song: Song) {
+        play([song.track], startAt: 0)
+        let first = song.id
+        Task { [weak self] in
+            guard let more = try? await YTMusic.shared.radio(first) else { return }
+            guard let self, self.current?.videoId == first, self.queue.count == 1 else { return }
+            self.queue += more.filter { $0.id != first && !$0.isVideo }.prefix(40).map(\.track)
+            self.saveState()
+            self.publishState()
+            self.prepareNext()
+        }
+    }
+
+    func playSongs(_ songs: [Song], startAt start: Int, shuffled: Bool = false) {
+        var tracks = songs.map(\.track)
+        var startIndex = start
+        if shuffled { tracks.shuffle(); startIndex = 0 }
+        play(tracks, startAt: startIndex)
+    }
+
     func togglePlayPause() {
         isPlaying ? pause() : resume()
     }
@@ -222,6 +290,7 @@ final class PlayerController: ObservableObject {
     }
 
     func pause() {
+        if resolving { loadToken = nil; resolving = false; isBuffering = false; isPlaying = false; publishState() }
         player.pause()
         saveState()
     }
@@ -356,11 +425,13 @@ final class PlayerController: ObservableObject {
         var trackIDs: [String]
         var index: Int
         var position: Double
+        /// YouTube Music songs in the queue (they are not in the device library).
+        var remote: [Track]?
     }
 
     func saveState() {
         lastSaved = Date()
-        let state = SavedState(trackIDs: queue.map(\.id), index: index, position: position)
+        let state = SavedState(trackIDs: queue.map(\.id), index: index, position: position, remote: queue.filter(\.isRemote))
         if let data = try? JSONEncoder().encode(state) {
             try? Storage.write(data, to: Storage.playerStateFile)
         }
@@ -373,7 +444,7 @@ final class PlayerController: ObservableObject {
         var restored: [Track] = []
         var newIndex = 0
         for (i, id) in state.trackIDs.enumerated() {
-            guard let track = library.track(id: id) else { continue }
+            guard let track = library.track(id: id) ?? state.remote?.first(where: { $0.id == id }) else { continue }
             if i == state.index { newIndex = restored.count }
             restored.append(track)
         }

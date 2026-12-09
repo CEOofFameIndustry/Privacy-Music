@@ -10,6 +10,8 @@ struct CoverView: View {
         Group {
             if let url = track?.coverURL, let image = UIImage(contentsOfFile: url.path) {
                 Image(uiImage: image).resizable().scaledToFill()
+            } else if let remote = track?.thumbnail {
+                RemoteImage(url: remote)
             } else {
                 ZStack {
                     Rectangle().fill(.quaternary)

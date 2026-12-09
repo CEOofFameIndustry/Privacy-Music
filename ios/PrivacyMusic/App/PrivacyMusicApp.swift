@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// Privacy Music for iPhone and iPad, stage 1: local files, a test track, playback, and phone-backup import.
-/// Nothing is sent anywhere: no analytics, no Google SDKs, no network requests, no local-network access.
+/// Privacy Music for iPhone and iPad: YouTube Music (home, search, albums, artists, playlists, streaming) as a guest,
+/// plus music files from the device and the phone-backup import. No analytics, no Google SDKs, no accounts,
+/// no local-network access; network requests only to YouTube's own hosts (Music/Net.swift).
 @main
 struct PrivacyMusicApp: App {
     @StateObject private var library: LibraryStore
     @StateObject private var player: PlayerController
+    @StateObject private var music = MusicLibrary()
     @AppStorage(I18n.defaultsKey) private var language = I18n.defaultLanguage
     @Environment(\.scenePhase) private var scenePhase
 
@@ -24,6 +26,7 @@ struct PrivacyMusicApp: App {
             RootView()
                 .environmentObject(library)
                 .environmentObject(player)
+                .environmentObject(music)
                 // T() reads the language directly, so rebuilding the tree on change re-translates every screen.
                 .id(language)
         }

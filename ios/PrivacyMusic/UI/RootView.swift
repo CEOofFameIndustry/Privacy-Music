@@ -6,10 +6,12 @@ struct RootView: View {
 
     var body: some View {
         TabView {
+            tab { HomeView() }
+                .tabItem { Label(T("Головна"), systemImage: "house.fill") }
+            tab { SearchView() }
+                .tabItem { Label(T("Пошук"), systemImage: "magnifyingglass") }
             tab { LibraryView() }
                 .tabItem { Label(T("Медіатека"), systemImage: "music.note.list") }
-            tab { QueueView() }
-                .tabItem { Label(T("Черга"), systemImage: "list.bullet") }
             tab { SettingsView() }
                 .tabItem { Label(T("Налаштування"), systemImage: "gearshape") }
         }

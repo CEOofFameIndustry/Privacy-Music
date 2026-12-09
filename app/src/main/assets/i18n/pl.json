@@ -1126,5 +1126,19 @@
  "v9": "Porównaj sześciocyfrowy kod na obu ekranach i potwierdź.",
  "va": "Komputera nie ma na liście w telefonie? Wybierz tam „Wpisz adres ręcznie” i wpisz: {0}",
  "vb": "Połączyć „{0}”?",
- "vc": "Włącz i połącz telefon"
+ "vc": "Włącz i połącz telefon",
+ "vd": "YouTube pozwala na ten utwór tylko po zalogowaniu (ograniczenie wiekowe).",
+ "ve": "YouTube nie udostępnił tego utworu.",
+ "vf": "Ten utwór nie ma dźwięku w formacie obsługiwanym przez iPhone'a.",
+ "vg": "Połączenie z YouTube zostało przerwane.",
+ "vh": "Zablokowano żądanie sieciowe: {0}",
+ "vi": "Nie udało się odtworzyć utworu z YouTube Music. Spróbuj ponownie.",
+ "vj": "Nie udało się uruchomić odszyfrowania adresu dźwięku.",
+ "vk": "Nie udało się pobrać danych odtwarzacza YouTube.",
+ "vl": "Nie udało się odszyfrować adresu dźwięku.",
+ "vm": "Brak polubień",
+ "vn": "Błąd serwera: {0}",
+ "vo": "Szukaj w YouTube Music",
+ "vp": "Usuń polubienie",
+ "vq": "Utwory, albumy, wykonawcy i playlisty. Wyszukiwania nie są powiązane z kontem."
 }

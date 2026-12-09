@@ -10,10 +10,16 @@ enum Storage {
     static let restored = root.appendingPathComponent("Restored", isDirectory: true)
     static let libraryFile = root.appendingPathComponent("library.json")
     static let playerStateFile = root.appendingPathComponent("player.json")
+    /// Liked songs and recent searches from YouTube Music (on this device only).
+    static let likesFile = root.appendingPathComponent("likes.json")
+    static let searchesFile = root.appendingPathComponent("searches.json")
+    /// Song covers from YouTube Music; the system may clear them, they are fetched again when needed.
+    static let imageCache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Covers", isDirectory: true)
+    static let playerJSCache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Player", isDirectory: true)
 
     static func prepare() {
         let fm = FileManager.default
-        for dir in [root, music, covers, restored] {
+        for dir in [root, music, covers, restored, imageCache, playerJSCache] {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         var excluded = URLResourceValues()

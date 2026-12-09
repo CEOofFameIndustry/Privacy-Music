@@ -57,8 +57,10 @@ struct PlayPauseButton: View {
 
 struct NowPlayingView: View {
     @EnvironmentObject private var player: PlayerController
+    @EnvironmentObject private var music: MusicLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var scrub: Double?
+    @State private var showQueue = false
 
     var body: some View {
         NavigationStack {
@@ -100,18 +102,31 @@ struct NowPlayingView: View {
                         .disabled(!player.hasNext)
                         .accessibilityLabel(T("Наступна"))
                 }
-                // Repeat: off → the whole queue → this track.
-                Button { player.cycleRepeat() } label: {
-                    Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat").font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(player.repeatMode == .off ? Color.secondary : Color.accentColor)
+                HStack(spacing: 40) {
+                    // Like (YouTube Music songs), repeat (off → the whole queue → this track), the queue.
+                    if let song = player.current.flatMap(MusicLibrary.song(from:)) {
+                        Button { music.toggleLike(song) } label: {
+                            Image(systemName: music.isLiked(song.id) ? "hand.thumbsup.fill" : "hand.thumbsup").font(.system(size: 22, weight: .semibold))
+                                .foregroundStyle(music.isLiked(song.id) ? Color.accentColor : Color.secondary)
+                        }
+                        .accessibilityLabel(T("Подобається"))
+                    }
+                    Button { player.cycleRepeat() } label: {
+                        Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat").font(.system(size: 22, weight: .semibold))
+                            .foregroundStyle(player.repeatMode == .off ? Color.secondary : Color.accentColor)
+                    }
+                    .accessibilityLabel(player.repeatMode == .one ? T("Повторювати цей трек") : player.repeatMode == .all ? T("Повторювати чергу / плейлист") : T("Повтор вимкнено"))
+                    Button { showQueue = true } label: {
+                        Image(systemName: "list.bullet").font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.secondary)
+                    }
+                    .accessibilityLabel(T("Черга"))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(player.repeatMode == .one ? T("Повторювати цей трек") : player.repeatMode == .all ? T("Повторювати чергу / плейлист") : T("Повтор вимкнено"))
                 .buttonStyle(.plain)
                 .disabled(player.current == nil)
                 Spacer(minLength: 0)
             }
             .padding(24)
+            .sheet(isPresented: $showQueue) { NavigationStack { QueueView() } }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Image(systemName: "chevron.down") }

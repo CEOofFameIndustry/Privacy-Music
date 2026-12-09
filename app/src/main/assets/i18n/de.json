@@ -1126,5 +1126,19 @@
  "v9": "Den sechsstelligen Code auf beiden Bildschirmen vergleichen und bestätigen.",
  "va": "Computer nicht in der Liste am Telefon? Dort „Adresse manuell eingeben“ wählen und eintippen: {0}",
  "vb": "„{0}“ verbinden?",
- "vc": "Einschalten und Telefon verbinden"
+ "vc": "Einschalten und Telefon verbinden",
+ "vd": "YouTube erlaubt diesen Song nur nach Anmeldung (Altersbeschränkung).",
+ "ve": "YouTube hat diesen Song nicht geliefert.",
+ "vf": "Für diesen Song gibt es keinen Ton in einem Format, das das iPhone unterstützt.",
+ "vg": "Die Verbindung zu YouTube wurde unterbrochen.",
+ "vh": "Netzwerkanfrage blockiert: {0}",
+ "vi": "Der Song von YouTube Music konnte nicht abgespielt werden. Bitte erneut versuchen.",
+ "vj": "Die Entschlüsselung der Audioadresse konnte nicht gestartet werden.",
+ "vk": "Die Player-Daten von YouTube konnten nicht geladen werden.",
+ "vl": "Die Audioadresse konnte nicht entschlüsselt werden.",
+ "vm": "Noch keine Likes",
+ "vn": "Serverfehler: {0}",
+ "vo": "In YouTube Music suchen",
+ "vp": "Like entfernen",
+ "vq": "Songs, Alben, Künstler und Playlists. Suchen sind an kein Konto gebunden."
 }

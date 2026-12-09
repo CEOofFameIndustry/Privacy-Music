@@ -1126,5 +1126,19 @@
  "v9": "Confronta il codice a sei cifre su entrambi gli schermi e conferma.",
  "va": "Il computer non è nell'elenco del telefono? Scegli «Inserisci indirizzo manualmente» e digita: {0}",
  "vb": "Collegare «{0}»?",
- "vc": "Attiva e collega un telefono"
+ "vc": "Attiva e collega un telefono",
+ "vd": "YouTube consente questo brano solo dopo l'accesso (limite di età).",
+ "ve": "YouTube non ha fornito questo brano.",
+ "vf": "Questo brano non ha audio in un formato supportato da iPhone.",
+ "vg": "La connessione a YouTube si è interrotta.",
+ "vh": "Richiesta di rete bloccata: {0}",
+ "vi": "Impossibile riprodurre il brano da YouTube Music. Riprova.",
+ "vj": "Impossibile avviare la decodifica dell'indirizzo audio.",
+ "vk": "Impossibile ottenere i dati del lettore di YouTube.",
+ "vl": "Impossibile decodificare l'indirizzo audio.",
+ "vm": "Ancora nessun Mi piace",
+ "vn": "Errore del server: {0}",
+ "vo": "Cerca in YouTube Music",
+ "vp": "Rimuovi Mi piace",
+ "vq": "Brani, album, artisti e playlist. Le ricerche non sono legate a un account."
 }

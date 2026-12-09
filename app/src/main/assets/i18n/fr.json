@@ -1126,5 +1126,19 @@
  "v9": "Comparez le code à six chiffres sur les deux écrans et confirmez.",
  "va": "L'ordinateur n'apparaît pas sur le téléphone ? Choisissez « Saisir l'adresse manuellement » et tapez : {0}",
  "vb": "Connecter « {0} » ?",
- "vc": "Activer et connecter un téléphone"
+ "vc": "Activer et connecter un téléphone",
+ "vd": "YouTube n'autorise ce titre qu'après connexion (restriction d'âge).",
+ "ve": "YouTube n'a pas fourni ce titre.",
+ "vf": "Ce titre n'a pas d'audio dans un format pris en charge par l'iPhone.",
+ "vg": "La connexion à YouTube a été interrompue.",
+ "vh": "Requête réseau bloquée : {0}",
+ "vi": "Impossible de lire le titre depuis YouTube Music. Réessayez.",
+ "vj": "Impossible de lancer le décodage de l'adresse audio.",
+ "vk": "Impossible d'obtenir les données du lecteur YouTube.",
+ "vl": "Impossible de décoder l'adresse audio.",
+ "vm": "Pas encore de j'aime",
+ "vn": "Erreur du serveur : {0}",
+ "vo": "Rechercher dans YouTube Music",
+ "vp": "Retirer le j'aime",
+ "vq": "Titres, albums, artistes et playlists. Les recherches ne sont liées à aucun compte."
 }

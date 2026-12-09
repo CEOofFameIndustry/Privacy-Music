@@ -1126,5 +1126,19 @@
  "v9": "Compare the six-digit code on both screens and confirm.",
  "va": "Computer not in the list on the phone? Choose “Enter address manually” there and type: {0}",
  "vb": "Connect “{0}”?",
- "vc": "Turn on and connect a phone"
+ "vc": "Turn on and connect a phone",
+ "vd": "YouTube only allows this song after signing in (age restriction).",
+ "ve": "YouTube didn't provide this song.",
+ "vf": "This song has no audio in a format the iPhone supports.",
+ "vg": "The connection to YouTube was lost.",
+ "vh": "Network request blocked: {0}",
+ "vi": "Couldn't play the song from YouTube Music. Try again.",
+ "vj": "Couldn't start decoding the audio address.",
+ "vk": "Couldn't get YouTube's player data.",
+ "vl": "Couldn't decode the audio address.",
+ "vm": "No likes yet",
+ "vn": "Server error: {0}",
+ "vo": "Search YouTube Music",
+ "vp": "Remove like",
+ "vq": "Songs, albums, artists and playlists. Searches aren't tied to an account."
 }
