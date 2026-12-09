@@ -18,6 +18,16 @@ New in 0.3.0 (stage 2):
   JavaScriptCore. YouTube opens the address only after the length of the ad it would have shown (about 6 seconds),
   so **the first song takes a few seconds to start**; the next song is prepared while the current one plays.
 - Songs play as AAC (128 kbps), the format the iPhone plays natively.
+- **Library:** liked songs, your own playlists (add from any song's menu, reorder, rename), history, downloads for
+  listening offline, listening statistics as year-in-review cards, lyrics from YouTube Music.
+- **Equalizer:** the same 10 bands and presets as the phone and the computer, presets of your own, and a setting for
+  a single song (applied by an audio tap on every song).
+- **Share and import playlists:** a link (opens as a playlist in Privacy Music and in YouTube), a `.pmplaylist.json`
+  file or text; import from a link or a file (Library → Playlists → +).
+- **Devices nearby:** the same end-to-end encrypted protocol as the Android app. Pair with your computer by its
+  address (shown on the computer next to the volume, devices button) and compare the 6-digit code; then likes,
+  playlists, statistics and equalizer presets sync in the direction you choose, and the music can move between the
+  iPhone and the computer. iOS asks once for local-network access (only for this; it's off by default).
 
 New in 0.2.1:
 
@@ -52,8 +62,8 @@ Stage 1 (0.1.0):
 - **Languages:** Ukrainian by default, plus English, Spanish, French, German, Portuguese, Italian, Polish,
   Turkish, Chinese and Japanese (Settings → Interface language).
 
-Not yet (later stages): playlists of your own, downloads for offline, lyrics, statistics, AirPlay picker, syncing
-with the phone or computer over the local network.
+Not yet: finding the computer automatically (iOS allows receiving network broadcasts only with a special Apple
+entitlement, so pairing uses the computer's address), synced (time-coded) lyrics.
 
 ## Getting the IPA
 
