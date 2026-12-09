@@ -49,7 +49,7 @@ final class MusicLibrary: ObservableObject {
     /// Bumped on every change (the link sends the library again when it changes).
     @Published private(set) var version = 0
 
-    static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+    nonisolated static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
     init() {
         if let data = try? Data(contentsOf: Storage.musicFile), let s = try? JSONDecoder().decode(Stored.self, from: data) {
