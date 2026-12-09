@@ -72,6 +72,8 @@ struct SongMenu: View {
         Button { player.playNext(song.track) } label: { Label(T("Відтворити наступним"), systemImage: "text.insert") }
         Button { player.enqueue(song.track) } label: { Label(T("Додати в чергу"), systemImage: "text.append") }
         Button { player.playRadio(song) } label: { Label(T("Радіо"), systemImage: "dot.radiowaves.left.and.right") }
+        Button { music.addToPlaylist = MusicLibrary.Pick(songs: [song]) } label: { Label(T("Додати до плейлиста"), systemImage: "text.badge.plus") }
+        Button { Downloads.shared.download([song]) } label: { Label(T("Завантажити"), systemImage: "arrow.down.circle") }
         Button { music.toggleLike(song) } label: {
             Label(music.isLiked(song.id) ? T("Прибрати лайк") : T("Подобається"), systemImage: music.isLiked(song.id) ? "hand.thumbsup.fill" : "hand.thumbsup")
         }

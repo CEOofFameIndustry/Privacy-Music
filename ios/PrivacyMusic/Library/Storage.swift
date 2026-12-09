@@ -13,19 +13,28 @@ enum Storage {
     /// Liked songs and recent searches from YouTube Music (on this device only).
     static let likesFile = root.appendingPathComponent("likes.json")
     static let searchesFile = root.appendingPathComponent("searches.json")
+    /// Likes with their times, own playlists, listening history / statistics, sync tombstones.
+    static let musicFile = root.appendingPathComponent("music.json")
+    /// Songs downloaded for listening offline (AAC files) and their list.
+    static let downloads = root.appendingPathComponent("Downloads", isDirectory: true)
+    static let downloadsFile = root.appendingPathComponent("downloads.json")
+    /// The pairing with the user's computer (this device's key and the computer's), see Link.swift.
+    static let linkFile = root.appendingPathComponent("link.json")
     /// Song covers from YouTube Music; the system may clear them, they are fetched again when needed.
     static let imageCache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Covers", isDirectory: true)
     static let playerJSCache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Player", isDirectory: true)
 
     static func prepare() {
         let fm = FileManager.default
-        for dir in [root, music, covers, restored, imageCache, playerJSCache] {
+        for dir in [root, music, covers, restored, imageCache, playerJSCache, downloads] {
             try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         var excluded = URLResourceValues()
         excluded.isExcludedFromBackup = true
         var musicURL = music
         try? musicURL.setResourceValues(excluded)
+        var downloadsURL = downloads
+        try? downloadsURL.setResourceValues(excluded)
     }
 
     /// Writes atomically with the strongest file protection that still allows background playback to save state.

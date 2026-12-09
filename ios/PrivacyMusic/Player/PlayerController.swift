@@ -107,7 +107,28 @@ final class PlayerController: ObservableObject {
         }
     }
 
+    // MARK: Listening statistics (YouTube Music songs; Spotify's rules are applied when counting)
+
+    private var listen: (videoId: String, record: Int?, heard: Int64)?
+
+    /// Adds the half second just heard to the current song's record (created after 5 s of listening).
+    private func countListening() {
+        guard isPlaying, !isBuffering, let track = current, let id = track.videoId else { return }
+        if listen?.videoId != id { finishListening(); listen = (id, nil, 0) }
+        listen!.heard += 500
+        if listen!.record == nil, listen!.heard >= 5000, let song = MusicLibrary.song(from: track) {
+            listen!.record = MusicLibrary.shared.startPlay(song)
+        }
+        if let r = listen!.record, listen!.heard % 30_000 == 0 { MusicLibrary.shared.updatePlay(r, ms: listen!.heard, final: true) }
+    }
+
+    private func finishListening() {
+        if let l = listen, let r = l.record { MusicLibrary.shared.updatePlay(r, ms: l.heard, final: true) }
+        listen = nil
+    }
+
     private func tick(_ seconds: Double) {
+        countListening()
         guard pendingSeek == nil, seconds.isFinite else { return }
         position = seconds
         if isPlaying, Date().timeIntervalSince(lastSaved) > 5 { saveState() }
@@ -126,6 +147,14 @@ final class PlayerController: ObservableObject {
             player.replaceCurrentItem(with: nil)
             saveState()
             publishState()
+            return
+        }
+        finishListening()
+        if let videoId = track.videoId, let file = Downloads.localFile(videoId) {
+            // Downloaded: plays from the iPhone, no network.
+            loadToken = nil
+            resolving = false
+            attach(AVPlayerItem(url: file), track: track, autoplay: autoplay, startAt: startAt)
             return
         }
         if let videoId = track.videoId {
@@ -172,6 +201,8 @@ final class PlayerController: ObservableObject {
 
     /// Puts a ready item into the player (a local file, or a YouTube Music song once its address is known).
     private func attach(_ item: AVPlayerItem, track: Track, autoplay: Bool, startAt: Double) {
+        Equalizer.shared.forSong(track.videoId ?? track.id)
+        Task.detached { await Equalizer.attach(to: item) }
         pendingSeek = startAt > 0 ? startAt : nil
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             let status = item.status

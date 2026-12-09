@@ -88,7 +88,10 @@ targets:
             UTTypeConformsTo: [public.data]
             UTTypeTagSpecification:
               public.filename-extension: [pmbackup]
-        # Deliberately absent: NSLocalNetworkUsageDescription / NSBonjourServices (no local-network prompt),
+        # Devices nearby (Link.swift): a direct encrypted connection to the user's own computer by its address.
+        # iOS asks the user once before the first connection.
+        NSLocalNetworkUsageDescription: "Privacy Music під'єднується до вашого комп'ютера в цій мережі Wi‑Fi (Пристрої поруч), щоб синхронізувати медіатеку й перемикати музику. / Privacy Music connects to your computer on this Wi‑Fi (Devices nearby) to sync your library and move the music."
+        # Deliberately absent: NSBonjourServices (no service discovery),
         # NSAppTransportSecurity exceptions, any tracking keys. Network requests go only to YouTube's own hosts
         # (Music/Net.swift), as a guest, without cookies.
     scheme:

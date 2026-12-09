@@ -93,9 +93,10 @@ jobs:
           PLIST="$APP/Info.plist"
           VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$PLIST")
           plutil -p "$PLIST" | tee build/logs/Info.plist.txt
-          # Guard the privacy rules: background audio on, no local-network prompt, no tracking prompt.
+          # Guard the privacy rules: background audio on, no service discovery, no tracking prompt. The local-network
+          # prompt exists only for Devices nearby (a direct connection to the user's own computer, off by default).
           /usr/libexec/PlistBuddy -c "Print UIBackgroundModes" "$PLIST" | grep -q audio
-          if plutil -p "$PLIST" | grep -E "NSLocalNetworkUsageDescription|NSBonjourServices|NSUserTrackingUsageDescription"; then
+          if plutil -p "$PLIST" | grep -E "NSBonjourServices|NSUserTrackingUsageDescription"; then
             echo "::error::Info.plist asks for a permission the app must not ask for"; exit 1
           fi
           # The Live Activity extension must be embedded, with the same version as the app (installd refuses

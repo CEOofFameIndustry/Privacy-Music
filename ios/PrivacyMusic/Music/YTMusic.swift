@@ -85,6 +85,27 @@ actor YTMusic {
         return songs.filter { seen.insert($0.id).inserted }
     }
 
+    func lyrics(_ videoId: String) async throws -> (text: String, source: String)? {
+        let next = try await post("next", ["videoId": videoId, "isAudioOnly": true])
+        guard let id = YTParser.lyricsBrowseId(next) else { return nil }
+        return YTParser.lyrics(try await post("browse", ["browseId": id]))
+    }
+
+    /// Titles and artists for songs that came as bare ids (a shared playlist link), 50 at a time.
+    func songs(ids: [String]) async throws -> [Song] {
+        var found: [String: Song] = [:]
+        var i = 0
+        while i < ids.count {
+            let chunk = Array(ids[i..<min(i + 50, ids.count)])
+            let json = try await post("music/get_queue", ["videoIds": chunk])
+            for q in json.a("queueDatas") {
+                if let content = q["content"] as? JSONObj, let s = YTParser.item(content)?.song { found[s.id] = s }
+            }
+            i += 50
+        }
+        return ids.compactMap { found[$0] }
+    }
+
     func radio(_ videoId: String) async throws -> [Song] {
         try await queue(videoId: videoId, playlistId: "RDAMVM" + videoId).songs
     }

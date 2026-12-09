@@ -2,6 +2,8 @@ import SwiftUI
 
 struct SettingsView: View {
     @EnvironmentObject private var player: PlayerController
+    @EnvironmentObject private var music: MusicLibrary
+    @State private var showEq = false
     @AppStorage(I18n.defaultsKey) private var language = I18n.defaultLanguage
     @AppStorage(LiveActivity.enabledKey) private var liveActivity = true
     @AppStorage(LiveActivity.hideDetailsKey) private var hideDetails = false
@@ -32,6 +34,11 @@ struct SettingsView: View {
             }
             .onChange(of: liveActivity) { _, _ in player.publishState() }
             .onChange(of: hideDetails) { _, _ in player.publishState() }
+            Section(T("Відтворення")) {
+                NavigationLink { DevicesView() } label: { Label(T("Пристрої поруч"), systemImage: "laptopcomputer.and.iphone") }
+                Button { showEq = true } label: { Label(T("Еквалайзер"), systemImage: "slider.vertical.3") }
+                Toggle(isOn: $music.statsOn) { Label(T("Збирати статистику"), systemImage: "chart.bar") }
+            }
             Section(T("Резервні копії")) {
                 NavigationLink {
                     BackupImportView()
@@ -40,7 +47,7 @@ struct SettingsView: View {
                 }
             }
             Section(T("Приватність")) {
-                Text(T("Застосунок нічого не надсилає: без аналітики, реклами й сервісів Google. Музика, медіатека й ключ залишаються на цьому пристрої."))
+                Text(T("Без аналітики, реклами й сервісів Google. Запити йдуть лише до YouTube як гість, без акаунта й cookies. Медіатека, лайки й статистика залишаються на цьому пристрої (або на вашому комп'ютері, якщо ввімкнено «Пристрої поруч»)."))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
@@ -49,6 +56,7 @@ struct SettingsView: View {
             }
         }
         .navigationTitle(T("Налаштування"))
+        .sheet(isPresented: $showEq) { EqualizerSheet() }
     }
 
     private var appVersion: String {

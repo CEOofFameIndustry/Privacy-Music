@@ -61,6 +61,8 @@ struct NowPlayingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scrub: Double?
     @State private var showQueue = false
+    @State private var showLyrics = false
+    @State private var showEq = false
 
     var body: some View {
         NavigationStack {
@@ -121,12 +123,33 @@ struct NowPlayingView: View {
                     }
                     .accessibilityLabel(T("Черга"))
                 }
+                HStack(spacing: 40) {
+                    if player.current?.isRemote == true {
+                        Button { showLyrics = true } label: {
+                            Image(systemName: "quote.bubble").font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.secondary)
+                        }
+                        .accessibilityLabel(T("Текст"))
+                        if let song = player.current.flatMap(MusicLibrary.song(from:)) {
+                            Button { music.addToPlaylist = MusicLibrary.Pick(songs: [song]) } label: {
+                                Image(systemName: "text.badge.plus").font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.secondary)
+                            }
+                            .accessibilityLabel(T("Додати до плейлиста"))
+                        }
+                    }
+                    Button { showEq = true } label: {
+                        Image(systemName: "slider.vertical.3").font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.secondary)
+                    }
+                    .accessibilityLabel(T("Еквалайзер"))
+                }
                 .buttonStyle(.plain)
                 .disabled(player.current == nil)
                 Spacer(minLength: 0)
             }
             .padding(24)
             .sheet(isPresented: $showQueue) { NavigationStack { QueueView() } }
+            .sheet(isPresented: $showLyrics) { if let t = player.current { LyricsSheet(track: t) } }
+            .sheet(isPresented: $showEq) { EqualizerSheet() }
+            .sheet(item: $music.addToPlaylist) { pick in AddToPlaylistSheet(songs: pick.songs) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button { dismiss() } label: { Image(systemName: "chevron.down") }

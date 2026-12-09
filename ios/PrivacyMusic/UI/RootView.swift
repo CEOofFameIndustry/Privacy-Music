@@ -2,6 +2,8 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var player: PlayerController
+    @EnvironmentObject private var music: MusicLibrary
+    @EnvironmentObject private var downloads: Downloads
     @State private var showNowPlaying = false
 
     var body: some View {
@@ -18,6 +20,10 @@ struct RootView: View {
         .sheet(isPresented: $showNowPlaying) {
             NowPlayingView()
         }
+        .sheet(item: $music.addToPlaylist) { pick in AddToPlaylistSheet(songs: pick.songs) }
+        .alert(T("Завантаження"), isPresented: Binding(get: { downloads.lastError != nil }, set: { if !$0 { downloads.lastError = nil } })) {
+            Button(T("Закрити"), role: .cancel) {}
+        } message: { Text(downloads.lastError ?? "") }
         // Tapping the Live Activity (Dynamic Island or lock screen) opens the player.
         .onOpenURL { url in
             if url.scheme == PlayerActivityAttributes.openURL.scheme, url.host == "player", player.current != nil {

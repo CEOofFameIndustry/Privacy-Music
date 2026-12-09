@@ -362,6 +362,26 @@ enum YTParser {
         return (songs, token)
     }
 
+    /// The lyrics tab of a "next" answer (a browse id), if YouTube Music has lyrics for the song.
+    static func lyricsBrowseId(_ json: JSONObj) -> String? {
+        let tabs = json.o("contents", "singleColumnMusicWatchNextResultsRenderer", "tabbedRenderer", "watchNextTabbedResultsRenderer")?.a("tabs") ?? []
+        for t in tabs {
+            if case .browse(let id, _, let type)? = endpoint(t.o("tabRenderer", "endpoint")), type == "MUSIC_PAGE_TYPE_TRACK_LYRICS" { return id }
+        }
+        return nil
+    }
+
+    /// Lyrics text and their source line ("Source: …").
+    static func lyrics(_ json: JSONObj) -> (text: String, source: String)? {
+        for s in json.o("contents", "sectionListRenderer")?.a("contents") ?? [] {
+            if let d = s["musicDescriptionShelfRenderer"] as? JSONObj {
+                let t = text(d["description"] as? JSONObj)
+                if !t.isEmpty { return (t, text(d["footer"] as? JSONObj)) }
+            }
+        }
+        return nil
+    }
+
     static func watchContinuation(_ json: JSONObj) -> (songs: [Song], continuation: String?) {
         guard let p = json.o("continuationContents", "playlistPanelContinuation") else { return ([], nil) }
         let songs = p.a("contents").compactMap { item($0)?.song }

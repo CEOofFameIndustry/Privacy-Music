@@ -12,6 +12,18 @@ struct LibraryView: View {
                 NavigationLink { LikedSongsView() } label: {
                     Label(T("Сподобалися"), systemImage: "hand.thumbsup.fill")
                 }
+                NavigationLink { PlaylistsView() } label: {
+                    Label(T("Плейлисти"), systemImage: "music.note.list")
+                }
+                NavigationLink { DownloadsView() } label: {
+                    Label(T("Завантажено"), systemImage: "arrow.down.circle.fill")
+                }
+                NavigationLink { HistoryView() } label: {
+                    Label(T("Історія"), systemImage: "clock.fill")
+                }
+                NavigationLink { StatsView() } label: {
+                    Label(T("Статистика"), systemImage: "chart.bar.fill")
+                }
                 NavigationLink { QueueView() } label: {
                     Label(T("Черга"), systemImage: "list.bullet")
                 }
