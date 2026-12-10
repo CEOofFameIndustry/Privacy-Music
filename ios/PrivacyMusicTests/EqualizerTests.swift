@@ -80,7 +80,10 @@ final class EqualizerTests: XCTestCase {
     }
 
     private func sine(_ frequency: Double) -> [Float] {
-        (0..<Int(rate)).map { 0.1 * Float(sin(2 * .pi * frequency * Double($0) / rate)) }
+        (0..<Int(rate)).map { (index: Int) -> Float in
+            let phase: Double = 2 * Double.pi * frequency * Double(index) / rate
+            return 0.1 * Float(sin(phase))
+        }
     }
 
     private func rms(_ samples: [Float]) -> Double {

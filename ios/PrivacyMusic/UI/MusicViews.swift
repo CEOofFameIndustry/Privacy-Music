@@ -553,7 +553,7 @@ struct BrowsePageView: View {
         .padding(.horizontal, 16)
     }
 
-    private enum ArtistShelfKind: Int {
+    private enum ArtistShelfKind: CaseIterable {
         case songs, albums, playlists, other, artists
 
         init(items: [Item]) {
@@ -584,17 +584,14 @@ struct BrowsePageView: View {
     }
 
     private func artistShelves(_ shelves: [Shelf]) -> [Shelf] {
-        shelves.enumerated().map { index, shelf in
-            (index: index, shelf: shelf, kind: ArtistShelfKind(items: shelf.items))
+        var result: [Shelf] = []
+        for kind in ArtistShelfKind.allCases {
+            for var shelf in shelves where ArtistShelfKind(items: shelf.items) == kind {
+                if shelf.title == nil { shelf.title = kind.title }
+                result.append(shelf)
+            }
         }
-        .sorted { lhs, rhs in
-            lhs.kind == rhs.kind ? lhs.index < rhs.index : lhs.kind.rawValue < rhs.kind.rawValue
-        }
-        .map { value in
-            var shelf = value.shelf
-            if shelf.title == nil { shelf.title = value.kind.title }
-            return shelf
-        }
+        return result
     }
 
     @ViewBuilder private func header(_ h: PageHeader, songs: [Song]) -> some View {
