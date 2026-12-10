@@ -1,21 +1,28 @@
 import SwiftUI
 
 struct RootView: View {
+    private enum Tab: Hashable { case home, search, library, settings }
+
     @EnvironmentObject private var player: PlayerController
     @EnvironmentObject private var music: MusicLibrary
     @EnvironmentObject private var downloads: Downloads
     @State private var showNowPlaying = false
+    @State private var selection = Tab.home
 
     var body: some View {
-        TabView {
-            tab { HomeView() }
+        TabView(selection: $selection) {
+            tab { HomeView(openSearch: { selection = .search }, openLibrary: { selection = .library }) }
                 .tabItem { Label(T("Головна"), systemImage: "house.fill") }
+                .tag(Tab.home)
             tab { SearchView() }
                 .tabItem { Label(T("Пошук"), systemImage: "magnifyingglass") }
+                .tag(Tab.search)
             tab { LibraryView() }
                 .tabItem { Label(T("Медіатека"), systemImage: "music.note.list") }
+                .tag(Tab.library)
             tab { SettingsView() }
                 .tabItem { Label(T("Налаштування"), systemImage: "gearshape") }
+                .tag(Tab.settings)
         }
         .sheet(isPresented: $showNowPlaying) {
             NowPlayingView()

@@ -195,8 +195,53 @@ struct HomeView: View {
     @State private var shelves: [Shelf] = []
     @State private var error: String?
     @State private var loading = false
+    let openSearch: () -> Void
+    let openLibrary: () -> Void
+
+    init(openSearch: @escaping () -> Void, openLibrary: @escaping () -> Void) {
+        self.openSearch = openSearch
+        self.openLibrary = openLibrary
+    }
 
     var body: some View {
+        Group {
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                phoneHome
+            } else {
+                tabletHome
+            }
+        }
+        .navigationTitle(T("Головна"))
+        .refreshable { await load() }
+        .task { if shelves.isEmpty { await load() } }
+        .musicDestinations()
+    }
+
+    private var phoneHome: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 26) {
+                PersonalHomeView(openSearch: openSearch, openLibrary: openLibrary)
+
+                if !shelves.isEmpty || loading || error != nil {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Text(T("Добірки YouTube Music"))
+                            .font(.headline)
+                            .accessibilityAddTraits(.isHeader)
+                            .padding(.horizontal)
+                        ForEach(shelves) { ShelfView(shelf: $0) }
+                        if loading && shelves.isEmpty {
+                            ProgressView().frame(maxWidth: .infinity).padding()
+                        } else if let error {
+                            LoadError(message: error) { Task { await load() } }
+                        }
+                    }
+                }
+            }
+            .padding(.vertical)
+        }
+    }
+
+    private var tabletHome: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 26) {
                 ForEach(shelves) { ShelfView(shelf: $0) }
@@ -209,15 +254,126 @@ struct HomeView: View {
                 else if loading { ProgressView() }
             }
         }
-        .navigationTitle(T("Головна"))
-        .refreshable { await load() }
-        .task { if shelves.isEmpty { await load() } }
-        .musicDestinations()
     }
 
     private func load() async {
         loading = true; defer { loading = false }
-        do { shelves = try await YTMusic.shared.home().shelves; error = nil } catch { self.error = error.localizedDescription }
+        do {
+            shelves = try await YTMusic.shared.home().shelves
+            error = nil
+        } catch {
+            if !Task.isCancelled { self.error = error.localizedDescription }
+        }
+    }
+}
+
+private struct PersonalHomeView: View {
+    @EnvironmentObject private var music: MusicLibrary
+    @EnvironmentObject private var library: LibraryStore
+    let openSearch: () -> Void
+    let openLibrary: () -> Void
+
+    var body: some View {
+        let recent = Array(music.history.prefix(6))
+        let frequent = HomeRecommendations.frequentSongs(plays: music.plays, songs: music.songs, limit: 6)
+        let liked = Array(music.liked.prefix(6))
+        let added = Array(library.tracks.reversed().prefix(6))
+
+        if recent.isEmpty && frequent.isEmpty && liked.isEmpty && added.isEmpty {
+            ContentUnavailableView {
+                Label(T("Історія порожня"), systemImage: "clock")
+            } description: {
+                EmptyView()
+            } actions: {
+                ViewThatFits {
+                    HStack(spacing: 12) { startActions }
+                    VStack(spacing: 12) { startActions }
+                }
+            }
+        } else {
+            HomeTrackShelf(title: T("Нещодавно слухали"), tracks: recent.map(\.track))
+            HomeTrackShelf(title: T("Часто слухаєте"), tracks: frequent.map(\.track))
+            HomeTrackShelf(title: T("Вподобані"), tracks: liked.map(\.track))
+            HomeTrackShelf(title: T("Нещодавно додані"), tracks: added)
+        }
+    }
+
+    private var startActions: some View {
+        Group {
+            Button(action: openSearch) { Label(T("Пошук"), systemImage: "magnifyingglass") }
+                .buttonStyle(.borderedProminent)
+            Button(action: openLibrary) { Label(T("Медіатека"), systemImage: "music.note.list") }
+                .buttonStyle(.bordered)
+        }
+    }
+}
+
+private struct HomeTrackShelf: View {
+    let title: String
+    let tracks: [Track]
+
+    var body: some View {
+        if !tracks.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title)
+                    .font(.title3.bold())
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.horizontal)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(Array(tracks.enumerated()), id: \.offset) { index, track in
+                            HomeTrackButton(track: track, queue: tracks, index: index)
+                        }
+                    }
+                    .padding(.horizontal)
+                }
+            }
+        }
+    }
+}
+
+private struct HomeTrackButton: View {
+    @EnvironmentObject private var player: PlayerController
+    let track: Track
+    let queue: [Track]
+    let index: Int
+
+    var body: some View {
+        Button { player.play(queue, startAt: index) } label: {
+            HomeTrackCard(track: track).equatable()
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+private struct HomeTrackCard: View, Equatable {
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 124
+    let track: Track
+
+    init(track: Track) { self.track = track }
+
+    static func == (left: Self, right: Self) -> Bool { left.track == right.track }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Group {
+                if let url = track.coverURL, let image = UIImage(contentsOfFile: url.path) {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else if track.isRemote, let thumbnail = track.thumbnail {
+                    RemoteImage(url: thumbnail)
+                } else {
+                    Rectangle().fill(.quaternary)
+                        .overlay { Image(systemName: "music.note").font(.title).foregroundStyle(.secondary) }
+                }
+            }
+            .frame(width: width, height: width)
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .accessibilityHidden(true)
+            Text(track.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
+            Text(track.displayArtist).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+        }
+        .frame(width: width, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -305,6 +461,7 @@ struct SearchView: View {
 struct BrowsePageView: View {
     let browseId: String
     @EnvironmentObject private var player: PlayerController
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var page: Page?
     @State private var error: String?
     @State private var starting = false
@@ -312,17 +469,25 @@ struct BrowsePageView: View {
     var body: some View {
         ScrollView {
             if let page {
-                VStack(alignment: .leading, spacing: 24) {
-                    if let h = page.header { header(h, songs: page.songs) }
-                    ForEach(page.shelves) { shelf in
-                        if shelf.style == .list && page.header?.kind != .artist {
-                            trackList(shelf.items.compactMap(\.song), numbered: page.header?.kind == .album)
-                        } else {
-                            ShelfView(shelf: shelf)
+                if UIDevice.current.userInterfaceIdiom == .phone, let header = page.header, header.kind == .artist {
+                    VStack(alignment: .leading, spacing: 26) {
+                        artistHeader(header, songs: page.songs)
+                        ForEach(artistShelves(page.shelves)) { ShelfView(shelf: $0) }
+                    }
+                    .padding(.vertical, 16)
+                } else {
+                    VStack(alignment: .leading, spacing: 24) {
+                        if let h = page.header { header(h, songs: page.songs) }
+                        ForEach(page.shelves) { shelf in
+                            if shelf.style == .list && page.header?.kind != .artist {
+                                trackList(shelf.items.compactMap(\.song), numbered: page.header?.kind == .album)
+                            } else {
+                                ShelfView(shelf: shelf)
+                            }
                         }
                     }
+                    .padding(.bottom, 24)
                 }
-                .padding(.bottom, 24)
             }
         }
         .overlay {
@@ -337,6 +502,96 @@ struct BrowsePageView: View {
 
     private func load() async {
         do { page = try await YTMusic.shared.browse(browseId); error = nil } catch { self.error = error.localizedDescription }
+    }
+
+    private func artistHeader(_ header: PageHeader, songs: [Song]) -> some View {
+        let hero = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
+            : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+        let actions = dynamicType.isAccessibilitySize
+            ? AnyLayout(VStackLayout(spacing: 12))
+            : AnyLayout(HStackLayout(spacing: 12))
+
+        return VStack(alignment: .leading, spacing: 16) {
+            hero {
+                RemoteImage(url: YTParser.resize(header.thumbnail, 400), round: true)
+                    .frame(width: 104, height: 104)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(header.title)
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                    if !header.subtitle.isEmpty {
+                        Text(header.subtitle).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    if !header.secondSubtitle.isEmpty {
+                        Text(header.secondSubtitle).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            actions {
+                Button { play(header, songs: songs, shuffled: false) } label: {
+                    Label(T("Відтворити"), systemImage: "play.fill")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.borderedProminent)
+                Button { play(header, songs: songs, shuffled: true) } label: {
+                    Label(T("Перемішати"), systemImage: "shuffle")
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                }
+                .buttonStyle(.bordered)
+            }
+            .disabled(starting || (songs.isEmpty && header.playlistId == nil && header.radioPlaylistId == nil))
+
+            if let description = header.description, !description.isEmpty {
+                Text(description).font(.subheadline).foregroundStyle(.secondary)
+            }
+        }
+        .padding(16)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 16)
+    }
+
+    private enum ArtistShelfKind: CaseIterable {
+        case songs, albums, playlists, other, artists
+
+        init(items: [Item]) {
+            if items.isEmpty {
+                self = .other
+            } else if items.allSatisfy({ $0.song != nil }) {
+                self = .songs
+            } else if items.allSatisfy({ if case .album = $0 { return true }; return false }) {
+                self = .albums
+            } else if items.allSatisfy({ if case .playlist = $0 { return true }; return false }) {
+                self = .playlists
+            } else if items.allSatisfy(\.isArtist) {
+                self = .artists
+            } else {
+                self = .other
+            }
+        }
+
+        var title: String? {
+            switch self {
+            case .songs: T("Пісні")
+            case .albums: T("Альбоми")
+            case .playlists: T("Плейлисти")
+            case .artists: T("Подібні виконавці")
+            case .other: nil
+            }
+        }
+    }
+
+    private func artistShelves(_ shelves: [Shelf]) -> [Shelf] {
+        var result: [Shelf] = []
+        for kind in ArtistShelfKind.allCases {
+            for var shelf in shelves where ArtistShelfKind(items: shelf.items) == kind {
+                if shelf.title == nil { shelf.title = kind.title }
+                result.append(shelf)
+            }
+        }
+        return result
     }
 
     @ViewBuilder private func header(_ h: PageHeader, songs: [Song]) -> some View {
