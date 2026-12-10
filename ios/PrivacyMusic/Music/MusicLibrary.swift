@@ -48,16 +48,47 @@ final class MusicLibrary: ObservableObject {
     @Published var addToPlaylist: Pick?
     /// Bumped on every change (the link sends the library again when it changes).
     @Published private(set) var version = 0
+    private let musicFile: URL
+    private let searchesFile: URL
+    private var canSaveLibrary = true
 
     nonisolated static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
-    init() {
-        if let data = try? Data(contentsOf: Storage.musicFile), let s = try? JSONDecoder().decode(Stored.self, from: data) {
+    init(directory: URL = Storage.root) {
+        musicFile = directory.appendingPathComponent(Storage.musicFile.lastPathComponent)
+        searchesFile = directory.appendingPathComponent(Storage.searchesFile.lastPathComponent)
+        let legacyLikesFile = directory.appendingPathComponent(Storage.likesFile.lastPathComponent)
+        if let s = loadLibrary() {
             liked = s.liked; likedAt = s.likedAt; playlists = s.playlists; plays = s.plays; songs = s.songs; tombs = s.tombs; statsOn = s.statsOn
-        } else if let data = try? Data(contentsOf: Storage.likesFile), let list = try? JSONDecoder().decode([Song].self, from: data) {
+        } else if let data = try? Data(contentsOf: legacyLikesFile), let list = try? JSONDecoder().decode([Song].self, from: data) {
             liked = list // likes from 0.3.0
         }
-        if let data = try? Data(contentsOf: Storage.searchesFile), let list = try? JSONDecoder().decode([String].self, from: data) { searches = list }
+        if let data = try? Data(contentsOf: searchesFile), let list = try? JSONDecoder().decode([String].self, from: data) { searches = list }
+    }
+
+    private func loadLibrary() -> Stored? {
+        let data: Data
+        do {
+            data = try Data(contentsOf: musicFile)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        } catch {
+            canSaveLibrary = false
+            return nil
+        }
+
+        do {
+            return try JSONDecoder().decode(Stored.self, from: data)
+        } catch {
+            let recovery = musicFile.deletingLastPathComponent()
+                .appendingPathComponent("music.broken-\(UUID().uuidString).json")
+            do {
+                try FileManager.default.moveItem(at: musicFile, to: recovery)
+            } catch {
+                canSaveLibrary = false
+            }
+            return nil
+        }
     }
 
     /// Something that syncs changed outside this store (equalizer presets).
@@ -65,8 +96,9 @@ final class MusicLibrary: ObservableObject {
 
     func save() {
         version += 1
+        guard canSaveLibrary else { return }
         let s = Stored(liked: liked, likedAt: likedAt, playlists: playlists, plays: plays, songs: songs, tombs: tombs, statsOn: statsOn)
-        if let data = try? JSONEncoder().encode(s) { try? Storage.write(data, to: Storage.musicFile) }
+        if let data = try? JSONEncoder().encode(s) { try? Storage.write(data, to: musicFile) }
     }
 
     // MARK: likes
@@ -181,12 +213,12 @@ final class MusicLibrary: ObservableObject {
         searches.removeAll { $0.caseInsensitiveCompare(q) == .orderedSame }
         searches.insert(q, at: 0)
         searches = Array(searches.prefix(20))
-        if let data = try? JSONEncoder().encode(searches) { try? Storage.write(data, to: Storage.searchesFile) }
+        if let data = try? JSONEncoder().encode(searches) { try? Storage.write(data, to: searchesFile) }
     }
 
     func clearSearches() {
         searches = []
-        try? FileManager.default.removeItem(at: Storage.searchesFile)
+        try? FileManager.default.removeItem(at: searchesFile)
     }
 }
 

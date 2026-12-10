@@ -1,61 +1,20 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 struct LibraryView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerController
     @State private var importing = false
+    @State private var namingPlaylist = false
+    @State private var importingPlaylist = false
 
     var body: some View {
-        List {
-            Section {
-                NavigationLink { LikedSongsView() } label: {
-                    Label(T("Сподобалися"), systemImage: "hand.thumbsup.fill")
-                }
-                NavigationLink { PlaylistsView() } label: {
-                    Label(T("Плейлисти"), systemImage: "music.note.list")
-                }
-                NavigationLink { DownloadsView() } label: {
-                    Label(T("Завантажено"), systemImage: "arrow.down.circle.fill")
-                }
-                NavigationLink { HistoryView() } label: {
-                    Label(T("Історія"), systemImage: "clock.fill")
-                }
-                NavigationLink { StatsView() } label: {
-                    Label(T("Статистика"), systemImage: "chart.bar.fill")
-                }
-                NavigationLink { QueueView() } label: {
-                    Label(T("Черга"), systemImage: "list.bullet")
-                }
-            }
-            if library.tracks.isEmpty {
-                Section {
-                    emptyState
-                }
-            }
-            Section(T("Тестовий трек")) {
-                TrackRow(track: Track.testTone, isCurrent: player.current?.id == Track.testToneID)
-                    .contentShape(Rectangle())
-                    .onTapGesture { player.play([Track.testTone], startAt: 0) }
-            }
-            if !library.tracks.isEmpty {
-                Section(T("Пісні")) {
-                    ForEach(Array(library.tracks.enumerated()), id: \.element.id) { i, track in
-                        TrackRow(track: track, isCurrent: player.current?.id == track.id)
-                            .contentShape(Rectangle())
-                            .onTapGesture { player.play(library.tracks, startAt: i) }
-                            .swipeActions(edge: .leading) {
-                                Button(T("Відтворити наступним")) { player.playNext(track) }.tint(.indigo)
-                                Button(T("Додати в чергу")) { player.enqueue(track) }.tint(.teal)
-                            }
-                            .swipeActions(edge: .trailing) {
-                                Button(T("Видалити"), role: .destructive) {
-                                    player.forget(track)
-                                    library.delete(track)
-                                }
-                            }
-                    }
-                }
+        Group {
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                phoneLibrary.listStyle(.insetGrouped)
+            } else {
+                tabletLibrary
             }
         }
         .navigationTitle(T("Медіатека"))
@@ -82,6 +41,130 @@ struct LibraryView: View {
             Button(T("Закрити"), role: .cancel) {}
         } message: {
             Text(library.importErrors.joined(separator: "\n\n"))
+        }
+    }
+
+    private var phoneLibrary: some View {
+        List {
+            Section {
+                NavigationLink { PlaylistsView() } label: {
+                    Label(T("Усі плейлисти"), systemImage: "music.note.list")
+                }
+                PlaylistActionButtons(create: { namingPlaylist = true }, importPlaylist: { importingPlaylist = true })
+            } header: {
+                sectionTitle(T("Плейлисти"))
+            }
+            Section {
+                likedLink
+                downloadsLink
+            } header: {
+                sectionTitle(T("Колекція"))
+            }
+            Section {
+                historyLink
+                statisticsLink
+                queueLink
+            } header: {
+                sectionTitle(T("Відтворення"))
+            }
+            Section {
+                if library.tracks.isEmpty { emptyState }
+                importedTracks
+                testTrack
+            } header: {
+                sectionTitle(T("На цьому пристрої"))
+            }
+        }
+        .modifier(PlaylistActionPresentation(naming: $namingPlaylist, importing: $importingPlaylist))
+    }
+
+    private func sectionTitle(_ title: String) -> some View {
+        Text(title)
+            .font(.title3.bold())
+            .foregroundStyle(.primary)
+            .textCase(nil)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    private var tabletLibrary: some View {
+        List {
+            Section {
+                likedLink
+                NavigationLink { PlaylistsView() } label: {
+                    Label(T("Плейлисти"), systemImage: "music.note.list")
+                }
+                downloadsLink
+                historyLink
+                statisticsLink
+                queueLink
+            }
+            if library.tracks.isEmpty {
+                Section {
+                    emptyState
+                }
+            }
+            Section(T("Тестовий трек")) { testTrack }
+            if !library.tracks.isEmpty {
+                Section(T("Пісні")) { importedTracks }
+            }
+        }
+    }
+
+    private var likedLink: some View {
+        NavigationLink { LikedSongsView() } label: {
+            Label(T("Сподобалися"), systemImage: "hand.thumbsup.fill")
+        }
+    }
+
+    private var downloadsLink: some View {
+        NavigationLink { DownloadsView() } label: {
+            Label(T("Завантажено"), systemImage: "arrow.down.circle.fill")
+        }
+    }
+
+    private var historyLink: some View {
+        NavigationLink { HistoryView() } label: {
+            Label(T("Історія"), systemImage: "clock.fill")
+        }
+    }
+
+    private var statisticsLink: some View {
+        NavigationLink { StatsView() } label: {
+            Label(T("Статистика"), systemImage: "chart.bar.fill")
+        }
+    }
+
+    private var queueLink: some View {
+        NavigationLink { QueueView() } label: {
+            Label(T("Черга"), systemImage: "list.bullet")
+        }
+    }
+
+    private var testTrack: some View {
+        TrackRow(track: Track.testTone, isCurrent: player.current?.id == Track.testToneID)
+            .contentShape(Rectangle())
+            .onTapGesture { player.play([Track.testTone], startAt: 0) }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { player.play([Track.testTone], startAt: 0) }
+    }
+
+    private var importedTracks: some View {
+        ForEach(Array(library.tracks.enumerated()), id: \.element.id) { i, track in
+            TrackRow(track: track, isCurrent: player.current?.id == track.id)
+                .contentShape(Rectangle())
+                .onTapGesture { player.play(library.tracks, startAt: i) }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { player.play(library.tracks, startAt: i) }
+                .swipeActions(edge: .leading) {
+                    Button(T("Відтворити наступним")) { player.playNext(track) }.tint(.indigo)
+                    Button(T("Додати в чергу")) { player.enqueue(track) }.tint(.teal)
+                }
+                .swipeActions(edge: .trailing) {
+                    Button(T("Видалити"), role: .destructive) {
+                        player.forget(track)
+                        library.delete(track)
+                    }
+                }
         }
     }
 

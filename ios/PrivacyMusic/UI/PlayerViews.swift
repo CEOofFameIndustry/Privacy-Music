@@ -1,3 +1,4 @@
+import AVKit
 import SwiftUI
 
 /// The bar above the tab bar while something is loaded.
@@ -140,6 +141,10 @@ struct NowPlayingView: View {
                         Image(systemName: "slider.vertical.3").font(.system(size: 22, weight: .semibold)).foregroundStyle(Color.secondary)
                     }
                     .accessibilityLabel(T("Еквалайзер"))
+                    if UIDevice.current.userInterfaceIdiom == .phone {
+                        PhoneAudioRoutePicker()
+                            .frame(width: 44, height: 44)
+                    }
                 }
                 .buttonStyle(.plain)
                 .disabled(player.current == nil)
@@ -160,6 +165,18 @@ struct NowPlayingView: View {
     }
 
     private var upperBound: Double { max(player.duration, 1) }
+}
+
+private struct PhoneAudioRoutePicker: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let picker = AVRoutePickerView()
+        picker.prioritizesVideoDevices = false
+        picker.tintColor = .secondaryLabel
+        picker.activeTintColor = .systemBlue
+        return picker
+    }
+
+    func updateUIView(_ uiView: AVRoutePickerView, context: Context) {}
 }
 
 struct QueueView: View {

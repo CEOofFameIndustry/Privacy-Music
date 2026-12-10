@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 // MARK: - Own playlists
@@ -6,11 +7,15 @@ import UniformTypeIdentifiers
 struct PlaylistsView: View {
     @EnvironmentObject private var music: MusicLibrary
     @State private var naming = false
-    @State private var name = ""
     @State private var importing = false
 
     var body: some View {
         List {
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                Section {
+                    PlaylistActionButtons(create: { naming = true }, importPlaylist: { importing = true })
+                }
+            }
             if music.playlists.isEmpty {
                 ContentUnavailableView(T("Плейлистів ще немає"), systemImage: "music.note.list",
                                        description: Text(T("Створіть плейлист або додайте пісню через її меню (довге натискання).")))
@@ -30,19 +35,50 @@ struct PlaylistsView: View {
         }
         .navigationTitle(T("Плейлисти"))
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button { name = ""; naming = true } label: { Label(T("Створити плейлист"), systemImage: "plus") }
-                    Button { importing = true } label: { Label(T("Імпортувати плейлист"), systemImage: "square.and.arrow.down") }
-                } label: { Image(systemName: "plus") }
+            if UIDevice.current.userInterfaceIdiom != .phone {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        PlaylistActionButtons(create: { naming = true }, importPlaylist: { importing = true })
+                    } label: { Image(systemName: "plus") }
+                }
             }
         }
-        .alert(T("Новий плейлист"), isPresented: $naming) {
-            TextField(T("Назва"), text: $name)
-            Button(T("Скасувати"), role: .cancel) {}
-            Button(T("Створити")) { if !name.trimmingCharacters(in: .whitespaces).isEmpty { music.createPlaylist(name) } }
-        }
-        .sheet(isPresented: $importing) { ImportPlaylistSheet() }
+        .modifier(PlaylistActionPresentation(naming: $naming, importing: $importing))
+    }
+}
+
+struct PlaylistActionButtons: View {
+    let create: () -> Void
+    let importPlaylist: () -> Void
+
+    var body: some View {
+        Button(action: create) { Label(T("Створити плейлист"), systemImage: "plus") }
+        Button(action: importPlaylist) { Label(T("Імпортувати плейлист"), systemImage: "square.and.arrow.down") }
+    }
+}
+
+struct PlaylistActionPresentation: ViewModifier {
+    @EnvironmentObject private var music: MusicLibrary
+    @State private var name = ""
+    @Binding var naming: Bool
+    @Binding var importing: Bool
+
+    init(naming: Binding<Bool>, importing: Binding<Bool>) {
+        _naming = naming
+        _importing = importing
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: naming) { _, shown in if !shown { name = "" } }
+            .alert(T("Новий плейлист"), isPresented: $naming) {
+                TextField(T("Назва"), text: $name)
+                Button(T("Скасувати"), role: .cancel) {}
+                Button(T("Створити")) {
+                    if !name.trimmingCharacters(in: .whitespaces).isEmpty { music.createPlaylist(name) }
+                }
+            }
+            .sheet(isPresented: $importing) { ImportPlaylistSheet() }
     }
 }
 
