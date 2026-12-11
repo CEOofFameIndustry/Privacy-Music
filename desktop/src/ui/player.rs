@@ -47,7 +47,6 @@ fn toggle_panel(t: Tab) { let cur = *PANEL.peek(); *PANEL.write() = if cur == So
 pub fn PlayerBar() -> Element {
     let st = PSTATE.read();
     let song = st.current().cloned();
-    let vol = SETTINGS.read().volume;
     let buffering = *BUFFERING.read() && st.playing;
     let has = song.is_some();
     let sid = song.as_ref().map(|s| s.id.clone()).unwrap_or_default();
@@ -57,7 +56,6 @@ pub fn PlayerBar() -> Element {
     // The catalogue's length, else the one the audio file states (songs from search suggestions come without one).
     let dur = song.as_ref().and_then(|s| s.duration).map(|d| d as u64 * 1000)
         .unwrap_or_else(|| playback::shared().duration_ms.load(std::sync::atomic::Ordering::Relaxed)).max(1);
-    let vol_icon = if vol <= 0.001 { "volume_off" } else if vol < 0.5 { "volume_down" } else { "volume_up" };
     // Another of the user's devices is playing (or was just controlled from here): show it with remote controls.
     let playing_here = st.playing;
     use_effect(use_reactive!(|playing_here| if playing_here && CONTROL.peek().is_some() { *CONTROL.write() = None }));
@@ -108,11 +106,7 @@ pub fn PlayerBar() -> Element {
                 button { class: if SETTINGS.read().eq_on || song.as_ref().map_or(false, |s| SETTINGS.read().eq_songs.contains_key(&s.id)) { "icon-btn on" } else { "icon-btn dimmed" }, title: tr!("Еквалайзер"),
                     onclick: move |e| { e.stop_propagation(); let v = *EQ_OPEN.peek(); *EQ_OPEN.write() = !v; *DEVICES.write() = false }, Icon { name: "tune", size: 22 } }
                 DevicesButton {}
-                button { class: "icon-btn", title: tr!("Гучність"), onclick: move |_| { let v = if SETTINGS.peek().volume > 0.0 { 0.0 } else { 0.8 }; playback::set_volume(v); SETTINGS.write().volume = v }, Icon { name: vol_icon, size: 24 } }
-                { let max = if SETTINGS.read().volume_boost { 150.0 } else { 100.0 }; let pct = (vol * 100.0).round();
-                  rsx! { input { class: if pct > 100.0 { "volume boosted" } else { "volume" }, r#type: "range", min: "0", max: "{max}", value: "{pct}", style: "--p:{vol * 10000.0 / max}%",
-                    title: tr!("Гучність {0}%", pct),
-                    oninput: move |e| if let Ok(v) = e.value().parse::<f32>() { playback::set_volume(v / 100.0); SETTINGS.write().volume = v / 100.0 } } } }
+                VolumeControl {}
             }
             if let Some(f) = FAILED.read().clone() {
                 div { class: "pb-error", onclick: move |e| e.stop_propagation(),
@@ -127,6 +121,46 @@ pub fn PlayerBar() -> Element {
             }
             DevicesPopover {}
             EqPopover {}
+        }
+    }
+}
+
+/// Volume: speaker button (mute / back to the previous level) and a slider. In a narrow window the slider doesn't fit
+/// in the bar: the button then opens it upright in a small pop-up. The wheel over either changes it in 5 % steps.
+#[component]
+fn VolumeControl() -> Element {
+    let s = SETTINGS.read();
+    let vol = s.volume;
+    let max = if s.volume_boost { 150.0 } else { 100.0 };
+    drop(s);
+    let pct = (vol * 100.0).round();
+    let icon = if vol <= 0.001 { "volume_off" } else if vol < 0.5 { "volume_down" } else { "volume_up" };
+    let mut pop = use_signal(|| false);
+    let apply = move |v: f32| { let v = v.clamp(0.0, max / 100.0); playback::set_volume(v); *SETTINGS.write() = crate::settings::get(); };
+    let wheel = move |e: WheelEvent| { let dy = e.delta().strip_units().y; if dy != 0.0 { e.prevent_default(); apply(SETTINGS.peek().volume + if dy < 0.0 { 0.05 } else { -0.05 }) } };
+    let class = if pct > 100.0 { "volume boosted" } else { "volume" };
+    let style = format!("--p:{}%", vol * 10000.0 / max);
+    let title = tr!("Гучність {0}%", pct);
+    rsx! {
+        div { class: "vol", onwheel: wheel,
+            button { class: "icon-btn vol-mute", title: if vol > 0.001 { tr!("Вимкнути звук") } else { tr!("Увімкнути звук") },
+                onclick: move |_| { playback::toggle_mute(); *SETTINGS.write() = crate::settings::get() }, Icon { name: icon, size: 24 } }
+            button { class: if *pop.read() { "icon-btn vol-pop-btn on" } else { "icon-btn vol-pop-btn" }, title: "{title}",
+                onclick: move |_| { let v = *pop.peek(); pop.set(!v) }, Icon { name: icon, size: 24 } }
+            input { class: "{class}", r#type: "range", min: "0", max: "{max}", value: "{pct}", style: "{style}", title: "{title}",
+                oninput: move |e| if let Ok(v) = e.value().parse::<f32>() { apply(v / 100.0) } }
+            if *pop.read() {
+                div { class: "vol-scrim", onclick: move |_| pop.set(false) }
+                div { class: "vol-pop",
+                    span { class: "vol-pct", "{pct}%" }
+                    div { class: "vol-v",
+                        input { class: "{class}", r#type: "range", min: "0", max: "{max}", value: "{pct}", style: "{style}", title: "{title}",
+                            oninput: move |e| if let Ok(v) = e.value().parse::<f32>() { apply(v / 100.0) } }
+                    }
+                    button { class: "icon-btn", title: if vol > 0.001 { tr!("Вимкнути звук") } else { tr!("Увімкнути звук") },
+                        onclick: move |_| { playback::toggle_mute(); *SETTINGS.write() = crate::settings::get() }, Icon { name: icon, size: 22 } }
+                }
+            }
         }
     }
 }
@@ -506,7 +540,7 @@ fn LyricsView(song: Song) -> Element {
     let lrclib = use_memo(|| SETTINGS.read().lrclib);
     let lyrics = use_resource(move || { let song = sid.clone(); let _ = lrclib.read(); async move { bg(async move { crate::lyrics::get(&song).await }).await } });
     let flow = s.lyrics_flow;
-    rsx! {
+    let consent = rsx! {
         if !s.lrclib {
             details { class: "card-note lyrics-consent", open: !s.lrclib_hint_hidden,
                 summary { {tr!("Текст у такт музиці")} }
@@ -517,25 +551,33 @@ fn LyricsView(song: Song) -> Element {
                 }
             }
         }
-        match &*lyrics.read() {
-            None => rsx! { div { class: "loading", span { class: "spinner" } } },
-            Some(Err(_)) => rsx! { div { class: "error", {tr!("Не вдалося завантажити текст")} } },
-            Some(Ok(None)) => rsx! { div { class: "dim center", {tr!("Для цієї пісні немає тексту.")} } },
-            Some(Ok(Some(l))) => rsx! {
-                if l.synced.is_some() {
-                    div { class: "lyr-tools",
-                        div { class: "seg",
-                            button { class: if !flow { "on" } else { "" }, title: tr!("Рядок, який співають, підсвічується цілком"), onclick: move |_| set(|s| s.lyrics_flow = false), {tr!("Рядками")} }
-                            button { class: if flow { "on" } else { "" }, title: tr!("Слова заповнюються кольором у міру співу, як у караоке"), onclick: move |_| set(|s| s.lyrics_flow = true), {tr!("Поступово")} }
+    };
+    // The tools row sits above the scrolling words (not over them), so no line ever shows through it.
+    rsx! {
+        div { class: "lyr-wrap",
+            match &*lyrics.read() {
+                None => rsx! { div { class: "lyr-scroll", {consent} div { class: "loading", span { class: "spinner" } } } },
+                Some(Err(_)) => rsx! { div { class: "lyr-scroll", {consent} div { class: "error", {tr!("Не вдалося завантажити текст")} } } },
+                Some(Ok(None)) => rsx! { div { class: "lyr-scroll", {consent} div { class: "dim center", {tr!("Для цієї пісні немає тексту.")} } } },
+                Some(Ok(Some(l))) => rsx! {
+                    if l.synced.is_some() {
+                        div { class: "lyr-tools",
+                            div { class: "seg",
+                                button { class: if !flow { "on" } else { "" }, title: tr!("Рядок, який співають, підсвічується цілком"), onclick: move |_| set(|s| s.lyrics_flow = false), {tr!("Рядками")} }
+                                button { class: if flow { "on" } else { "" }, title: tr!("Слова заповнюються кольором у міру співу, як у караоке"), onclick: move |_| set(|s| s.lyrics_flow = true), {tr!("Поступово")} }
+                            }
+                            LyricsOffset {}
                         }
-                        LyricsOffset {}
                     }
-                }
-                if s.lrclib && l.synced.is_none() {
-                    div { class: "dim small", {tr!("Текст у такт музиці")} " · " {tr!("Нічого не знайдено")} }
-                }
-                SyncedOrPlain { lyrics: l.clone(), flow }
-            },
+                    div { class: "lyr-scroll",
+                        {consent}
+                        if s.lrclib && l.synced.is_none() {
+                            div { class: "dim small", {tr!("Текст у такт музиці")} " · " {tr!("Нічого не знайдено")} }
+                        }
+                        SyncedOrPlain { lyrics: l.clone(), flow }
+                    }
+                },
+            }
         }
     }
 }

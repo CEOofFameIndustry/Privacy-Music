@@ -1,22 +1,27 @@
 //! Sharing a playlist so it arrives as a playlist (same formats as the phone, app/.../data/PlaylistShare.kt):
-//! - a link `https://www.youtube.com/watch_videos?video_ids=…&title=…` — a playlist in YouTube for anyone
-//!   (YouTube plays the first 50), and a playlist to save in Privacy Music (all songs);
+//! - a link `https://music.youtube.com/watch?v=<first>&pmlist=<ids>&pmtitle=<name>`: Privacy Music (phone and
+//!   computer) opens it as the whole playlist to save; YouTube Music ignores the extra fields and plays the first
+//!   song, so even without the app the link works. (The old `youtube.com/watch_videos?video_ids=…` links made YouTube
+//!   show every song as unavailable; they are still read when someone sends one.)
 //! - a file `<name>.pmplaylist.json` with titles and artists, imported without asking YouTube.
 use crate::model::Song;
 use serde_json::{json, Value};
 
 fn is_id(s: &str) -> bool { s.len() == 11 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') }
 
+/// Songs in one link at most (a longer playlist goes as a file): ~3.6 KB of text, fine for any messenger.
+pub const LINK_MAX: usize = 300;
+
 pub fn link(name: &str, songs: &[Song]) -> Option<String> {
     let mut ids: Vec<&str> = Vec::new();
-    for s in songs { if is_id(&s.id) && !ids.contains(&s.id.as_str()) { ids.push(&s.id) } }
-    if ids.is_empty() { return None }
-    Some(format!("https://www.youtube.com/watch_videos?video_ids={}&title={}", ids.join(","), urlencoding::encode(name)))
+    for s in songs { if is_id(&s.id) && !ids.contains(&s.id.as_str()) { ids.push(&s.id) } if ids.len() >= LINK_MAX { break } }
+    let first = *ids.first()?;
+    Some(format!("https://music.youtube.com/watch?v={first}&pmlist={}&pmtitle={}", ids.join(","), urlencoding::encode(name)))
 }
 
-/// (name, video ids) from a shared link anywhere in the text.
+/// (name, video ids) from a shared link anywhere in the text (new `pmlist=` links and old `watch_videos` ones).
 pub fn parse_link(text: &str) -> Option<(String, Vec<String>)> {
-    let start = text.find("watch_videos?")?;
+    let start = text.find("pmlist=").and_then(|i| text[..i].rfind("http")).or_else(|| text.find("watch_videos?"))?;
     let url = text[start..].split_whitespace().next()?;
     let query = url.split_once('?')?.1;
     let (mut name, mut ids) = (String::new(), Vec::new());
@@ -24,8 +29,8 @@ pub fn parse_link(text: &str) -> Option<(String, Vec<String>)> {
         let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
         let v = urlencoding::decode(&v.replace('+', " ")).map(|c| c.into_owned()).unwrap_or_default();
         match k {
-            "video_ids" => for id in v.split(',').map(str::trim) { if is_id(id) && !ids.iter().any(|x: &String| x == id) { ids.push(id.to_string()) } },
-            "title" => name = v.trim().chars().take(120).collect(),
+            "pmlist" | "video_ids" => for id in v.split(',').map(str::trim) { if is_id(id) && !ids.iter().any(|x: &String| x == id) { ids.push(id.to_string()) } },
+            "pmtitle" | "title" => name = v.trim().chars().take(120).collect(),
             _ => {}
         }
     }
@@ -75,9 +80,15 @@ mod tests {
     #[test]
     fn link_roundtrip() {
         let l = link("Мій мікс & друзі", &[song("dQw4w9WgXcQ"), song("file:/x.mp3"), song("9bZkp7q19f0")]).unwrap();
+        assert!(l.starts_with("https://music.youtube.com/watch?v=dQw4w9WgXcQ&"));
         let (name, ids) = parse_link(&format!("look: {l} !")).unwrap();
         assert_eq!(name, "Мій мікс & друзі");
         assert_eq!(ids, vec!["dQw4w9WgXcQ", "9bZkp7q19f0"]);
+        // Links sent by older versions still open.
+        let (name, ids) = parse_link("https://www.youtube.com/watch_videos?video_ids=dQw4w9WgXcQ,9bZkp7q19f0&title=A%20B").unwrap();
+        assert_eq!((name.as_str(), ids.len()), ("A B", 2));
+        // A plain song link is not a playlist.
+        assert!(parse_link("https://music.youtube.com/watch?v=dQw4w9WgXcQ").is_none());
     }
     #[test]
     fn file_roundtrip() {

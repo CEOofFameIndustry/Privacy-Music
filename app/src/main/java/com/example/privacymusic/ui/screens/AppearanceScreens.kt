@@ -257,6 +257,7 @@ fun SupportScreen() {
                         app.toast(T("Адресу скопійовано"))
                     } else Modifier).padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        coinLogo(d.coin)?.let { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(it), null, Modifier.padding(end = 12.dp).size(32.dp)) }
                         Text(d.coin, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text("  · " + T("мережа {0}", d.network), color = Dim, fontSize = 13.sp, modifier = Modifier.weight(1f))
                         if (d.recommended) Text(T("Рекомендовано"), Modifier.clip(RoundedCornerShape(10.dp)).background(Pal.accent).padding(horizontal = 8.dp, vertical = 2.dp),
@@ -271,6 +272,14 @@ fun SupportScreen() {
             }
         }
     }
+}
+
+/** The coin's own logo (res/drawable/ic_coin_*.xml), same drawings as on the computer (desktop/src/links.rs). */
+private fun coinLogo(coin: String): Int? = when {
+    coin.startsWith("Monero") -> com.example.privacymusic.R.drawable.ic_coin_xmr
+    coin.startsWith("Bitcoin") -> com.example.privacymusic.R.drawable.ic_coin_btc
+    coin.startsWith("Tether") -> com.example.privacymusic.R.drawable.ic_coin_usdt
+    else -> null
 }
 
 @Composable

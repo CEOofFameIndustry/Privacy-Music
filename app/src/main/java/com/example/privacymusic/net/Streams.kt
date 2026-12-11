@@ -51,10 +51,46 @@ object Streams {
 
     fun cached(videoId: String): Resolved? = resolved[videoId]?.takeIf { it.expiresAt > System.currentTimeMillis() + 60_000 }
 
-    /** Blocking; call from a background thread. */
-    fun resolve(videoId: String, metered: Boolean): Resolved {
+    /**
+     * Blocking; call from a background thread. YouTube hands out a stream address that refuses to serve (HTTP 403)
+     * now and then — about one in seven. With [verify] the address is tried first (one tiny ranged request past the
+     * first megabyte, where a bad one fails) and asked for again if refused; playback itself skips that check to
+     * start sooner, and the player's retry policy swaps a refused address mid-song instead (see Playback).
+     */
+    fun resolve(videoId: String, metered: Boolean, verify: Boolean = false): Resolved {
         cached(videoId)?.let { return it }
         init()
+        var last: Exception? = null
+        repeat(if (verify) 3 else 1) {
+            try {
+                val r = extract(videoId, metered)
+                if (!verify || usable(r)) return r.also { resolved[videoId] = it }
+                last = IOException("YouTube refused the stream (403)")
+            } catch (e: org.schabi.newpipe.extractor.exceptions.ContentNotAvailableException) { throw e
+            } catch (e: Exception) { last = e }
+        }
+        throw last ?: IOException("No audio stream for $videoId")
+    }
+
+    /** False only when YouTube refuses the address (it then refuses every later part of the file too). */
+    private fun usable(r: Resolved): Boolean {
+        val len = r.length ?: 4_000_000L
+        val at = if (len > 1_300_000) 1_200_000L else len / 2
+        val req = OkRequest.Builder().url(r.url).header("Range", "bytes=$at-${at + 1}").build()
+        return runCatching { Firewall.client.newCall(req).execute().use { it.code != 403 && it.code != 410 } }.getOrDefault(true)
+    }
+
+    /** Resolves (and checks) the songs that will play next, one at a time in the background, so they start at once. */
+    private val ahead = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "streams-ahead").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }
+    private val pending = ConcurrentHashMap.newKeySet<String>()
+    fun prefetch(videoIds: List<String>, metered: Boolean) {
+        for (id in videoIds) {
+            if (cached(id) != null || !pending.add(id)) continue
+            ahead.execute { try { runCatching { resolve(id, metered, verify = true) } } finally { pending.remove(id) } }
+        }
+    }
+
+    private fun extract(videoId: String, metered: Boolean): Resolved {
         val extractor = ServiceList.YouTube.getStreamExtractor("https://www.youtube.com/watch?v=${videoId}")
         extractor.fetchPage()
         SongInfo.remember(videoId, extractor)
@@ -69,6 +105,6 @@ object Streams {
         val expire = Regex("[?&]expire=(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()?.times(1000)
             ?: (System.currentTimeMillis() + 3 * 3600_000)
         val length = Regex("[?&]clen=(\\d+)").find(url)?.groupValues?.get(1)?.toLongOrNull()
-        return Resolved(url, pick.format?.mimeType ?: "audio/*", pick.averageBitrate, pick.itag, expire, length).also { resolved[videoId] = it }
+        return Resolved(url, pick.format?.mimeType ?: "audio/*", pick.averageBitrate, pick.itag, expire, length)
     }
 }

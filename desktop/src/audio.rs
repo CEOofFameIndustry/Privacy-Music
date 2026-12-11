@@ -428,7 +428,48 @@ pub fn output_devices() -> Vec<String> {
     out
 }
 
-type Ring = Arc<Mutex<VecDeque<f32>>>;
+/// Decoded samples on their way to the sound card: a lock-free single-producer / single-consumer ring (interleaved
+/// stereo). The sound card's callback never waits for the decoder — a wait there is heard as a crackle.
+pub struct SampleRing {
+    buf: Box<[AtomicU32]>,
+    mask: u64,
+    /// Samples written (decoder) / played (callback), counted from the start; both only grow.
+    head: AtomicU64,
+    tail: AtomicU64,
+    /// Everything before this was thrown away (a seek / another song): the callback skips to it.
+    cut: AtomicU64,
+}
+impl SampleRing {
+    fn new(capacity_pow2: usize) -> Self {
+        SampleRing { buf: (0..capacity_pow2).map(|_| AtomicU32::new(0)).collect(), mask: capacity_pow2 as u64 - 1,
+            head: AtomicU64::new(0), tail: AtomicU64::new(0), cut: AtomicU64::new(0) }
+    }
+    /// Samples still to be played (decoder side).
+    fn len(&self) -> usize {
+        let h = self.head.load(Acquire);
+        (h - self.tail.load(Acquire).max(self.cut.load(Acquire)).min(h)) as usize
+    }
+    fn is_empty(&self) -> bool { self.len() < 2 }
+    /// Drops everything not played yet (decoder side; the callback catches up at its next turn).
+    fn clear(&self) { self.cut.store(self.head.load(Relaxed), Release) }
+    /// Appends samples (decoder side). Waits while full, which the decoder's own limit (`high`) never lets happen.
+    fn push(&self, data: &[f32]) {
+        let (mut i, t0) = (0, std::time::Instant::now());
+        while i < data.len() {
+            let h = self.head.load(Relaxed);
+            let free = (self.mask + 1 - (h - self.tail.load(Acquire))) as usize;
+            let n = free.min(data.len() - i) & !1;
+            if n == 0 { if t0.elapsed() > Duration::from_secs(2) { return } std::thread::sleep(Duration::from_millis(2)); continue }
+            for k in 0..n { self.buf[((h + k as u64) & self.mask) as usize].store(data[i + k].to_bits(), Relaxed); }
+            self.head.store(h + n as u64, Release);
+            i += n;
+        }
+    }
+    #[inline] fn get(&self, at: u64) -> f32 { f32::from_bits(self.buf[(at & self.mask) as usize].load(Relaxed)) }
+}
+/// 2²⁰ samples: 2 s ahead even at 192 kHz, plus a blend's tail.
+const RING_SAMPLES: usize = 1 << 20;
+type Ring = Arc<SampleRing>;
 struct Output { _stream: cpal::Stream, name: String, rate: u32 }
 
 /// Opens the wanted device ("" = the system default; a missing device falls back to the default too).
@@ -445,12 +486,19 @@ fn open_output(want: &str, ring: &Ring, sh: &Arc<Shared>) -> Option<Output> {
     let out_rate = cfg.sample_rate().0;
     let channels = cfg.channels() as usize;
     let rate = out_rate as u64;
-    // A small fixed buffer (~21 ms) instead of the device default, which on PipeWire's ALSA plugin can be
-    // hundreds of ms that the reported delay doesn't fully show: the clock (and the lyrics) stay honest.
+    // A small fixed buffer (~43 ms) instead of the device default, which on PipeWire's ALSA plugin can be
+    // hundreds of ms that the reported delay doesn't fully show: the clock (and the lyrics) stay honest. (21 ms was
+    // too tight: a busy moment — the interface animating, yt-dlp starting — made the sound card run dry and crackle.)
     let mut stream_cfg = cfg.config();
-    if let cpal::SupportedBufferSize::Range { min, max } = cfg.buffer_size() { stream_cfg.buffer_size = cpal::BufferSize::Fixed(1024u32.clamp(*min, *max)) }
+    if let cpal::SupportedBufferSize::Range { min, max } = cfg.buffer_size() { stream_cfg.buffer_size = cpal::BufferSize::Fixed(2048u32.clamp(*min, *max)) }
     // The output callback, built twice at most (fixed small buffer first, then the device default).
-    let make = || { let (r, s) = (ring.clone(), sh.clone()); move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
+    let make = || {
+        let (r, s) = (ring.clone(), sh.clone());
+        // Sound never starts or stops with a jump (a jump is a click): it rises / falls over 6 ms on play, pause, after a
+        // seek or a new song; if the decoder is ever late, the last sample dies away instead of dropping to zero.
+        let step = 1.0 / (rate.max(1) as f32 * 0.006);
+        let (mut gain, mut held) = (0.0f32, (0.0f32, 0.0f32));
+        move |data: &mut [f32], info: &cpal::OutputCallbackInfo| {
         // The first frame written now is heard at `playback`; the last one a callback-length later.
         let ts = info.timestamp();
         let ahead = ts.playback.duration_since(&ts.callback).map(|d| d.as_micros() as u64).unwrap_or(0);
@@ -459,15 +507,30 @@ fn open_output(want: &str, ring: &Ring, sh: &Arc<Shared>) -> Option<Output> {
         let vol = s.volume();
         let paused = s.paused.load(Relaxed);
         let mono = s.mono.load(Relaxed);
-        let mut q = r.lock();
         let mut eq = s.eq.lock();
+        let mut t = r.tail.load(Relaxed);
+        let cut = r.cut.load(Acquire);
+        // A seek / another song: skip what was thrown away, count the clock from the new start, fade the new sound in.
+        if t < cut { t = cut; s.frames.store(0, Relaxed); gain = 0.0 }
+        let h = r.head.load(Acquire);
+        let g = vol * vol;
         let mut frames = 0u64;
         for frame in data.chunks_mut(channels) {
-            let (mut l, mut rr) = if paused || q.len() < 2 { (0.0, 0.0) } else { frames += 1; let (l, r) = (q.pop_front().unwrap(), q.pop_front().unwrap()); eq.process(l, r) };
+            let (mut l, mut rr);
+            if paused && gain <= 0.0 {
+                (l, rr) = (0.0, 0.0); held = (0.0, 0.0);
+            } else if h - t >= 2 {
+                let (a, b) = eq.process(r.get(t), r.get(t + 1));
+                t += 2; frames += 1;
+                gain = if paused { (gain - step).max(0.0) } else { (gain + step).min(1.0) };
+                (l, rr) = (a * gain, b * gain); held = (l, rr);
+            } else {
+                held = (held.0 * 0.96, held.1 * 0.96); (l, rr) = held; gain = 0.0;
+            }
             if mono { let m = (l + rr) * 0.5; l = m; rr = m; }
-            let g = vol * vol;
             for (c, x) in frame.iter_mut().enumerate() { *x = soft_clip((if c % 2 == 0 { l } else { rr }) * g); }
         }
+        r.tail.store(t, Release);
         s.frames.fetch_add(frames, Relaxed);
     } };
     // Unplugged headphones / a removed USB card end the stream with an error: reopen on whatever is default now.
@@ -497,7 +560,7 @@ fn output_changed(cur: &Option<Output>, sh: &Shared) -> bool {
 }
 
 fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
-    let ring: Ring = Arc::new(Mutex::new(VecDeque::with_capacity(48_000 * 4)));
+    let ring: Ring = Arc::new(SampleRing::new(RING_SAMPLES));
     let mut output = open_output(&crate::settings::get().audio_device, &ring, &sh);
     let mut out_rate = output.as_ref().map_or(48_000, |o| o.rate);
     let mut checked = std::time::Instant::now();
@@ -534,7 +597,7 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
                         out_rate = o.rate; sh.rate.store(out_rate, Relaxed);
                         let pos = sh.position_ms();
                         if let Some(t) = track.as_mut() {
-                            ring.lock().clear(); fade = None; marker = None; pushed = 0;
+                            ring.clear(); fade = None; marker = None; pushed = 0;
                             let at = t.seek(pos);
                             sh.base_ms.store(at, Relaxed); sh.frames.store(0, Relaxed); finished = false; cur_base = at; dec_frames = 0;
                         }
@@ -555,14 +618,14 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
                 let _ = events.send(Event::Advanced);
             }
         }
-        let busy = track.is_some() && !finished && ring.lock().len() < high;
+        let busy = track.is_some() && !finished && ring.len() < high;
         let cmd = if busy { rx.try_recv().ok() } else { rx.recv_timeout(Duration::from_millis(30)).ok() };
         if let Some(cmd) = cmd {
             match cmd {
                 Cmd::Load(src, start_ms) => {
                     timing(match &src { Source::File(_) => "load: local file", Source::Remote { .. } => "load: resolved stream", Source::YtDlp { .. } => "load: yt-dlp" });
                     first_sound = true;
-                    track = None; ring.lock().clear(); finished = false; fade = None; preload = None; marker = None; pushed = 0;
+                    track = None; ring.clear(); finished = false; fade = None; preload = None; marker = None; pushed = 0;
                     sh.frames.store(0, Relaxed); sh.base_ms.store(0, Relaxed); sh.loaded.store(false, Relaxed);
                     sh.buffering.store(true, Relaxed);
                     match open(src) {
@@ -582,7 +645,7 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
                     if marker.is_some() && fade.is_none() && track.is_some() {
                         // the decoder already finished the blend into the next song, but the old one is still shown:
                         // that one is gone from here, so playback loads it again.
-                        ring.lock().clear(); marker = None; pushed = 0; track = None; preload = None; sh.loaded.store(false, Relaxed);
+                        ring.clear(); marker = None; pushed = 0; track = None; preload = None; sh.loaded.store(false, Relaxed);
                         let _ = events.send(Event::Reload(ms));
                     } else {
                         if marker.is_none() {
@@ -590,13 +653,13 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
                             if let Some(f) = fade.take() { sh.duration_ms.store(f.next.len_ms.unwrap_or(0), Relaxed); track = Some(f.next); }
                         }
                         if let Some(t) = track.as_mut() {
-                            ring.lock().clear(); fade = None; marker = None; pushed = 0;
+                            ring.clear(); fade = None; marker = None; pushed = 0;
                             let at = t.seek(ms);
                             sh.base_ms.store(at, Relaxed); sh.frames.store(0, Relaxed); finished = false; cur_base = at; dec_frames = 0;
                         }
                     }
                 },
-                Cmd::Stop => { track = None; ring.lock().clear(); fade = None; preload = None; marker = None; pushed = 0; sh.loaded.store(false, Relaxed); sh.frames.store(0, Relaxed); sh.base_ms.store(0, Relaxed) }
+                Cmd::Stop => { track = None; ring.clear(); fade = None; preload = None; marker = None; pushed = 0; sh.loaded.store(false, Relaxed); sh.frames.store(0, Relaxed); sh.base_ms.store(0, Relaxed) }
                 Cmd::Preload { src, end_ms, fade_ms } => if fade.is_none() { timing(&format!("preload, fade {fade_ms} ms")); preload = Some((Next::open(src), end_ms, fade_ms)) },
                 Cmd::ClearPreload => if fade.is_none() { preload = None },
                 Cmd::Device => checked = std::time::Instant::now() - Duration::from_secs(10),
@@ -605,10 +668,10 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
         }
         if track.is_none() { continue }
         if finished {
-            if ring.lock().is_empty() { track = None; sh.loaded.store(false, Relaxed); let _ = events.send(Event::Ended); }
+            if ring.is_empty() { track = None; sh.loaded.store(false, Relaxed); let _ = events.send(Event::Ended); }
             continue;
         }
-        if ring.lock().len() >= high { sh.buffering.store(false, Relaxed); continue }
+        if ring.len() >= high { sh.buffering.store(false, Relaxed); continue }
         // Time to start blending into the preloaded song?
         let cur_ms = cur_base + dec_frames * 1000 / fpms;
         if fade.is_none() {
@@ -663,18 +726,16 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
                     None => pcm,
                 };
                 pushed += (out.len() / 2) as u64;
-                let mut q = ring.lock();
-                q.extend(out);
-                if first_sound && !q.is_empty() { first_sound = false; timing("first sound queued") }
-                if q.len() > out_rate as usize / 2 { sh.buffering.store(false, Relaxed) }
-                drop(q);
+                ring.push(&out);
+                if first_sound && !out.is_empty() { first_sound = false; timing("first sound queued") }
+                if ring.len() > out_rate as usize / 2 { sh.buffering.store(false, Relaxed) }
                 fade.as_ref().map_or(false, |f| f.done >= f.len)
             }
             Ok(None) => true,
             Err(e) => {
                 if fade.is_none() && preload.is_none() {
                     finished = true;
-                    if ring.lock().is_empty() { let _ = events.send(Event::Error(e.to_string())); track = None; }
+                    if ring.is_empty() { let _ = events.send(Event::Error(e.to_string())); track = None; }
                     continue;
                 }
                 true
@@ -692,7 +753,7 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
             Some(f) => {
                 let rest: Vec<f32> = f.buf.into_iter().collect();
                 pushed += (rest.len() / 2) as u64;
-                ring.lock().extend(rest);
+                ring.push(&rest);
                 sh.duration_ms.store(f.next.len_ms.unwrap_or(0), Relaxed);
                 track = Some(f.next); cur_base = 0; dec_frames = f.next_dec; finished = f.next_eof && f.next_dec == 0;
             }
@@ -793,6 +854,22 @@ pub fn decode_test(src: Source, seconds: f64) -> anyhow::Result<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ring_keeps_order_and_clears() {
+        let r = SampleRing::new(8);
+        r.push(&[1.0, 2.0, 3.0, 4.0]);
+        assert_eq!(r.len(), 4);
+        assert_eq!((r.get(0), r.get(3)), (1.0, 4.0));
+        r.tail.store(2, Relaxed); // the callback played one frame
+        r.push(&[5.0, 6.0, 7.0, 8.0, 9.0, 10.0]); // wraps around
+        assert_eq!(r.len(), 8);
+        assert_eq!((r.get(8), r.get(9)), (9.0, 10.0));
+        r.clear();
+        assert!(r.is_empty());
+        r.tail.store(10, Relaxed);
+        r.push(&[11.0, 12.0]);
+        assert_eq!((r.len(), r.get(10)), (2, 11.0));
+    }
     #[test]
     fn soft_clip_keeps_normal_levels_and_caps_peaks() {
         assert_eq!(soft_clip(0.5), 0.5);

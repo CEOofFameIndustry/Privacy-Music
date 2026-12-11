@@ -74,10 +74,11 @@ This first version plays your own music files (added from the Files app) and res
 * A library on your device: likes, playlists (sorting, search inside a playlist, custom covers), offline downloads.
 * Listening stats as year-in-review cards (minutes, your #1 song and artist, top 5, your kind of listener, discoveries), also as a full-screen story.
 * Home recommendations computed on your device, with “Pick again” for fresh picks.
-* Share a playlist as a link (opens as a playlist in Privacy Music and in YouTube) or as a playlist file.
+* Share a playlist as a link (opens as the whole playlist in Privacy Music; without the app it opens the first song in YouTube Music) or as a playlist file.
 * “About” for a song: views, likes, date, description and comments.
 * Lyrics, including time-synced lyrics (LRCLIB, opt-in).
-* Crossfade, gapless albums, a 10-band equalizer (on the phone too) with your own presets and per-song settings, choice of audio output.
+* Crossfade (on the phone too), gapless albums, a 10-band equalizer (on the phone too) with your own presets and per-song settings, choice of audio output.
+* Backups of the whole library to one file (plain by default, encrypted with a recovery key if you choose), opened by the phone and the computer.
 * Import from Telegram (covers are found automatically), Spotify links, CSV/Excel and YouTube Music.
 * Devices nearby: phone ↔ computer over your local network with end-to-end encryption — remote control, hand-off, and sync of likes, playlists, saved albums, statistics and equalizer presets, each in the direction you choose (phone → computer, both ways, computer → phone, or off).
 * Interface in 11 languages.

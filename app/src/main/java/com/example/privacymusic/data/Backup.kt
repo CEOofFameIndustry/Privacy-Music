@@ -22,12 +22,18 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * End-to-end encrypted backups. The file is encrypted on the phone with AES-256-GCM before it is handed to any
- * cloud app, so Google Drive / Proton Drive only ever store ciphertext. The 256-bit recovery key is shown to the
- * user to keep separately; without it the backup cannot be opened by anyone (including us).
+ * Backups. By default a plain file ("PMBACKUP0" + gzip'd JSON) that any of the user's devices opens without a key.
+ * With Settings.backupEncrypt it is encrypted on the phone (AES-256-GCM, "PMBACKUP1") before it is handed to any
+ * cloud app, so Google Drive / Proton Drive only ever store ciphertext; the 256-bit recovery key is shown to the
+ * user to keep separately, and without it the backup cannot be opened by anyone (including us).
+ * The computer app reads and writes both (desktop/src/backup.rs).
  */
 object Backup {
     private val MAGIC = "PMBACKUP1".toByteArray()
+    private val PLAIN = "PMBACKUP0".toByteArray()
+
+    /** True when the file needs the recovery key. */
+    fun isEncrypted(bytes: ByteArray) = bytes.size >= MAGIC.size && bytes.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)
     private const val WRAP_ALIAS = "privacymusic_backup_wrap"
     private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // 32 symbols, no 0/O/1/I confusion
 
@@ -47,38 +53,46 @@ object Backup {
     fun isConfirmed(context: Context) = prefs(context).getBoolean("confirmed", false)
     fun lastBackup(context: Context) = prefs(context).getLong("last", 0L)
 
-    /** Builds the encrypted backup file in the app's private cache, ready to be shared / saved. */
-    fun create(context: Context): File {
-        val raw = prefs(context).getString("key", null)?.let(::unwrap) ?: throw IOException(T("Спочатку створіть ключ відновлення"))
+    /** Builds the backup file (encrypted if chosen) in the app's private cache, ready to be shared / saved. */
+    fun create(context: Context, encrypt: Boolean = Settings.backupEncrypt.value): File {
+        val raw = if (!encrypt) null else prefs(context).getString("key", null)?.let(::unwrap) ?: throw IOException(T("Спочатку створіть ключ відновлення"))
         val queue = File(context.filesDir, "queue.json").takeIf { it.exists() }?.readText()
         val payload = JSONObject().put("format", 1).put("created", System.currentTimeMillis())
             .put("library", Library.dump()).put("settings", Settings.dump()).put("queue", queue)
             .put("covers", Covers.dump())
             .put("background", Covers.bytesOf(File(context.filesDir, "theme/background.jpg")))
         val plain = ByteArrayOutputStream().also { o -> GZIPOutputStream(o).use { it.write(payload.toString().toByteArray()) } }.toByteArray()
+        val dir = File(context.cacheDir, "backup").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd_HHmm", java.util.Locale.ROOT).format(java.util.Date())
+        if (raw == null) return File(dir, "privacymusic-${stamp}.pmbackup").apply { writeBytes(PLAIN + plain) }
+            .also { prefs(context).edit().putLong("last", System.currentTimeMillis()).apply() }
         val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(raw, "AES"), GCMParameterSpec(128, nonce))
         cipher.updateAAD(MAGIC)
         val sealed = cipher.doFinal(plain)
-        val dir = File(context.cacheDir, "backup").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd_HHmm", java.util.Locale.ROOT).format(java.util.Date())
         return File(dir, "privacymusic-${stamp}.pmbackup").apply { writeBytes(MAGIC + nonce + sealed) }
             .also { prefs(context).edit().putLong("last", System.currentTimeMillis()).apply() }
     }
 
-    /** Decrypts and applies a backup. Throws with a user-readable message on a wrong key or a damaged file. */
+    /** Applies a backup (decrypting it first if it is encrypted). Throws with a user-readable message on a wrong key or a damaged file. */
     fun restore(context: Context, bytes: ByteArray, keyText: String) {
-        if (bytes.size < MAGIC.size + 12 + 16 || !bytes.copyOfRange(0, MAGIC.size).contentEquals(MAGIC)) throw IOException(T("Це не файл резервної копії Privacy Music"))
-        val raw = parse(keyText)
-        val nonce = bytes.copyOfRange(MAGIC.size, MAGIC.size + 12)
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(raw, "AES"), GCMParameterSpec(128, nonce))
-        cipher.updateAAD(MAGIC)
-        val plain = try { cipher.doFinal(bytes, MAGIC.size + 12, bytes.size - MAGIC.size - 12) } catch (_: AEADBadTagException) {
-            throw IOException(T("Неправильний ключ відновлення або файл пошкоджено"))
+        val isPlain = bytes.size > PLAIN.size && bytes.copyOfRange(0, PLAIN.size).contentEquals(PLAIN)
+        if (!isPlain && (bytes.size < MAGIC.size + 12 + 16 || !isEncrypted(bytes))) throw IOException(T("Це не файл резервної копії Privacy Music"))
+        var raw: ByteArray? = null
+        val plain = if (isPlain) bytes.copyOfRange(PLAIN.size, bytes.size) else {
+            raw = parse(keyText)
+            val nonce = bytes.copyOfRange(MAGIC.size, MAGIC.size + 12)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(raw, "AES"), GCMParameterSpec(128, nonce))
+            cipher.updateAAD(MAGIC)
+            try { cipher.doFinal(bytes, MAGIC.size + 12, bytes.size - MAGIC.size - 12) } catch (_: AEADBadTagException) {
+                throw IOException(T("Неправильний ключ відновлення або файл пошкоджено"))
+            }
         }
-        val json = JSONObject(GZIPInputStream(plain.inputStream()).use { String(it.readBytes()) })
+        val json = try { JSONObject(GZIPInputStream(plain.inputStream()).use { String(it.readBytes()) }) } catch (e: Exception) {
+            throw IOException(T("Файл резервної копії пошкоджено"))
+        }
         Library.restore(json.getJSONObject("library"))
         Covers.restore(context, json.optJSONObject("covers"))
         json.optString("background").takeUnless { it.isEmpty() || it == "null" }?.let {
@@ -88,7 +102,7 @@ object Backup {
         val queue = json.optString("queue").takeUnless { it.isEmpty() || it == "null" }
         val qf = File(context.filesDir, "queue.json"); if (queue != null) qf.writeText(queue) else qf.delete()
         // Remember the key that worked so the next backup uses it.
-        prefs(context).edit().putString("key", wrap(raw)).putBoolean("confirmed", true).apply()
+        raw?.let { prefs(context).edit().putString("key", wrap(it)).putBoolean("confirmed", true).apply() }
     }
 
     // ---------- key text format: 52 Base32 symbols in groups of 4 ----------

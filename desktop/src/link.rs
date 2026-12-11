@@ -31,6 +31,10 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 pub const TCP_PORT: u16 = 47719;
 pub const UDP_PORT: u16 = 47720;
+/// The phone asks "who is here?" on this port (needed where the router drops broadcasts from the computer, or while
+/// the phone's Wi‑Fi filters them): the answer is the same beacon, sent straight back to the phone.
+pub const PROBE_PORT: u16 = 47721;
+const PROBE: &[u8] = b"PMPROBE1";
 const MAX_FRAME: usize = 32 << 20;
 const PROTO: &[u8] = b"PMLINK1";
 
@@ -218,6 +222,7 @@ pub fn apply() {
     VIEW.send_modify(|v| { v.running = true; v.error = None });
     if let Some(t) = spawn(async { if let Err(e) = serve().await { VIEW.send_modify(|v| { v.running = false; v.error = Some(e.to_string()) }) } }) { tasks.push(t) }
     if let Some(t) = spawn(beacon()) { tasks.push(t) }
+    if let Some(t) = spawn(answer_probes()) { tasks.push(t) }
     drop(tasks);
     publish();
 }
@@ -228,10 +233,43 @@ async fn serve() -> Result<()> {
     loop {
         let (stream, addr) = listener.accept().await?;
         // Only the local network (private / link-local addresses) may connect.
-        let local = match addr.ip() { std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_link_local() || ip.is_loopback(), std::net::IpAddr::V6(ip) => ip.is_loopback() || (ip.segments()[0] & 0xffc0) == 0xfe80 || (ip.segments()[0] & 0xfe00) == 0xfc00 };
-        if !local { continue }
+        if !is_local(addr.ip()) { continue }
         let _ = stream.set_nodelay(true);
         tokio::spawn(async move { let _ = session(stream).await; });
+    }
+}
+
+fn is_local(ip: std::net::IpAddr) -> bool {
+    match ip { std::net::IpAddr::V4(ip) => ip.is_private() || ip.is_link_local() || ip.is_loopback(), std::net::IpAddr::V6(ip) => ip.is_loopback() || (ip.segments()[0] & 0xffc0) == 0xfe80 || (ip.segments()[0] & 0xfe00) == 0xfc00 }
+}
+
+/// One beacon: a fresh nonce, a tag per paired phone, and — while a phone may pair — this computer's name.
+fn beacon_msg() -> String {
+    let n: [u8; 16] = rand::random();
+    let tags: Vec<String> = peers().iter().filter_map(|p| {
+        let key = beacon_key(&B64.decode(&p.spk).ok()?)?;
+        let mut m = <Hmac<Sha256> as Mac>::new_from_slice(&key).ok()?; m.update(&n);
+        Some(hex::encode(&m.finalize().into_bytes()[..8]))
+    }).collect();
+    let mut msg = json!({"pm": 1, "p": TCP_PORT, "n": hex::encode(n), "t": tags});
+    if pairable() { msg["pair"] = json!({"name": device_name(), "id": my_id()}) }
+    msg.to_string()
+}
+
+/// Answers a phone's "who is here?" with a beacon sent back to it alone. Only from the local network, and at most
+/// twice a second per address (the answer is a little bigger than the question).
+async fn answer_probes() {
+    let Ok(sock) = tokio::net::UdpSocket::bind(("0.0.0.0", PROBE_PORT)).await else { return };
+    let mut buf = [0u8; 64];
+    let mut last: HashMap<std::net::IpAddr, std::time::Instant> = HashMap::new();
+    loop {
+        let Ok((n, from)) = sock.recv_from(&mut buf).await else { tokio::time::sleep(Duration::from_millis(100)).await; continue };
+        if &buf[..n] != PROBE || !is_local(from.ip()) { continue }
+        let now = std::time::Instant::now();
+        if last.get(&from.ip()).is_some_and(|t| now.duration_since(*t) < Duration::from_millis(500)) { continue }
+        if last.len() > 256 { last.retain(|_, t| now.duration_since(*t) < Duration::from_secs(5)) }
+        last.insert(from.ip(), now);
+        let _ = sock.send_to(beacon_msg().as_bytes(), from).await;
     }
 }
 
@@ -239,15 +277,7 @@ async fn beacon() {
     let Ok(sock) = tokio::net::UdpSocket::bind(("0.0.0.0", 0)).await else { return };
     let _ = sock.set_broadcast(true);
     loop {
-        let n: [u8; 16] = rand::random();
-        let tags: Vec<String> = peers().iter().filter_map(|p| {
-            let key = beacon_key(&B64.decode(&p.spk).ok()?)?;
-            let mut m = <Hmac<Sha256> as Mac>::new_from_slice(&key).ok()?; m.update(&n);
-            Some(hex::encode(&m.finalize().into_bytes()[..8]))
-        }).collect();
-        let mut msg = json!({"pm": 1, "p": TCP_PORT, "n": hex::encode(n), "t": tags});
-        if pairable() { msg["pair"] = json!({"name": device_name(), "id": my_id()}) }
-        let bytes = msg.to_string();
+        let bytes = beacon_msg();
         let _ = sock.send_to(bytes.as_bytes(), ("255.255.255.255", UDP_PORT)).await;
         // Some routers drop 255.255.255.255 but pass the network's own broadcast address (e.g. 192.168.1.255).
         if let Some(std::net::IpAddr::V4(ip)) = local_address().and_then(|a| a.parse().ok()) {

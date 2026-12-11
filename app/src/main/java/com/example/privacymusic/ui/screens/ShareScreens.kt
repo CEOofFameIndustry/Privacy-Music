@@ -45,8 +45,8 @@ fun SharePlaylistSheet(p: SharedPlaylist, onDismiss: () -> Unit) {
             if (p.songs.size > online) Text(T("Файли з цього телефона не передаються — лише пісні з YouTube Music."), Modifier.padding(top = 4.dp), color = Dim, fontSize = 12.sp)
             Spacer(Modifier.height(10.dp))
             ShareOption(Icons.Rounded.Link, T("Посилання"),
-                T("Відкривається як плейлист у Privacy Music на телефоні й комп'ютері, а також у YouTube") +
-                    if (online > 50) " " + T("(у YouTube — перші 50 пісень)") else "", enabled = link != null) {
+                T("Відкривається як плейлист у Privacy Music на телефоні й комп'ютері. Без Privacy Music посилання відкриє першу пісню в YouTube Music.") +
+                    if (online > PlaylistShare.LINK_MAX) " " + T("У посиланні — перші {0} пісень; усі пісні — у файлі плейлиста.", PlaylistShare.LINK_MAX) else "", enabled = link != null) {
                 shareText(context, link!!); onDismiss()
             }
             ShareOption(Icons.Rounded.ContentCopy, T("Скопіювати посилання"), null, enabled = link != null) {

@@ -1,11 +1,13 @@
 // The audio thread supplies clock samples. All drawing and scrolling share the web view's frame clock.
 (() => {
-    let root, scroller, lines = [], active = -1, points = [], words = [], cursor = 0;
+    let root, scroller, lines = [], active = -1, points = [], words = [];
     let base = 0, sampledAt = 0, playing = false, lastSample = null;
     let frameId = 0, glide, manualUntil = 0, centerPending = false, aimed = -1;
-    // Timing (ms). A scroll starts GLIDE before its line so it lands as the line begins (never late);
-    // a line lights LEAD early because the eye needs a moment to catch up.
-    const GLIDE = 420, LEAD = 60;
+    // Timing (ms). A scroll starts GLIDE before its line so it lands as the line begins (never late).
+    // A whole line lights LEAD_LINE early: its fade-in takes a moment, and the eye needs one to catch up — lit
+    // exactly on the stamp it reads as late. In karaoke mode the line comes up LEAD_FLOW early and the words
+    // fill on time (FILL_LEAD only covers the frame that draws them).
+    const GLIDE = 420, LEAD_LINE = 260, LEAD_FLOW = 140, FILL_LEAD = 35;
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
     function upperBound(items, time, timestamp) {
@@ -27,18 +29,14 @@
         // A quick close/reopen can reuse the same DOM during the exit transition.
         if (root?.isConnected) {
             for (const line of lines) line.el.classList.remove('active', 'past');
-            for (const {el} of words) {
-                el.classList.remove('sung', 'partial');
-                el.style.removeProperty('--p');
-            }
+            clearWords();
         }
         root = nextRoot;
-        scroller = root?.closest('.full-body, .sp-body');
+        scroller = root?.closest('.lyr-scroll, .full-body, .sp-body');
         lines = root ? Array.from(root.querySelectorAll('.lyr-line'), el => ({el, time: Number(el.dataset.time)})) : [];
         active = -1;
         words = [];
         points = [];
-        cursor = 0;
         manualUntil = 0;
         centerPending = true;
         aimed = -1;
@@ -87,27 +85,41 @@
         if (reducedMotion.matches || Math.abs(to - from) < 2 || ms <= 0) scroller.scrollTop = to;
         else glide = {from, to, start: now, ms};
     }
+    function clearWords() {
+        for (const w of words) {
+            w.el.classList.remove('sung', 'partial');
+            w.el.style.removeProperty('--p');
+        }
+    }
     function activate(index) {
         if (active >= 0) {
             lines[active].el.classList.remove('active');
-            for (const {el} of words) {
-                el.classList.remove('sung', 'partial');
-                el.style.removeProperty('--p');
-            }
+            clearWords();
         }
         for (let i = Math.max(0, Math.min(index, active)); i < Math.max(index, active); i++) {
             lines[i].el.classList.toggle('past', i < index);
         }
         active = index;
-        cursor = 0;
+        words = [];
         if (index < 0) { glide = null; return; }
         const el = lines[index].el;
         el.classList.remove('past');
         el.classList.add('active');
-        words = Array.from(el.querySelectorAll('.w'), el => ({el, start: +el.dataset.a, end: +el.dataset.b}));
+        words = Array.from(el.querySelectorAll('.w'), el => ({el, start: +el.dataset.a, end: +el.dataset.b, p: null}));
         points = JSON.parse(el.dataset.points);
         // Going backwards (a seek) or jumping far ahead: recenter now instead of waiting for the early glide.
         if (index < aimed || index > aimed + 1) centerPending = true;
+    }
+    /** One word's fill, 0–1. Every word of the line is drawn with the same soft-edged gradient, so a word that
+     *  completes never swaps its look (no flash) and the edge glides on into the next word. */
+    function setWord(w, fraction) {
+        const q = fraction <= 0 ? -1 : fraction >= 1 ? 2 : Math.round(fraction * 400) / 400;
+        if (w.p === q) return;
+        const was = w.p;
+        w.p = q;
+        w.el.style.setProperty('--p', (q < 0 ? -14 : q > 1 ? 114 : q * 100).toFixed(1) + '%');
+        if ((was === 2) !== (q === 2)) w.el.classList.toggle('sung', q === 2);
+        if ((was !== null && was >= 0 && was <= 1) !== (q >= 0 && q <= 1)) w.el.classList.toggle('partial', q >= 0 && q <= 1);
     }
     function fill(time) {
         const next = upperBound(points, time, pointTime);
@@ -117,37 +129,24 @@
             chars = offset;
             if (next < points.length) {
                 const [end, target] = points[next];
-                chars += (target - offset) * (time - t) / (end - t);
+                chars += (target - offset) * (time - t) / Math.max(1, end - t);
             }
         }
-        while (cursor && words[cursor - 1].end > chars) {
-            if (cursor < words.length) words[cursor].el.classList.remove('partial');
-            words[--cursor].el.classList.remove('sung');
-        }
-        while (cursor < words.length && words[cursor].end <= chars) {
-            const el = words[cursor++].el;
-            el.classList.remove('partial');
-            el.classList.add('sung');
-        }
-        const word = words[cursor];
-        if (word) {
-            const fraction = Math.max(0, (chars - word.start) / (word.end - word.start));
-            word.el.classList.toggle('partial', fraction > 0);
-            if (fraction > 0) word.el.style.setProperty('--p', (fraction * 100).toFixed(1) + '%');
-        }
+        for (const w of words) setWord(w, (chars - w.start) / Math.max(0.5, w.end - w.start));
     }
     function draw(now) {
         frameId = 0;
         if (!root?.isConnected) { bind(null); return; }
         if (document.hidden) return;
         const time = base + (playing ? Math.max(0, now - sampledAt) : 0);
-        const shown = time + LEAD;
+        const flow = root.classList.contains('flow');
+        const shown = time + (flow ? LEAD_FLOW : LEAD_LINE);
         let index = active;
         if (shown < (lines[index]?.time ?? -Infinity) || shown >= (lines[index + 1]?.time ?? Infinity)) {
             index = upperBound(lines, shown, lineTime) - 1;
         }
         if (index !== active) activate(index);
-        if (active >= 0 && root.classList.contains('flow')) fill(time + LEAD / 2);
+        if (active >= 0 && flow) fill(time + FILL_LEAD);
         if (now >= manualUntil && lines.length) {
             if (centerPending) {
                 // After a seek, a resize or the user's own scrolling: go straight to the current line.

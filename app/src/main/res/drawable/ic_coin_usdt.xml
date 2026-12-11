@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Tether logo (Support page) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="32dp" android:height="32dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#26A17B" android:pathData="M0,12a12,12 0 1,0 24,0a12,12 0 1,0 -24,0z" />
+    <path android:fillColor="#fff" android:pathData="M6.4 5.9h11.2v2.75h-4.2v1.62c2.62.14 4.55.66 4.55 1.28s-1.93 1.14-4.55 1.28v5.67h-2.8v-5.67c-2.62-.14-4.55-.66-4.55-1.28s1.93-1.14 4.55-1.28V8.65H6.4zm4.2 4.95c-1.9.12-3.25.43-3.25.67 0 .3 2.08.68 4.65.68s4.65-.38 4.65-.68c0-.24-1.35-.55-3.25-.67v1.5a24 24 0 0 1-2.8 0z" />
+</vector>

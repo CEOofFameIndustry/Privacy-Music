@@ -168,6 +168,13 @@ fun SettingsScreen() {
             item { Toggle(Icons.Rounded.PlayCircle, T("Грати після закриття застосунку"), T("Вимкнено: коли ви змахуєте застосунок зі списку недавніх, музика зупиняється"), Settings.playAfterClose) }
             item { Toggle(Icons.Rounded.GraphicEq, T("Пропускати тишу"), null, Settings.skipSilence) { Playback.setSkipSilence(it) } }
             item {
+                val secs = Settings.crossfade.value
+                SettingRow(Icons.Rounded.Tune, T("Плавний перехід між піснями"), if (secs <= 0) T("Вимкнено") else T("{0} с", secs), { dialog = "crossfade" })
+            }
+            if (Settings.crossfade.value > 0) item {
+                Toggle(Icons.Rounded.Album, T("Альбоми без переходу"), T("Пісні одного альбому йдуть одна за одною без накладання, як задумав виконавець. Вимкніть, щоб плавний перехід був і в альбомах (наприклад, у збірках і саундтреках)"), Settings.albumGapless)
+            }
+            item {
                 val eq by com.example.privacymusic.playback.Eq.state.collectAsState()
                 SettingRow(Icons.Rounded.Equalizer, T("Еквалайзер"), if (eq.on) T("Увімкнено") else T("Вимкнено"), { dialog = "eq" })
             }
@@ -197,7 +204,7 @@ fun SettingsScreen() {
             item { SettingRow(Icons.Rounded.Insights, T("Відкрити статистику"), null, { app.nav.navigate("stats") }) }
             item { GroupEnd() }
             item { SectionTitle(T("Резервні копії")) }
-            item { SettingRow(Icons.Rounded.CloudUpload, T("Зашифрована резервна копія"), T("Google Drive, Proton Drive або файл • ключ зберігаєте ви"), { app.nav.navigate("backup") }) }
+            item { SettingRow(Icons.Rounded.CloudUpload, T("Резервна копія"), if (Settings.backupEncrypt.value) T("Google Drive, Proton Drive або файл • ключ зберігаєте ви") else T("Google Drive, Proton Drive або файл • шифрування — за бажанням"), { app.nav.navigate("backup") }) }
             item { GroupEnd() }
             item { SectionTitle(T("Сховище")) }
             item { SettingRow(Icons.Rounded.Storage, T("Кеш аудіо"), T("{0} МБ • зміни застосуються після перезапуску", cacheMb), { dialog = "cache" }) }
@@ -226,6 +233,8 @@ fun SettingsScreen() {
             { Settings.uiLanguage.set(it) }, { dialog = null })
 
         "eq" -> EqualizerSheet(com.example.privacymusic.playback.Playback.current.collectAsState().value) { dialog = null }
+        "crossfade" -> ChoiceDialog(T("Плавний перехід між піснями"), listOf(0, 2, 4, 6, 8, 10, 12).map { it to (if (it == 0) T("Вимкнено") else T("{0} с", it)) },
+            Settings.crossfade.value, { Settings.crossfade.set(it) }, { dialog = null })
         "quality" -> ChoiceDialog(T("Якість звуку"), AudioQuality.entries.map { it.name to it.label }, quality, { Settings.quality.set(it) }, { dialog = null })
         "hl" -> ChoiceDialog(T("Мова вмісту YouTube"), languages, hl, { Settings.language.set(it); YouTubeMusic.resetSession() }, { dialog = null })
         "gl" -> ChoiceDialog(T("Регіон вмісту"), regions, gl, { Settings.region.set(it); YouTubeMusic.resetSession() }, { dialog = null })
@@ -319,7 +328,7 @@ fun PrivacyScreen() {
                     add(T("Звітів про відтворення (playback, watchtime, qoe, ptracking). Тому прослуховування не потрапляють в історію Google."))
                     add(T("Вашої медіатеки, лайків, плейлистів, історії й статистики: вони лише в базі на цьому пристрої."))
                     add(T("Аналітики та звітів про збої: у застосунку немає SDK Google, Firebase чи Play Services (збірка падає, якщо такий з'являється)."))
-                    add(T("Резервних копій: вони зашифровані вашим ключем і потрапляють лише туди, куди ви самі їх відправите."))
+                    add(T("Резервних копій: вони потрапляють лише туди, куди ви самі їх відправите (і за бажанням шифруються вашим ключем)."))
                 })
                 Spacer(Modifier.height(14.dp))
                 PrivacyBlock(T("Інші сервіси"), Icons.Rounded.Public, buildList {

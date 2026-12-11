@@ -39,6 +39,9 @@ import javax.crypto.spec.SecretKeySpec
 object LinkProtocol {
     const val TCP_PORT = 47719
     const val UDP_PORT = 47720
+    /** The computer answers "who is here?" (PROBE) on this port with a beacon sent straight back (desktop link.rs). */
+    const val PROBE_PORT = 47721
+    val PROBE = "PMPROBE1".toByteArray()
     private const val MAX_FRAME = 32 shl 20
     private val PROTO = "PMLINK1".toByteArray()
     private val rng = SecureRandom()

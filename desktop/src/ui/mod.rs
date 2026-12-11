@@ -18,7 +18,11 @@ static RT: OnceCell<tokio::runtime::Handle> = OnceCell::new();
 pub fn set_runtime(h: tokio::runtime::Handle) { let _ = RT.set(h); }
 /// Runs a future on the app's background runtime (network, files) and awaits it from the UI.
 pub async fn bg<T: Send + 'static>(f: impl std::future::Future<Output = T> + Send + 'static) -> T {
-    RT.get().expect("runtime").spawn(f).await.expect("background task")
+    match RT.get().expect("runtime").spawn(f).await {
+        Ok(v) => v,
+        // Something panicked in the background: that one view keeps waiting, the window stays open.
+        Err(e) => { eprintln!("background task failed: {e}"); std::future::pending().await }
+    }
 }
 /// Starts work on the background runtime that outlives the component that started it (e.g. a closing menu).
 pub fn spawn_bg(f: impl std::future::Future<Output = ()> + Send + 'static) { if let Some(rt) = RT.get() { rt.spawn(f); } }
@@ -67,12 +71,23 @@ pub fn queue_source(title: &str) -> Option<Route> {
 pub fn route() -> Route { STACK.read().last().cloned().unwrap_or(Route::Home) }
 /// Pages left with "back", for "forward" (mouse side buttons, Alt+→).
 static FORWARD: GlobalSignal<Vec<Route>> = Signal::global(Vec::new);
-pub fn go(r: Route) { if route() != r { STACK.write().push(r); FORWARD.write().clear() } }
-pub fn back() { let mut s = STACK.write(); if s.len() > 1 { if let Some(r) = s.pop() { FORWARD.write().push(r) } } }
+/// Any navigation shows the page: the player page slides away first (Home, a link in the player, Settings…).
+fn close_player() { if *FULL.peek() { *FULL.write() = false } }
+pub fn go(r: Route) { close_player(); if route() != r { STACK.write().push(r); FORWARD.write().clear() } }
+/// Back: with the player page open it only closes it (like Esc); otherwise the previous page.
+pub fn back() {
+    if *FULL.peek() { *FULL.write() = false; return }
+    let mut s = STACK.write(); if s.len() > 1 { if let Some(r) = s.pop() { FORWARD.write().push(r) } }
+}
 pub fn has_forward() -> bool { !FORWARD.read().is_empty() }
-pub fn forward() { let r = FORWARD.write().pop(); if let Some(r) = r { STACK.write().push(r) } }
+pub fn forward() { close_player(); let r = FORWARD.write().pop(); if let Some(r) = r { STACK.write().push(r) } }
 /// Top-level tab: resets the stack.
-pub fn tab(r: Route) { *STACK.write() = vec![r.clone()]; FORWARD.write().clear(); if r == Route::Search { *FOCUS_SEARCH.write() = true } }
+pub fn tab(r: Route) {
+    close_player();
+    if *STACK.peek() != [r.clone()] { *STACK.write() = vec![r.clone()] }
+    if !FORWARD.peek().is_empty() { FORWARD.write().clear() }
+    if r == Route::Search { *FOCUS_SEARCH.write() = true }
+}
 /// Interface scale steps for Ctrl + / Ctrl − / Ctrl 0.
 fn zoom_step(dir: i32) {
     const STEPS: [u32; 9] = [75, 80, 90, 100, 110, 125, 150, 175, 200];
@@ -268,8 +283,12 @@ pub fn App() -> Element {
         });
         spawn(async {
             let mut n = 0u32;
+            let mut settings_v = crate::settings::version();
             loop {
                 sleep_ms(250).await;
+                // Settings changed outside the window (the phone changed what is synced, the volume…).
+                let v = crate::settings::version();
+                if v != settings_v { settings_v = v; let s = crate::settings::get(); if *SETTINGS.peek() != s { *SETTINGS.write() = s } }
                 let sh = playback::shared();
                 let p = sh.position_ms();
                 if *POS.peek() != p { *POS.write() = p }
@@ -337,7 +356,7 @@ pub fn App() -> Element {
             // Mouse side buttons: back / forward between visited pages.
             onmouseup: move |e: MouseEvent| {
                 match e.trigger_button() {
-                    Some(dioxus::html::input_data::MouseButton::Fourth) => { if *FULL.peek() { *FULL.write() = false } else { back() } }
+                    Some(dioxus::html::input_data::MouseButton::Fourth) => back(),
                     Some(dioxus::html::input_data::MouseButton::Fifth) => forward(),
                     _ => {}
                 }

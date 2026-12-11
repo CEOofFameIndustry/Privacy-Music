@@ -1,5 +1,7 @@
 package com.example.privacymusic.ui.screens
 
+import com.example.privacymusic.data.Settings
+
 import com.example.privacymusic.i18n.T
 
 import com.example.privacymusic.ui.theme.Danger
@@ -68,8 +70,9 @@ fun BackupScreen() {
     var confirmNewKey by remember { mutableStateOf(false) }
     var last by remember { mutableLongStateOf(Backup.lastBackup(context)) }
 
+    val encrypt = Settings.backupEncrypt.value
     fun make(then: (File) -> Unit) {
-        if (!hasKey) { app.toast(T("Спочатку створіть ключ відновлення")); return }
+        if (encrypt && !hasKey) { app.toast(T("Спочатку створіть ключ відновлення")); return }
         busy = true
         app.scope.launch {
             try { val f = withContext(Dispatchers.IO) { Backup.create(context) }; last = Backup.lastBackup(context); then(f) }
@@ -81,20 +84,31 @@ fun BackupScreen() {
         if (it.resultCode == android.app.Activity.RESULT_OK) { showKey = Backup.currentKey(context); keyIsNew = false }
     }
     val saveAs = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri: Uri? ->
-        if (uri != null) make { f -> context.contentResolver.openOutputStream(uri)?.use { it.write(f.readBytes()) }; app.toast(T("Зашифровану копію збережено")) }
+        if (uri != null) make { f -> context.contentResolver.openOutputStream(uri)?.use { it.write(f.readBytes()) }; app.toast(if (encrypt) T("Зашифровану копію збережено") else T("Резервну копію збережено")) }
     }
 
     Column(Modifier.fillMaxSize()) {
         TopBar(T("Резервні копії"), onBack = { app.nav.popBackStack() })
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp)) {
             item {
-                Text(T("Медіатека, плейлисти, лайки, історія, статистика, закріплене й налаштування шифруються на телефоні (AES-256-GCM) ") +
-                    T("ще до того, як файл потрапить у хмару. Google чи Proton бачать лише зашифрований файл. Розшифрувати його можна тільки вашим ключем відновлення."),
+                Text(T("Медіатека, плейлисти, лайки, історія, статистика, закріплене й налаштування зберігаються в один файл, який відкриває телефон чи комп'ютер з Privacy Music."),
                     color = Dim, fontSize = 14.sp, lineHeight = 20.sp)
                 Spacer(Modifier.height(6.dp))
                 Text(T("Не входять: cookie акаунта YouTube (з міркувань безпеки) та самі завантажені аудіофайли."), color = Dim, fontSize = 13.sp)
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(12.dp))
                 Card(colors = CardDefaults.cardColors(containerColor = Pal.card)) {
+                    Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Lock, null, tint = if (encrypt) Pal.accent else Dim)
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text(T("Шифрувати копії"), fontWeight = FontWeight.Medium)
+                            Text(if (encrypt) T("Файл шифрується на телефоні (AES-256-GCM) ще до того, як потрапить у хмару: Google чи Proton бачать лише зашифрований файл. Відкрити його можна тільки ключем відновлення.")
+                                else T("Вимкнено: файл не зашифрований і відкривається без ключа. Прочитати його може будь-хто, у кого він опиниться."), color = Dim, fontSize = 12.sp)
+                        }
+                        Switch(encrypt, { Settings.backupEncrypt.set(it) })
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                if (encrypt) Card(colors = CardDefaults.cardColors(containerColor = Pal.card)) {
                     Column(Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Key, null, tint = if (hasKey) Color.White else Danger)
@@ -132,7 +146,7 @@ fun BackupScreen() {
                 CloudButton(T("Інше місце"), T("Будь-яка папка, флешка чи інший хмарний застосунок"), Icons.Rounded.FolderOpen, enabled = !busy) { saveAs.launch("privacymusic.pmbackup") }
                 Spacer(Modifier.height(20.dp))
                 Text(T("Відновити"), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(T("Виберіть файл .pmbackup (з Google Drive, Proton Drive чи завантажень) і введіть ключ. Поточна медіатека буде замінена."), color = Dim, fontSize = 13.sp)
+                Text(T("Виберіть файл .pmbackup (з Google Drive, Proton Drive чи завантажень). Для зашифрованої копії знадобиться ключ. Поточна медіатека буде замінена."), color = Dim, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
                 RestoreBackupButton { hasKey = true }
                 Spacer(Modifier.height(20.dp))
@@ -219,17 +233,20 @@ fun RestoreBackupButton(onRestored: () -> Unit = {}) {
         var key by remember { mutableStateOf("") }
         var error by remember { mutableStateOf<String?>(null) }
         var working by remember { mutableStateOf(false) }
+        val locked = remember(bytes) { Backup.isEncrypted(bytes) }
         AlertDialog(onDismissRequest = { restoreBytes = null }, title = { Text(T("Відновити копію")) }, text = {
             Column {
-                Text(T("Введіть ключ відновлення (52 символи, дефіси й пробіли можна не вводити). Поточні дані на пристрої буде замінено."), fontSize = 14.sp)
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(key, { key = it; error = null }, Modifier.fillMaxWidth(), label = { Text(T("Ключ")) }, isError = error != null,
-                    textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace))
+                if (locked) {
+                    Text(T("Введіть ключ відновлення (52 символи, дефіси й пробіли можна не вводити). Поточні дані на пристрої буде замінено."), fontSize = 14.sp)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(key, { key = it; error = null }, Modifier.fillMaxWidth(), label = { Text(T("Ключ")) }, isError = error != null,
+                        textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace))
+                } else Text(T("Поточні дані на пристрої буде замінено даними з копії."), fontSize = 14.sp)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                 if (working) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 8.dp), color = Pal.accent)
             }
         }, confirmButton = {
-            TextButton(enabled = key.isNotBlank() && !working, onClick = {
+            TextButton(enabled = (!locked || key.isNotBlank()) && !working, onClick = {
                 working = true
                 app.scope.launch {
                     try {

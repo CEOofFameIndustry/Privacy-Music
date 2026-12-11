@@ -81,6 +81,12 @@ object Settings {
     /** Keep playing after the app is swiped away from recent apps (off = closing the app stops the music). */
     val playAfterClose = pref("play_after_close", false)
     val skipSilence = pref("skip_silence", false)
+    /** Songs blend into each other over this many seconds (0 = one after another, no blend), like the computer app. */
+    val crossfade = pref("crossfade_secs", 4)
+    /** Songs of one album join without a blend (gapless), as the artist sequenced them. */
+    val albumGapless = pref("album_gapless", true)
+    /** Backups are encrypted with a recovery key (off = a plain file anyone holding it can read). */
+    val backupEncrypt = pref("backup_encrypt", false)
     /** Equalizer (playback/Equalizer.kt): main bands, per-song bands and own presets, as JSON. */
     val eq = pref("eq", "")
     val accountHome = pref("account_home", false)

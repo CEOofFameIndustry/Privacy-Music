@@ -38,6 +38,14 @@ class LinkProtocolTest {
         assumeTrue(System.getenv("PM_LINK_DESKTOP") == "1")
         val me = LinkProtocol.newKeyPair()
         val spk = LinkProtocol.sec1(me.public)
+        // 0. Asked directly (where a router drops broadcasts), the computer answers with its beacon.
+        DatagramSocket().use { q ->
+            q.soTimeout = 3000
+            q.send(DatagramPacket(LinkProtocol.PROBE, LinkProtocol.PROBE.size, InetAddress.getLoopbackAddress(), LinkProtocol.PROBE_PORT))
+            val p = DatagramPacket(ByteArray(4096), 4096); q.receive(p)
+            val o = JSONObject(String(p.data, 0, p.length))
+            assertEquals(1, o.optInt("pm")); assertNotNull(o.optJSONObject("pair"))
+        }
         val beacons = DatagramSocket(null).apply { reuseAddress = true; broadcast = true; soTimeout = 6000; bind(java.net.InetSocketAddress(LinkProtocol.UDP_PORT)) }
         // 1. The pairing beacon names the computer.
         var pairName: String? = null

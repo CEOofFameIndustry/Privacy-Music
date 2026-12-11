@@ -718,7 +718,11 @@ private fun LyricsPane(song: Song) {
     }
 }
 
-private const val LYRIC_LEAD = 80L
+/** A whole line lights this early: its fade-in takes a moment and the eye needs one too (lit right on the stamp it
+ *  reads as late). In karaoke mode the line comes up a little early and the words fill on time. Same as the computer. */
+private const val LYRIC_LEAD_LINE = 260L
+private const val LYRIC_LEAD_FLOW = 140L
+private const val LYRIC_FILL_LEAD = 35L
 private const val LYRIC_GLIDE = 450L
 
 @Composable
@@ -730,7 +734,7 @@ private fun SyncedLyrics(lines: List<SyncedLine>, source: String) {
     val pace = remember(lines) { Karaoke.pace(lines) }
     // A line lights LEAD ms early (the eye needs a moment); the scroll aims GLIDE ms ahead so it starts early and
     // lands exactly as the line begins, instead of starting when the line is already being sung.
-    val active by remember(lines) { derivedStateOf { lines.indexOfLast { it.time <= position.value + LYRIC_LEAD } } }
+    val active by remember(lines) { derivedStateOf { val lead = if (Settings.lyricsFlow.value) LYRIC_LEAD_FLOW else LYRIC_LEAD_LINE; lines.indexOfLast { it.time <= position.value + lead } } }
     val aim by remember(lines) { derivedStateOf { lines.indexOfLast { it.time <= position.value + LYRIC_GLIDE } } }
     val list = rememberLazyListState()
     val lastUser = remember { longArrayOf(0L) }
@@ -814,7 +818,7 @@ private fun LyricLine(lines: List<SyncedLine>, i: Int, isActive: Boolean, isPast
                 val c = cum ?: return@drawWithContent
                 val len = line.text.length
                 // Even pixel speed: progress is measured in glyph-width units, then turned back into an x position.
-                val w = Karaoke.flow(lines, i, position.value, pace, c)
+                val w = Karaoke.flow(lines, i, position.value + LYRIC_FILL_LEAD, pace, c)
                 drawContent()
                 if (w >= c[len]) return@drawWithContent
                 var k = java.util.Arrays.binarySearch(c, w).let { if (it >= 0) it else -it - 2 }.coerceIn(0, len - 1)

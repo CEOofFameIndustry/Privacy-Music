@@ -13,8 +13,10 @@ import java.io.File
 
 /**
  * Sharing a playlist so it arrives as a playlist, not as a list of lines.
- * - Link: https://www.youtube.com/watch_videos?video_ids=…&title=… — opens as a playlist in YouTube for anyone
- *   (YouTube plays the first 50), and in Privacy Music on a phone or computer as a playlist to save (all songs).
+ * - Link: https://music.youtube.com/watch?v=<first>&pmlist=<ids>&pmtitle=<name> — Privacy Music (phone or computer)
+ *   opens it as the whole playlist to save; YouTube Music ignores the extra fields and plays the first song, so the
+ *   link works even without the app. (Old youtube.com/watch_videos links made YouTube show every song as
+ *   unavailable; they are still read when someone sends one.)
  * - File "<name>.pmplaylist.json": the whole playlist with titles and artists, imported without asking YouTube.
  * The desktop app reads and writes the same two formats (desktop/src/share.rs).
  */
@@ -26,18 +28,21 @@ object PlaylistShare {
 
     private val ID = Regex("^[A-Za-z0-9_-]{11}$")
 
+    /** Songs in one link at most (a longer playlist goes as a file): ~3.6 KB of text, fine for any messenger. */
+    const val LINK_MAX = 300
+
     fun link(name: String, songs: List<Song>): String? {
-        val ids = songs.filterNot { it.isLocal }.map { it.id }.filter { ID.matches(it) }.distinct()
+        val ids = songs.filterNot { it.isLocal }.map { it.id }.filter { ID.matches(it) }.distinct().take(LINK_MAX)
         if (ids.isEmpty()) return null
-        return "https://www.youtube.com/watch_videos?video_ids=" + ids.joinToString(",") + "&title=" + Uri.encode(name)
+        return "https://music.youtube.com/watch?v=" + ids.first() + "&pmlist=" + ids.joinToString(",") + "&pmtitle=" + Uri.encode(name)
     }
 
     fun parseLink(text: String): SharedPlaylist? {
-        val url = Regex("https?://\\S*watch_videos\\?\\S+").find(text)?.value ?: return null
+        val url = Regex("https?://\\S*[?&]pmlist=\\S+").find(text)?.value ?: Regex("https?://\\S*watch_videos\\?\\S+").find(text)?.value ?: return null
         val u = Uri.parse(url)
-        val ids = u.getQueryParameter("video_ids")?.split(',')?.map { it.trim() }?.filter { ID.matches(it) }?.distinct().orEmpty()
+        val ids = (u.getQueryParameter("pmlist") ?: u.getQueryParameter("video_ids"))?.split(',')?.map { it.trim() }?.filter { ID.matches(it) }?.distinct().orEmpty()
         if (ids.isEmpty()) return null
-        return SharedPlaylist(u.getQueryParameter("title")?.trim()?.take(120).orEmpty(), ids = ids)
+        return SharedPlaylist((u.getQueryParameter("pmtitle") ?: u.getQueryParameter("title"))?.trim()?.take(120).orEmpty(), ids = ids)
     }
 
     fun fileJson(name: String, description: String, songs: List<Song>): String = JSONObject()

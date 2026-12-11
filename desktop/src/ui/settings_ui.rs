@@ -290,7 +290,7 @@ fn HomeBlocks() -> Element {
 }
 
 pub const RELEASES: &str = "https://github.com/CEOofFameIndustry/Privacy-Music/releases";
-const REPORT_TO: &str = "2secondary2surfaced@protonmail.com";
+const REPORT_TO: &str = "1glimmery.bedabble.ceaseless@protonmail.com";
 /// What a bug report starts with: the version and system, nothing personal.
 fn report_template() -> String {
     format!("Privacy Music {} · {} {}\n\n{}\n\n{}\n\n{}\n", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH,
@@ -538,6 +538,7 @@ pub fn Support() -> Element {
             for (i, d) in crate::links::DONATIONS.iter().enumerate() {
                 div { key: "{d.coin}{d.network}", class: "coin",
                     div { class: "coin-head",
+                        span { class: "coin-ic", "aria-hidden": "true", dangerous_inner_html: crate::links::coin_svg(d.coin) }
                         div { class: "grow", b { "{d.coin}" } span { class: "dim", " · " {tr!("мережа {0}", d.network)} } if d.recommended { span { class: "badge", {tr!("Рекомендовано")} } } }
                         if !d.address.is_empty() {
                             button { class: "btn", onclick: move |_| shown.set(if *shown.read() == Some(i) { None } else { Some(i) }), Icon { name: "table_view" } {tr!("QR-код")} }
@@ -559,6 +560,8 @@ pub fn Transfer() -> Element { rsx! { div { class: "page settings", TopBar { tit
 #[component]
 fn TransferPanel() -> Element {
     let mut file = use_signal(|| None::<std::path::PathBuf>);
+    // Whether the picked file is encrypted (then it needs the recovery key); plain backups open as they are.
+    let mut locked = use_signal(|| false);
     let mut key = use_signal(String::new);
     let mut state = use_signal(|| None::<Result<crate::backup::Summary, String>>);
     let mut busy = use_signal(|| false);
@@ -583,20 +586,27 @@ fn TransferPanel() -> Element {
             div { class: "card-note",
                 b { {tr!("Перенести дані з телефона або іншого комп'ютера")} }
                 p { {tr!("З іншого комп'ютера: там відкрийте Налаштування → Дані → Імпорт → «З резервної копії» і натисніть «Створити резервну копію».")} }
-                p { {tr!("1. На телефоні: Налаштування → Резервні копії → «Зашифрована резервна копія». Створіть копію й збережіть файл .pmbackup туди, звідки його можна взяти на комп'ютері (Proton Drive, Google Drive, кабель).")} }
-                p { {tr!("2. Тут виберіть цей файл і введіть ключ відновлення з телефона (52 символи). Розшифрування відбувається лише на цьому комп'ютері.")} }
+                p { {tr!("1. На телефоні: Налаштування → Резервні копії. Створіть копію й збережіть файл .pmbackup туди, звідки його можна взяти на комп'ютері (Proton Drive, Google Drive, кабель).")} }
+                p { {tr!("2. Тут виберіть цей файл. Якщо копію зашифровано, введіть ще ключ відновлення з телефона (52 символи) — розшифрування відбувається лише на цьому комп'ютері.")} }
                 p { class: "dim", {tr!("Перенесуться медіатека, плейлисти, лайки, збережені альбоми й виконавці, історія, статистика, закріплене й налаштування приватності. Поточна медіатека на комп'ютері буде замінена. Пісні з файлів телефона не переносяться.")} }
             }
             div { class: "group",
                 button { class: "set-row", onclick: move |_| { spawn(async move {
-                        if let Some(f) = rfd::AsyncFileDialog::new().add_filter("Privacy Music backup", &["pmbackup"]).pick_file().await { file.set(Some(f.path().to_path_buf())); state.set(None) }
+                        if let Some(f) = rfd::AsyncFileDialog::new().add_filter("Privacy Music backup", &["pmbackup"]).pick_file().await {
+                            let path = f.path().to_path_buf();
+                            let head = { let p = path.clone(); bg(async move { tokio::fs::read(&p).await.map(|b| b.into_iter().take(16).collect::<Vec<u8>>()).unwrap_or_default() }).await };
+                            locked.set(crate::backup::is_encrypted(&head));
+                            file.set(Some(path)); state.set(None)
+                        }
                     }); },
                     Ic { name: "folder_open", color: BLUE } div { class: "grow", div { {tr!("Файл резервної копії")} } div { class: "dim small", {name.clone().unwrap_or_else(|| tr!("Вибрати файл"))} } } span { class: "chev", Icon { name: "chevron_right" } } }
-                div { class: "set-row", Ic { name: "key", color: ORANGE }
-                    input { class: "field key-field", placeholder: "XXXX-XXXX-XXXX-…", value: "{key}", oninput: move |e| key.set(e.value()) } }
+                if *locked.read() {
+                    div { class: "set-row", Ic { name: "key", color: ORANGE }
+                        input { class: "field key-field", placeholder: tr!("Ключ відновлення: XXXX-XXXX-XXXX-…"), value: "{key}", oninput: move |e| key.set(e.value()) } }
+                }
             }
             div { class: "pills",
-                button { class: "btn accent", disabled: file.read().is_none() || key.read().trim().is_empty() || *busy.read(), onclick: move |_| confirm.set(true),
+                button { class: "btn accent", disabled: file.read().is_none() || (*locked.read() && key.read().trim().is_empty()) || *busy.read(), onclick: move |_| confirm.set(true),
                     if *busy.read() { span { class: "spinner" } } else { Icon { name: "settings_backup_restore" } } {tr!("Перенести")} }
             }
             match state.read().clone() {
@@ -620,9 +630,10 @@ fn TransferPanel() -> Element {
     }
 }
 
-/// This computer's library as an encrypted backup, for another computer (Windows ↔ Linux) or the phone.
+/// This computer's library as a backup (plain, or encrypted if chosen), for another computer (Windows ↔ Linux) or the phone.
 #[component]
 fn ExportPanel() -> Element {
+    let mut encrypt = use_signal(|| false);
     let mut key = use_signal(|| None::<(String, String)>);
     let mut err = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
@@ -631,15 +642,24 @@ fn ExportPanel() -> Element {
         let Some(f) = rfd::AsyncFileDialog::new().set_file_name(format!("privacymusic-{stamp}.pmbackup")).add_filter("Privacy Music backup", &["pmbackup"]).save_file().await else { return };
         let path = f.path().to_path_buf();
         busy.set(true);
-        let r = bg(async move { let (bytes, k) = crate::backup::create().map_err(|e| e.to_string())?; tokio::fs::write(&path, bytes).await.map_err(|e| e.to_string())?; Ok::<_, String>((k, path.display().to_string())) }).await;
+        let enc = *encrypt.peek();
+        let r = bg(async move { let (bytes, k) = crate::backup::create(enc).map_err(|e| e.to_string())?; tokio::fs::write(&path, bytes).await.map_err(|e| e.to_string())?; Ok::<_, String>((k, path.display().to_string())) }).await;
         busy.set(false);
-        match r { Ok(x) => { err.set(None); key.set(Some(x)) } Err(e) => err.set(Some(e)) }
+        match r {
+            Ok((Some(k), path)) => { err.set(None); key.set(Some((k, path))) }
+            Ok((None, _)) => { err.set(None); toast(tr!("Резервну копію збережено")) }
+            Err(e) => err.set(Some(e)),
+        }
     }); };
     rsx! {
         div { class: "card-note",
             b { {tr!("Перенести дані з цього комп'ютера")} }
-            p { {tr!("Створює зашифровану резервну копію: медіатека, лайки, плейлисти, збережені альбоми й виконавці, історія, статистика й налаштування приватності. Її відкриває інший комп'ютер (Windows чи Linux) і телефон.")} }
+            p { {tr!("Створює резервну копію: медіатека, лайки, плейлисти, збережені альбоми й виконавці, історія, статистика й налаштування приватності. Її відкриває інший комп'ютер (Windows чи Linux) і телефон.")} }
             p { class: "dim", {tr!("Самі музичні файли (імпортовані з Telegram чи з диска) у копію не входять: скопіюйте їх окремо. Пісні з них залишаться в плейлистах і лайках і гратимуть, щойно файли будуть на тому самому місці.")} }
+            div { class: "group",
+                Toggle { icon: "lock", title: tr!("Зашифрувати копію"), sub: Some(tr!("Файл відкривається лише з ключем відновлення, який буде показано один раз. Без шифрування файл може прочитати будь-хто, у кого він опиниться.")),
+                    on: *encrypt.read(), onchange: move |v| encrypt.set(v) }
+            }
             div { class: "pills",
                 button { class: "btn accent", disabled: *busy.read(), onclick: export, if *busy.read() { span { class: "spinner" } } else { Icon { name: "backup" } } {tr!("Створити резервну копію")} }
             }
@@ -808,7 +828,7 @@ fn SyncDirections() -> Element {
                                 for d in crate::link::DIRS {
                                     button { class: if cur == d { "on" } else { "" },
                                         title: match d { "to_pc" => tr!("Телефон → комп'ютер"), "to_phone" => tr!("Комп'ютер → телефон"), "off" => tr!("Не синхронізувати"), _ => tr!("В обидва боки") },
-                                        onclick: move |_| crate::link::set_dir(cat, d),
+                                        onclick: move |_| { crate::link::set_dir(cat, d); *SETTINGS.write() = crate::settings::get() },
                                         match d {
                                             "off" => rsx! { Icon { name: "sync_disabled", size: 20 } },
                                             "to_phone" => rsx! { Icon { name: "laptop_mac", size: 20 } Icon { name: "arrow_forward", size: 16 } Icon { name: "mobile", size: 20 } },

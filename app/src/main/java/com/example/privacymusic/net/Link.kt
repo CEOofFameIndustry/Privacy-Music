@@ -171,6 +171,7 @@ object Link {
             running.value = true
             jobs += scope.launch { listen() }
             jobs += scope.launch { reconnectLoop() }
+            jobs += scope.launch { probeLoop() }
         } else if (!on && jobs.isNotEmpty()) {
             jobs.forEach { it.cancel() }; jobs.clear()
             runCatching { udp?.close() }; udp = null
@@ -186,7 +187,10 @@ object Link {
     private suspend fun listen() {
         val wifi = app.getSystemService(Context.WIFI_SERVICE) as WifiManager
         multicast = wifi.createMulticastLock("privacymusic-link").apply { setReferenceCounted(false); acquire() }
-        val sock = runCatching { DatagramSocket(null).apply { reuseAddress = true; broadcast = true; soTimeout = 3000; bind(InetSocketAddress(LinkProtocol.UDP_PORT)) } }.getOrNull() ?: return
+        // The beacon port, to hear the computers' broadcasts. If another app holds it, any free port still gets the
+        // answers to our own questions (probeLoop).
+        val sock = runCatching { DatagramSocket(null).apply { reuseAddress = true; broadcast = true; soTimeout = 3000; bind(InetSocketAddress(LinkProtocol.UDP_PORT)) } }.getOrNull()
+            ?: runCatching { DatagramSocket(null).apply { broadcast = true; soTimeout = 3000; bind(InetSocketAddress(0)) } }.getOrNull() ?: return
         udp = sock
         val keys = HashMap<String, ByteArray>()
         val buf = ByteArray(4096)
@@ -210,6 +214,55 @@ object Link {
             }
         }
     }
+    /**
+     * Asks the computers on the Wi‑Fi to answer (they reply with their beacon, straight to this phone). Broadcast every
+     * few seconds, and — while looking for a computer to pair, or now and then while a paired one is missing — a
+     * direct question to every address of the network: that finds the computer even where the router drops
+     * broadcasts or the phone's Wi‑Fi filters them.
+     */
+    private suspend fun probeLoop() {
+        var round = 0
+        while (scope.isActive) {
+            val sock = udp
+            val searching = pairing.value is Pairing.Searching
+            val missing = peers().any { !sessions.containsKey(it.id) }
+            if (sock != null && !sock.isClosed && (searching || missing)) {
+                val nets = localNets()
+                val targets = LinkedHashSet<InetAddress>()
+                runCatching { targets += InetAddress.getByName("255.255.255.255") }
+                nets.forEach { n -> n.broadcast?.let { targets += it } }
+                if ((searching && round % 2 == 0) || round % 6 == 0) nets.forEach { targets += it.hosts() }
+                var sent = 0
+                for (t in targets) {
+                    runCatching { sock.send(DatagramPacket(LinkProtocol.PROBE, LinkProtocol.PROBE.size, t, LinkProtocol.PROBE_PORT)) }
+                    if (++sent % 32 == 0) delay(4)
+                }
+            }
+            round++
+            delay(if (searching) 2500 else 10_000)
+        }
+    }
+
+    /** An IPv4 network of this phone's Wi‑Fi / Ethernet (never the mobile network). */
+    private class Net(val address: java.net.Inet4Address, val prefix: Int) {
+        private val ip = java.nio.ByteBuffer.wrap(address.address).int
+        private val bits = prefix.coerceIn(24, 30)
+        private val base = ip and (-1 shl (32 - bits))
+        val broadcast: InetAddress? get() = runCatching { addr(base or (-1 ushr bits)) }.getOrNull()
+        /** Every other address of the network (at most the /24 around this phone: 253 tiny packets). */
+        fun hosts(): List<InetAddress> = (1 until (1 shl (32 - bits)) - 1).map { base + it }.filter { it != ip }.mapNotNull { runCatching { addr(it) }.getOrNull() }
+        private fun addr(v: Int) = InetAddress.getByAddress(java.nio.ByteBuffer.allocate(4).putInt(v).array())
+    }
+    private fun localNets(): List<Net> = runCatching {
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        @Suppress("DEPRECATION")
+        cm.allNetworks.filter { n ->
+            cm.getNetworkCapabilities(n)?.let { it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) } == true
+        }.flatMap { n -> cm.getLinkProperties(n)?.linkAddresses.orEmpty() }
+            .mapNotNull { la -> (la.address as? java.net.Inet4Address)?.takeIf { it.isSiteLocalAddress || it.isLinkLocalAddress }?.let { Net(it, la.prefixLength) } }
+            .distinctBy { it.address }
+    }.getOrDefault(emptyList())
+
     private fun prunePairable() { val cut = System.currentTimeMillis() - 10_000; if (pairable.value.any { it.seen < cut }) pairable.value = pairable.value.filter { it.seen >= cut } }
 
     /** If beacons don't get through (some routers drop broadcasts), try the last known address now and then. */

@@ -1,6 +1,7 @@
-//! Encrypted backups (.pmbackup — AES-256-GCM, "PMBACKUP1" header, 52-symbol recovery key), the same format as
-//! the phone's: opens a phone's or another computer's backup into this library, and writes this computer's library
-//! (for another computer or the phone). Everything happens locally.
+//! Backups (.pmbackup), the same format as the phone's: opens a phone's or another computer's backup into this
+//! library, and writes this computer's library (for another computer or the phone). Everything happens locally.
+//! * plain (the default): "PMBACKUP0" + the gzip'd JSON — opens without a key;
+//! * encrypted (if chosen): "PMBACKUP1" + AES-256-GCM, opened only with the 52-symbol recovery key.
 use crate::model::{Item, Ref, Song};
 use aes_gcm::{aead::{Aead, KeyInit, Payload}, Aes256Gcm, Nonce};
 use anyhow::{anyhow, Result};
@@ -9,6 +10,10 @@ use serde_json::Value;
 use std::io::Read;
 
 const MAGIC: &[u8] = b"PMBACKUP1";
+const PLAIN: &[u8] = b"PMBACKUP0";
+
+/// True when the file needs the recovery key to be opened.
+pub fn is_encrypted(bytes: &[u8]) -> bool { bytes.starts_with(MAGIC) }
 const ALPHABET: &str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 fn parse_key(text: &str) -> Result<[u8; 32]> {
@@ -35,9 +40,9 @@ fn song_json(s: &Song) -> Value {
         "album": s.album.as_ref().map(r), "duration": s.duration.unwrap_or(0), "thumb": s.thumbnail })
 }
 
-/// Writes this computer's whole library as an encrypted backup. Returns the file bytes and the new recovery key.
+/// Writes this computer's whole library as a backup. Returns the file bytes and — if encrypted — the new recovery key.
 /// Tables use the phone's column names, so the phone and other computers can open it.
-pub fn create() -> Result<(Vec<u8>, String)> {
+pub fn create(encrypt: bool) -> Result<(Vec<u8>, Option<String>)> {
     let lib = crate::db::with(|db| -> rusqlite::Result<Value> {
         let rows = |sql: &str, f: &dyn Fn(&rusqlite::Row) -> rusqlite::Result<Value>| -> rusqlite::Result<Vec<Value>> {
             let mut st = db.prepare(sql)?; let v = st.query_map([], |r| f(r))?.filter_map(|x| x.ok()).collect(); Ok(v)
@@ -85,16 +90,22 @@ pub fn create() -> Result<(Vec<u8>, String)> {
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     std::io::Write::write_all(&mut gz, payload.to_string().as_bytes())?;
     let plain = gz.finish()?;
+    if !encrypt { let mut out = PLAIN.to_vec(); out.extend_from_slice(&plain); return Ok((out, None)) }
     let raw: [u8; 32] = rand::random();
     let cipher = Aes256Gcm::new_from_slice(&raw).map_err(|e| anyhow!("{e}"))?;
     let nonce_bytes: [u8; 12] = rand::random();
     let sealed = cipher.encrypt(Nonce::from_slice(&nonce_bytes), Payload { msg: &plain, aad: MAGIC }).map_err(|_| anyhow!("encrypt"))?;
     let mut out = MAGIC.to_vec(); out.extend_from_slice(&nonce_bytes); out.extend_from_slice(&sealed);
-    Ok((out, format_key(&raw)))
+    Ok((out, Some(format_key(&raw))))
 }
 
-/// Decrypts a phone backup into its JSON payload.
+/// Opens a backup (decrypting it with the key if it is encrypted) into its JSON payload.
 pub fn open(bytes: &[u8], key_text: &str) -> Result<Value> {
+    if let Some(gz) = bytes.strip_prefix(PLAIN) {
+        let mut json = String::new();
+        flate2::read::GzDecoder::new(gz).read_to_string(&mut json).map_err(|_| anyhow!(crate::tr!("Файл резервної копії пошкоджено")))?;
+        return Ok(serde_json::from_str(&json)?);
+    }
     if bytes.len() < MAGIC.len() + 12 + 16 || &bytes[..MAGIC.len()] != MAGIC { return Err(anyhow!(crate::tr!("Це не файл резервної копії Privacy Music"))) }
     let key = parse_key(key_text)?;
     let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| anyhow!("{e}"))?;
@@ -229,6 +240,15 @@ pub fn restore(payload: &Value) -> Result<Summary> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plain_opens_without_key() {
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        std::io::Write::write_all(&mut gz, br#"{"format":1,"library":{}}"#).unwrap();
+        let mut file = super::PLAIN.to_vec(); file.extend_from_slice(&gz.finish().unwrap());
+        assert!(!super::is_encrypted(&file));
+        assert_eq!(super::open(&file, "").unwrap()["format"], 1);
+        assert!(super::open(b"PMBACKUP0garbage", "").is_err());
+    }
     #[test]
     fn key_roundtrip() {
         // Same Base32 alphabet and bit order as the phone (Backup.kt format()/parse()).

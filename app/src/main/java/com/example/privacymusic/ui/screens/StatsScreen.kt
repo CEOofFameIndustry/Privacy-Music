@@ -1,5 +1,7 @@
 package com.example.privacymusic.ui.screens
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+
 import com.example.privacymusic.i18n.T
 
 import com.example.privacymusic.ui.theme.Danger
@@ -52,6 +54,12 @@ private fun compute(range: Range): StatsCalc.Stats {
     return st.copy(topArtists = st.topArtists.map { a -> a.id?.let(photos::get)?.let { a.copy(thumbnail = it) } ?: a })
 }
 
+/** Stats holds arrays (compared by identity in a data class): compare those by content, the rest as usual. */
+private val NO_HOURS = LongArray(0)
+private fun sameStats(a: StatsCalc.Stats, b: StatsCalc.Stats) =
+    a.hours.contentEquals(b.hours) && a.weekdays.contentEquals(b.weekdays) &&
+        a.copy(hours = NO_HOURS, weekdays = NO_HOURS) == b.copy(hours = NO_HOURS, weekdays = NO_HOURS)
+
 private fun minutes(ms: Long) = ms / 60_000
 private fun prettyMinutes(ms: Long): String { val m = minutes(ms); return if (ms in 1 until 60_000) T("< 1 хв") else if (m >= 120) T("{0} год {1} хв", m / 60, m % 60) else T("{0} хв", m) }
 
@@ -60,7 +68,9 @@ fun StatsScreen() {
     val app = LocalApp.current
     val enabled by Settings.stats.state.collectAsState()
     var range by remember { mutableStateOf(Range.MONTH) }
-    val stats by remember(range) { Library.observe { compute(range) } }.collectAsState(null)
+    // Recomputed when the library changes (every half minute while music plays), but only a real change reaches the
+    // screen: identical numbers don't recompose the cards.
+    val stats by remember(range) { Library.observe { compute(range) }.distinctUntilChanged(::sameStats) }.collectAsState(null)
     var confirm by remember { mutableStateOf(false) }
     var story by remember { mutableStateOf(false) }
     // Real artist photos instead of album covers: fetched once per artist, then cached in the local database.

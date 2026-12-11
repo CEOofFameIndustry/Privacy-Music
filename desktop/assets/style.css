@@ -437,7 +437,7 @@ progress { width: 100%; accent-color: var(--accent); }
   .collection-head { flex-wrap: wrap; gap: 18px; }
 }
 @media (max-width: 820px) {
-  .pb-more, .volume { display: none; }
+  .pb-more, .vol > .volume, .playerbar.remote .volume { display: none; }
   .pb-song .icon-btn { display: none; }
   .playerbar { gap: 10px; }
   .list-grid { grid-template-columns: 1fr; }
@@ -648,8 +648,13 @@ html, body { font-family: "Circular", "Spotify Mix", "Inter", "SF Pro Text", "He
   .sidebar .yl-list { display: block; padding: 0 4px 8px; } .sidebar .yl-item { justify-content: center; padding: 6px; flex-direction: row; }
   .sidebar .yl-cover, .sidebar .yl-tile { width: 48px; height: 48px; display: grid; }
 }
-/* Very narrow: the search becomes a round button that opens the search page. */
-@media (max-width: 520px) { .tn-search span { display: none; } .tn-search { flex: 0 0 48px; padding: 0; justify-content: center; } }
+/* Narrow: the search stays a real field (just with less padding), Home and the round buttons get smaller. */
+@media (max-width: 640px) {
+  .topnav { gap: 6px; } .tn-center { gap: 6px; } .tn-right { gap: 4px; }
+  .tn-search { padding: 0 12px; gap: 8px; min-width: 96px; }
+  .tn-home { width: 40px; height: 40px; } .tn-search { height: 40px; }
+  .tn-right .update-card { display: none; }
+}
 @media (max-width: 640px) { .tn-left { display: none; } .page { padding: 8px 12px 40px; } }
 @media (max-height: 540px) { .app { grid-template-rows: 56px minmax(0, 1fr) 72px; } .tn-home, .tn-search { height: 40px; } .tn-home { width: 40px; } }
 
@@ -867,3 +872,46 @@ html, body { font-family: "Circular", "Spotify Mix", "Inter", "SF Pro Text", "He
 .pair-wait { display: flex; align-items: center; gap: 10px; }
 .dev-pop .pair-box { margin: 6px 0; } .dev-pop .set-row { padding: 8px 4px; }
 .dialog .pair-code { font-size: 40px; font-weight: 900; letter-spacing: .12em; text-align: center; margin: 12px 0; }
+
+/* ---- search field: a long hint ends in "…" instead of being cut mid-letter ---- */
+.tn-input { text-overflow: ellipsis; }
+
+/* ---- volume: speaker + slider; in a narrow window the speaker opens an upright slider ---- */
+.vol { position: relative; display: flex; align-items: center; gap: 2px; }
+.vol-pop-btn { display: none !important; }
+@media (max-width: 820px) { .vol-mute { display: none !important; } .vol-pop-btn { display: inline-grid !important; } }
+.vol-scrim { position: fixed; inset: 0; z-index: 40; cursor: default; }
+.vol-pop { position: absolute; bottom: calc(100% + 14px); right: -4px; z-index: 41; width: 52px; padding: 10px 0 6px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+  border-radius: 10px; background: color-mix(in srgb, var(--bg) 84%, var(--fg)); box-shadow: 0 12px 28px #0008; cursor: default; animation: vol-in .14s ease-out; }
+@keyframes vol-in { from { opacity: 0; transform: translateY(6px); } }
+.vol-pct { font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; }
+.vol-v { position: relative; width: 32px; height: 130px; }
+/* An ordinary slider turned upright: dragging up = louder, the same track and thumb as in the bar. */
+.vol-v .volume { position: absolute; left: 50%; top: 50%; width: 126px; height: 24px; margin: 0; transform: translate(-50%, -50%) rotate(-90deg); }
+.vol-v .volume::-webkit-slider-thumb { opacity: 1; }
+
+/* ---- lyrics: the tools row sits above the words, which scroll on their own (nothing shows through it) ---- */
+.sp-body:has(> .lyr-wrap), .full-body:has(> .lyr-wrap) { overflow: hidden; display: flex; flex-direction: column; padding-bottom: 0; -webkit-mask-image: none; mask-image: none; }
+.lyr-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.lyr-wrap > .lyr-tools { position: static; flex: none; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; margin: 0 0 4px; }
+.lyr-scroll { flex: 1; min-height: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; will-change: scroll-position; padding: 0 4px;
+  -webkit-mask-image: linear-gradient(transparent 0, #000 8%, #000 84%, transparent); mask-image: linear-gradient(transparent 0, #000 8%, #000 84%, transparent); }
+/* A line comes up quickly (it is lit a little ahead of the singing) and steps back slowly. */
+.lyr-line.active { transition: transform .32s cubic-bezier(.2,.8,.2,1), opacity .16s ease-out, background-color .2s; }
+/* Karaoke: every word of the sung line carries one soft-edged fill at --p (sung = full, coming = dim), so the edge
+   glides from word to word and a finished word never changes its look. */
+.lyrics.flow .lyr-line.active { color: var(--fg); }
+.lyrics.flow .active .w { --p: -14%; display: inline-block; color: transparent; -webkit-background-clip: text; background-clip: text;
+  background-image: linear-gradient(90deg, var(--fg) calc(var(--p) - 7%), color-mix(in srgb, var(--fg) 36%, transparent) calc(var(--p) + 7%));
+  transition: transform .5s cubic-bezier(.2,.8,.2,1), text-shadow .5s ease; }
+.lyrics.flow .active .sung, .lyrics.flow .active .partial { color: transparent; }
+
+/* ---- Support: each coin with its own logo ---- */
+.coin-head { align-items: center; }
+.coin-ic { width: 36px; height: 36px; flex: none; display: inline-grid; margin-right: 12px; }
+.coin-ic svg { width: 100%; height: 100%; display: block; }
+
+/* ---- player page: the "collapse" button sat half outside its scrolling column and was cut to a stray stroke ---- */
+.full .close { top: 0; left: 0; z-index: 2; width: 40px; height: 40px; color: var(--fg); background: color-mix(in srgb, var(--fg) 8%, transparent); }
+.full .close:hover { background: color-mix(in srgb, var(--fg) 16%, transparent); }
+.full .close .ms { width: 28px; height: 28px; }

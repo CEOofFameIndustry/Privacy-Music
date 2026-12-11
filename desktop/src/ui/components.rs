@@ -14,7 +14,8 @@ pub fn Icon(#[props(into)] name: String, #[props(default)] fill: bool, #[props(d
 #[component]
 pub fn TopNav() -> Element {
     let r = route();
-    let can_back = STACK.read().len() > 1;
+    // With the player page open, "back" closes it.
+    let can_back = STACK.read().len() > 1 || *FULL.read();
     let can_fwd = has_forward();
     let home = matches!(current_tab(), Route::Home) && !matches!(r, Route::Search | Route::Results(_));
     let searching = matches!(r, Route::Search | Route::Results(_));
@@ -231,7 +232,8 @@ pub fn NewPlaylistDialog() -> Element {
 /// Page header: back button, big title, accent-coloured actions on the right.
 #[component]
 pub fn TopBar(title: String, children: Element) -> Element {
-    let can_back = STACK.read().len() > 1;
+    // With the player page open, "back" closes it.
+    let can_back = STACK.read().len() > 1 || *FULL.read();
     rsx! {
         div { class: "topbar",
             if can_back { button { class: "icon-btn back", title: tr!("Назад"), onclick: move |_| back(), Icon { name: "chevron_left", size: 30 } } }
@@ -465,7 +467,8 @@ pub fn ShareDialog() -> Element {
             button { class: "share-opt", disabled: link.is_none(), onclick: move |_| { if let Some(l) = l1.clone() { copy(&l); toast(tr!("Посилання скопійовано")) } close() },
                 Icon { name: "link", size: 24 }
                 div { b { {tr!("Скопіювати посилання")} }
-                    span { class: "dim small", {tr!("Відкривається як плейлист у Privacy Music на телефоні й комп'ютері, а також у YouTube")} if online.len() > 50 { " " {tr!("(у YouTube — перші 50 пісень)")} } } }
+                    span { class: "dim small", {tr!("Відкривається як плейлист у Privacy Music на телефоні й комп'ютері. Без Privacy Music посилання відкриє першу пісню в YouTube Music.")}
+                        if online.len() > crate::share::LINK_MAX { " " {tr!("У посиланні — перші {0} пісень; усі пісні — у файлі плейлиста.", crate::share::LINK_MAX)} } } }
             }
             button { class: "share-opt", disabled: online.is_empty(), onclick: move |_| {
                     let r = r1.clone();

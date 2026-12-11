@@ -220,11 +220,13 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
     // Edge-swipe (predictive) back. NavHost's default here shrinks the page in place, and since screens are transparent
     // over one shared background the two pages showed through each other. Instead the page follows the finger and the
     // previous one comes in right next to it: same duration + linear easing keeps them edge to edge at every seek point.
+    // When the finger lets go, the rest of the slide runs for the part of this duration that is left — so it is shorter
+    // than the button's 340 ms (linear motion at 340 ms looked slower than the eased slide of the back arrow).
     val predictivePopEnter: AnimatedContentTransitionScope<NavBackStackEntry>.(Int) -> EnterTransition = {
-        slideInHorizontally(tween(340, easing = LinearEasing)) { -it }
+        slideInHorizontally(tween(200, easing = LinearEasing)) { -it }
     }
     val predictivePopExit: AnimatedContentTransitionScope<NavBackStackEntry>.(Int) -> ExitTransition = {
-        slideOutHorizontally(tween(340, easing = LinearEasing)) { it }
+        slideOutHorizontally(tween(200, easing = LinearEasing)) { it }
     }
 
     CompositionLocalProvider(LocalApp provides app) {

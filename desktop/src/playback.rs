@@ -309,6 +309,9 @@ fn update_controls() {
 struct Resolved { url: String, size: u64, opus: bool, at: std::time::Instant }
 static RESOLVED: Lazy<Mutex<std::collections::HashMap<String, Resolved>>> = Lazy::new(Default::default);
 static RESOLVING: Lazy<Mutex<std::collections::HashSet<String>>> = Lazy::new(Default::default);
+/// Speculative look-ups in progress (pointer resting on a song), oldest first: a newer one replaces the oldest, so
+/// the song the pointer is on now is always being prepared.
+static SPECULATIVE: Lazy<Mutex<std::collections::VecDeque<(String, tokio::task::AbortHandle)>>> = Lazy::new(Default::default);
 
 fn resolved(id: &str) -> Option<(String, u64, bool)> {
     let mut m = RESOLVED.lock();
@@ -327,16 +330,28 @@ fn warm_inner(id: &str, now: bool) {
         || crate::db::download_path(id).is_some() || cached_file(id).exists() { return }
     {
         let mut r = RESOLVING.lock();
-        // At most two speculative look-ups at a time; the song actually being played always gets one.
-        if r.contains(id) || (r.len() >= 2 && !now) { return }
+        if r.contains(id) {
+            // Already on its way: if it is now needed for real, it must not be replaced by a newer hover.
+            if now { SPECULATIVE.lock().retain(|(x, _)| x != id) }
+            return;
+        }
+        // At most two speculative look-ups at a time (the oldest gives way); the song actually played always gets one.
+        if !now {
+            let mut spec = SPECULATIVE.lock();
+            while spec.len() >= 2 { if let Some((old, h)) = spec.pop_front() { h.abort(); r.remove(&old); } }
+        }
         r.insert(id.to_string());
     }
     let id = id.to_string();
     let economy = crate::settings::get().economy;
-    spawn(async move {
+    let Some(rt) = RT.get() else { RESOLVING.lock().remove(&id); return };
+    let task_id = id.clone();
+    let task = rt.spawn(async move {
+        let id = task_id;
         let mut args = crate::audio::ytdlp_args(&id, economy);
         args.splice(0..0, ["--simulate".to_string(), "--print".to_string(), "%(acodec)s %(filesize,filesize_approx)s %(url)s".to_string()]);
-        let out = crate::sys::tokio_command("yt-dlp").args(&args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().await;
+        // kill_on_drop: a look-up that gave way ends its yt-dlp at once.
+        let out = crate::sys::tokio_command("yt-dlp").args(&args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true).output().await;
         if let Some(o) = out.ok().filter(|o| o.status.success()) {
             let line = String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").to_string();
             let mut it = line.splitn(3, ' ');
@@ -349,7 +364,9 @@ fn warm_inner(id: &str, now: bool) {
             }
         }
         RESOLVING.lock().remove(&id);
+        SPECULATIVE.lock().retain(|(x, _)| *x != id);
     });
+    if !now { SPECULATIVE.lock().push_back((id, task.abort_handle())) }
 }
 
 /// The stream address for `id`: known already, or resolved now. YouTube makes every new address wait out a few
@@ -536,7 +553,16 @@ pub fn seek(ms: u64) {
 /// The user picked another output device in Settings ("" = follow the system).
 pub fn set_output(name: String) { crate::settings::update(|s| s.audio_device = name); let _ = engine().tx.send(Cmd::Device); }
 pub fn set_mono(on: bool) { shared().mono.store(on, Relaxed); crate::settings::update(|s| s.mono = on) }
-pub fn set_volume(v: f32) { shared().set_volume(v); crate::settings::update(|s| s.volume = v) }
+pub fn set_volume(v: f32) {
+    shared().set_volume(v);
+    // A level above silence is what "unmute" returns to later.
+    crate::settings::update(|s| { s.volume = v; if v > 0.01 { s.volume_unmute = v } })
+}
+/// The speaker button: silence, or back to the level it had before.
+pub fn toggle_mute() {
+    let s = crate::settings::get();
+    set_volume(if s.volume > 0.001 { 0.0 } else { s.volume_unmute.clamp(0.05, if s.volume_boost { 1.5 } else { 1.0 }) });
+}
 
 pub fn toggle_shuffle() {
     let s = state();

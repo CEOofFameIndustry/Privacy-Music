@@ -102,7 +102,7 @@ fun ImportScreen() {
                 item {
                     Column {
                         Text(T("З резервної копії"), fontWeight = FontWeight.Bold, fontSize = 18.sp, modifier = Modifier.padding(top = 8.dp))
-                        Text(T("Виберіть файл .pmbackup (з Google Drive, Proton Drive чи завантажень) і введіть ключ. Поточна медіатека буде замінена."), color = Dim, fontSize = 13.sp)
+                        Text(T("Виберіть файл .pmbackup (з Google Drive, Proton Drive чи завантажень). Для зашифрованої копії знадобиться ключ. Поточна медіатека буде замінена."), color = Dim, fontSize = 13.sp)
                         Spacer(Modifier.height(10.dp))
                         RestoreBackupButton()
                         Spacer(Modifier.height(20.dp))

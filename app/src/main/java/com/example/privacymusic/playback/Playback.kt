@@ -62,23 +62,17 @@ object Playback {
     val sleepEndOfSong = MutableStateFlow(false)
     private var sleepJob: Job? = null
     private var recordedFor: String? = null
-    private var retried: String? = null
+    private val retries = HashMap<String, Int>()
 
     fun init(context: Context) {
         app = context.applicationContext
         cache = SimpleCache(File(app.cacheDir, "audio"), LeastRecentlyUsedCacheEvictor(Settings.cacheMb.value * 1024L * 1024L), StandaloneDatabaseProvider(app))
         Eq.init()
         // The app's own equalizer sits in the audio chain (works on every phone, heard at once).
-        val renderers = object : androidx.media3.exoplayer.DefaultRenderersFactory(app) {
-            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
-                androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-                    .setAudioProcessors(arrayOf(EqProcessor()))
-                    .build()
-        }
-        player = ExoPlayer.Builder(app, renderers)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory()))
+        player = ExoPlayer.Builder(app, renderersFactory())
+            .setMediaSourceFactory(mediaSourceFactory())
+            // Start as soon as ~1 s is buffered (the default waits for 2.5 s), keep up to a minute ahead.
+            .setLoadControl(androidx.media3.exoplayer.DefaultLoadControl.Builder().setBufferDurationsMs(20_000, 60_000, 900, 2_000).build())
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -91,6 +85,61 @@ object Playback {
         restoreQueue()
         // Each song can have its own equalizer setting.
         scope.launch { current.collect { Eq.forSong(it?.id) } }
+        Crossfade.start(scope)
+    }
+
+    private fun renderersFactory() = object : androidx.media3.exoplayer.DefaultRenderersFactory(app) {
+        override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean): androidx.media3.exoplayer.audio.AudioSink =
+            androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(EqProcessor()))
+                .build()
+    }
+
+    private fun mediaSourceFactory() = DefaultMediaSourceFactory(dataSourceFactory()).setLoadErrorHandlingPolicy(StreamRetryPolicy())
+
+    /**
+     * A second, silent-to-the-system player for the end of the previous song during a crossfade (see [Crossfade]):
+     * same sources, cache and equalizer, but it never takes audio focus or a media session.
+     */
+    internal fun tailPlayer(): ExoPlayer = ExoPlayer.Builder(app, renderersFactory())
+        .setMediaSourceFactory(mediaSourceFactory())
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(), false)
+        .build()
+
+    /**
+     * YouTube sometimes hands out a stream address that refuses to serve (HTTP 403 — at once, or after the first
+     * megabyte). Instead of failing the song, the address is forgotten and the load retried: the next attempt asks
+     * for a fresh one and carries on from the same byte, so playback doesn't even stop.
+     */
+    private class StreamRetryPolicy : androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(info: androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+            var e: Throwable? = info.exception
+            while (e != null && e !is HttpDataSource.InvalidResponseCodeException) e = e.cause
+            val code = (e as? HttpDataSource.InvalidResponseCodeException)?.responseCode
+            if (code != null && code in 400..499) {
+                (info.loadEventInfo.dataSpec.key ?: info.loadEventInfo.dataSpec.uri.host)?.let { Streams.invalidate(it) }
+                return if (info.errorCount <= 4) 250L * info.errorCount else C.TIME_UNSET
+            }
+            return super.getRetryDelayMsFor(info)
+        }
+        override fun getMinimumLoadableRetryCount(dataType: Int) = 5
+    }
+
+    /** Next songs in the queue get their stream addresses (checked) in the background, so they start at once. */
+    private fun prefetchNext() {
+        val i = player.currentMediaItemIndex
+        if (i < 0 || Settings.offline.value) return
+        val ids = (i + 1..minOf(i + 2, player.mediaItemCount - 1)).map { player.getMediaItemAt(it).mediaId }
+            .filter { id -> !id.startsWith("content:") && !id.startsWith("file:") && songs[id]?.isLocal != true }
+        if (ids.isEmpty()) return
+        val m = metered()
+        scope.launch(Dispatchers.IO) {
+            // Downloaded or fully cached songs need no address.
+            Streams.prefetch(ids.filter { id -> Library.downloadPath(id) == null &&
+                !(ContentMetadata.getContentLength(cache.getContentMetadata(id)).let { it > 0 && cache.isCached(id, 0, it) }) }, m)
+        }
     }
 
     /** Binding a controller starts [PlaybackService] (notification, lock screen, headset buttons). */
@@ -116,7 +165,8 @@ object Playback {
             val length = ContentMetadata.getContentLength(cache.getContentMetadata(id))
             if (length > 0 && cache.isCached(id, spec.position, if (spec.length == C.LENGTH_UNSET.toLong()) length - spec.position else spec.length))
                 return@Factory spec.buildUpon().setKey(id).build()
-            val stream = Streams.resolve(id, metered())
+            // Any failure here (YouTube's page changed, a timeout) is an IOException for the player: it retries.
+            val stream = try { Streams.resolve(id, metered()) } catch (e: java.io.IOException) { throw e } catch (e: Exception) { throw java.io.IOException(e) }
             spec.buildUpon().setUri(stream.url.toUri()).setKey(id).build()
         }
     }
@@ -144,6 +194,8 @@ object Playback {
         val uri = if (song.isLocal) song.id.toUri() else "ytm://${song.id}".toUri()
         return MediaItem.Builder().setMediaId(song.id).setUri(uri).setCustomCacheKey(song.id).setMediaMetadata(meta).build()
     }
+
+    internal fun songAt(index: Int): Song? = if (index in 0 until player.mediaItemCount) songOf(player.getMediaItemAt(index)) else null
 
     private fun songOf(item: MediaItem?): Song? = item?.let { songs[it.mediaId] ?: it.mediaMetadata.extras?.getString("song")?.let { j -> Song.fromJson(JSONObject(j)) } }
 
@@ -354,10 +406,12 @@ object Playback {
             if (sleepEndOfSong.value && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) { player.pause(); sleepEndOfSong.value = false }
             error.value = null
             tick(); persist(session, final = true)
-            sync(); maybeExtend()
+            retries.clear()
+            sync(); maybeExtend(); prefetchNext()
             newSession()
+            Crossfade.onTransition()
         }
-        override fun onTimelineChanged(timeline: Timeline, reason: Int) = sync()
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) { sync(); prefetchNext() }
         override fun onIsPlayingChanged(playing: Boolean) {
             isPlaying.value = playing
             tick()
@@ -381,9 +435,10 @@ object Playback {
         override fun onPlayerError(e: PlaybackException) {
             Diag.log("Відтворення: ${e.errorCodeName} ${e.cause?.javaClass?.simpleName.orEmpty()}")
             val id = player.currentMediaItem?.mediaId
-            if (id != null && retried != id && !songs[id].let { it?.isLocal == true }) {
-                // Stream URLs expire / get rate-limited: resolve again once.
-                retried = id
+            Crossfade.cancel()
+            if (id != null && (retries[id] ?: 0) < 2 && !songs[id].let { it?.isLocal == true }) {
+                // Stream URLs expire / get refused now and then: ask for a fresh one (twice at most) and go on.
+                retries[id] = (retries[id] ?: 0) + 1
                 Streams.invalidate(id)
                 player.prepare(); player.play()
                 return

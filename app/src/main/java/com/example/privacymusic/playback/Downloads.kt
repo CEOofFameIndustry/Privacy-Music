@@ -37,7 +37,7 @@ object Downloads {
             slots.withPermit {
                 val part = File(dir, "${song.id}.part")
                 try {
-                    val stream = Streams.resolve(song.id, metered = false)
+                    val stream = Streams.resolve(song.id, metered = false, verify = true)
                     val ext = if (stream.mimeType.contains("webm")) "webm" else "m4a"
                     val target = File(dir, "${song.id}.${ext}")
                     Firewall.client.newCall(Request.Builder().url(stream.url).header("Range", "bytes=0-").build()).execute().use { r ->

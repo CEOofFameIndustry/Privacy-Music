@@ -28,6 +28,17 @@ fn rp() -> rustypipe::client::RustyPipeQuery {
     match s.gl.parse() { Ok(c) => q.country(c), Err(_) => q }
 }
 
+/// rustypipe can panic instead of returning an error (with no network at all it unwraps the failed fetch of its
+/// session token). Each call runs as its own task, so that becomes an ordinary error here: the page says
+/// "no connection" and the background loops (next song, radio) keep running, instead of the window closing.
+async fn guarded<T: Send + 'static>(f: impl std::future::Future<Output = Result<T>> + Send + 'static) -> Result<T> {
+    match tokio::spawn(f).await {
+        Ok(r) => r,
+        Err(e) if e.is_panic() => Err(anyhow!(tr!("Немає з'єднання з YouTube. Перевірте інтернет."))),
+        Err(e) => Err(anyhow!("{e}")),
+    }
+}
+
 fn offline() -> Result<()> {
     if crate::settings::get().offline { Err(anyhow!(tr!("Офлайн-режим: мережу вимкнено в налаштуваннях приватності"))) } else { Ok(()) }
 }
@@ -95,14 +106,16 @@ pub fn compact(n: u64) -> String {
     match n { n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6), n if n >= 1_000 => format!("{:.0}K", n as f64 / 1e3), n => n.to_string() }
 }
 
-pub async fn search(q: &str) -> Result<Vec<Item>> {
+pub async fn search(q: &str) -> Result<Vec<Item>> { let q = q.to_string(); guarded(async move { search_raw(&q).await }).await }
+async fn search_raw(q: &str) -> Result<Vec<Item>> {
     offline()?;
     let r = rp().music_search_main(q).await?;
     Ok(r.items.items.iter().filter_map(music_item).collect())
 }
 
 /// Search like YouTube Music's results page: songs, artists, albums and playlists sections (fetched in parallel).
-pub async fn search_all(q: &str) -> Result<Vec<Shelf>> {
+pub async fn search_all(q: &str) -> Result<Vec<Shelf>> { let q = q.to_string(); guarded(async move { search_all_raw(&q).await }).await }
+async fn search_all_raw(q: &str) -> Result<Vec<Shelf>> {
     offline()?;
     let r = rp();
     let (t, ar, al, pl) = tokio::join!(r.music_search_tracks(q), r.music_search_artists(q), r.music_search_albums(q), r.music_search_playlists(q, false));
@@ -115,20 +128,23 @@ pub async fn search_all(q: &str) -> Result<Vec<Shelf>> {
     Ok(out)
 }
 
-pub async fn search_songs(q: &str) -> Result<Vec<Song>> {
+pub async fn search_songs(q: &str) -> Result<Vec<Song>> { let q = q.to_string(); guarded(async move { search_songs_raw(&q).await }).await }
+async fn search_songs_raw(q: &str) -> Result<Vec<Song>> {
     offline()?;
     let r = rp().music_search_tracks(q).await?;
     Ok(r.items.items.iter().map(song).collect())
 }
 
-pub async fn suggestions(q: &str) -> Result<(Vec<String>, Vec<Item>)> {
+pub async fn suggestions(q: &str) -> Result<(Vec<String>, Vec<Item>)> { let q = q.to_string(); guarded(async move { suggestions_raw(&q).await }).await }
+async fn suggestions_raw(q: &str) -> Result<(Vec<String>, Vec<Item>)> {
     offline()?;
     let s = rp().music_search_suggestion(q).await?;
     Ok((s.terms, s.items.iter().filter_map(music_item).collect()))
 }
 
 /// "Explore": new releases, charts, moods & genres.
-pub async fn explore() -> Result<Vec<Shelf>> {
+pub async fn explore() -> Result<Vec<Shelf>> {  guarded(async move { explore_raw().await }).await }
+async fn explore_raw() -> Result<Vec<Shelf>> {
     offline()?;
     let q = rp();
     let mut shelves = Vec::new();
@@ -145,7 +161,8 @@ pub async fn explore() -> Result<Vec<Shelf>> {
 
 pub struct AlbumPage { pub title: String, pub artists: Vec<Ref>, pub subtitle: String, pub thumbnail: Option<String>, pub description: Option<String>, pub songs: Vec<Song> }
 
-pub async fn album_page(id: &str) -> Result<AlbumPage> {
+pub async fn album_page(id: &str) -> Result<AlbumPage> { let id = id.to_string(); guarded(async move { album_page_raw(&id).await }).await }
+async fn album_page_raw(id: &str) -> Result<AlbumPage> {
     offline()?;
     let a = rp().music_album(id).await?;
     let cover = thumb(&a.cover, 720);
@@ -157,7 +174,8 @@ pub async fn album_page(id: &str) -> Result<AlbumPage> {
     })
 }
 
-pub async fn playlist_page(id: &str) -> Result<AlbumPage> {
+pub async fn playlist_page(id: &str) -> Result<AlbumPage> { let id = id.to_string(); guarded(async move { playlist_page_raw(&id).await }).await }
+async fn playlist_page_raw(id: &str) -> Result<AlbumPage> {
     offline()?;
     let q = rp();
     let mut p = q.music_playlist(id).await?;
@@ -171,7 +189,8 @@ pub async fn playlist_page(id: &str) -> Result<AlbumPage> {
 
 pub struct ArtistPage { pub name: String, pub image: Option<String>, pub description: Option<String>, pub subscribers: Option<String>, pub radio: Option<String>, pub shelves: Vec<Shelf> }
 
-pub async fn artist_page(id: &str) -> Result<ArtistPage> {
+pub async fn artist_page(id: &str) -> Result<ArtistPage> { let id = id.to_string(); guarded(async move { artist_page_raw(&id).await }).await }
+async fn artist_page_raw(id: &str) -> Result<ArtistPage> {
     offline()?;
     // The whole discography (all albums and singles, not only the first row YouTube shows); the short page if that fails.
     let a = match rp().music_artist(id, true).await { Ok(a) => a, Err(_) => rp().music_artist(id, false).await? };
@@ -190,17 +209,20 @@ pub async fn artist_page(id: &str) -> Result<ArtistPage> {
 }
 
 /// Endless "radio" for a song (what YouTube Music plays after it).
-pub async fn radio(video_id: &str) -> Result<Vec<Song>> {
+pub async fn radio(video_id: &str) -> Result<Vec<Song>> { let video_id = video_id.to_string(); guarded(async move { radio_raw(&video_id).await }).await }
+async fn radio_raw(video_id: &str) -> Result<Vec<Song>> {
     offline()?;
     Ok(rp().music_radio_track(video_id).await?.items.iter().map(song).collect())
 }
 
-pub async fn radio_playlist(id: &str) -> Result<Vec<Song>> {
+pub async fn radio_playlist(id: &str) -> Result<Vec<Song>> { let id = id.to_string(); guarded(async move { radio_playlist_raw(&id).await }).await }
+async fn radio_playlist_raw(id: &str) -> Result<Vec<Song>> {
     offline()?;
     Ok(rp().music_radio(id).await?.items.iter().map(song).collect())
 }
 
-pub async fn related(video_id: &str) -> Result<Vec<Shelf>> {
+pub async fn related(video_id: &str) -> Result<Vec<Shelf>> { let video_id = video_id.to_string(); guarded(async move { related_raw(&video_id).await }).await }
+async fn related_raw(video_id: &str) -> Result<Vec<Shelf>> {
     offline()?;
     let q = rp();
     let d = q.music_details(video_id).await?;
@@ -219,7 +241,8 @@ pub async fn related(video_id: &str) -> Result<Vec<Shelf>> {
 }
 
 /// Plain lyrics from YouTube Music (with the "Source: …" footer).
-pub async fn lyrics(video_id: &str) -> Result<Option<(String, String)>> {
+pub async fn lyrics(video_id: &str) -> Result<Option<(String, String)>> { let video_id = video_id.to_string(); guarded(async move { lyrics_raw(&video_id).await }).await }
+async fn lyrics_raw(video_id: &str) -> Result<Option<(String, String)>> {
     offline()?;
     let q = rp();
     let d = q.music_details(video_id).await?;
@@ -229,7 +252,8 @@ pub async fn lyrics(video_id: &str) -> Result<Option<(String, String)>> {
 }
 
 /// Full song info (for opening a youtube link).
-pub async fn track(video_id: &str) -> Result<Song> {
+pub async fn track(video_id: &str) -> Result<Song> { let video_id = video_id.to_string(); guarded(async move { track_raw(&video_id).await }).await }
+async fn track_raw(video_id: &str) -> Result<Song> {
     offline()?;
     Ok(song(&rp().music_details(video_id).await?.track))
 }
@@ -248,12 +272,14 @@ pub fn parse_link(text: &str) -> Option<(char, String)> {
 
 
 /// Genres and moods for the Search page (id, name, tile colour).
-pub async fn genres() -> Result<Vec<(String, String, u32)>> {
+pub async fn genres() -> Result<Vec<(String, String, u32)>> {  guarded(async move { genres_raw().await }).await }
+async fn genres_raw() -> Result<Vec<(String, String, u32)>> {
     offline()?;
     Ok(rp().music_genres().await?.into_iter().map(|g| (g.id, g.name, g.color)).collect())
 }
 /// A genre's page: its sections of playlists.
-pub async fn genre(id: &str) -> Result<Vec<Shelf>> {
+pub async fn genre(id: &str) -> Result<Vec<Shelf>> { let id = id.to_string(); guarded(async move { genre_raw(&id).await }).await }
+async fn genre_raw(id: &str) -> Result<Vec<Shelf>> {
     offline()?;
     let g = rp().music_genre(id).await?;
     Ok(g.sections.iter().filter(|s| !s.playlists.is_empty()).map(|s| Shelf { id: None, title: s.name.clone(), items: s.playlists.iter().map(playlist).collect(), list: false }).collect())
@@ -275,7 +301,8 @@ fn comment(c: &rustypipe::model::Comment) -> CommentItem {
 }
 
 /// The same guest request YouTube's own page makes for a video; the first comments come with it.
-pub async fn song_info(video_id: &str) -> Result<SongInfo> {
+pub async fn song_info(video_id: &str) -> Result<SongInfo> { let video_id = video_id.to_string(); guarded(async move { song_info_raw(&video_id).await }).await }
+async fn song_info_raw(video_id: &str) -> Result<SongInfo> {
     offline()?;
     let q = rp();
     let d = q.video_details(video_id).await?;
@@ -287,14 +314,16 @@ pub async fn song_info(video_id: &str) -> Result<SongInfo> {
 }
 
 /// The next page of comments.
-pub async fn more_comments(ctoken: &str, visitor: Option<&str>) -> Result<(Vec<CommentItem>, Option<String>)> {
+pub async fn more_comments(ctoken: &str, visitor: Option<&str>) -> Result<(Vec<CommentItem>, Option<String>)> { let ctoken = ctoken.to_string(); let visitor = visitor.map(str::to_string); guarded(async move { more_comments_raw(&ctoken, visitor.as_deref()).await }).await }
+async fn more_comments_raw(ctoken: &str, visitor: Option<&str>) -> Result<(Vec<CommentItem>, Option<String>)> {
     offline()?;
     let p = rp().video_comments(ctoken, visitor).await?;
     Ok((p.items.iter().map(comment).collect(), p.ctoken.clone()))
 }
 
 /// An artist's photo (the header only, not the discography).
-pub async fn artist_image(id: &str) -> Result<Option<String>> {
+pub async fn artist_image(id: &str) -> Result<Option<String>> { let id = id.to_string(); guarded(async move { artist_image_raw(&id).await }).await }
+async fn artist_image_raw(id: &str) -> Result<Option<String>> {
     offline()?;
     Ok(thumb(&rp().music_artist(id, false).await?.header_image, 544))
 }

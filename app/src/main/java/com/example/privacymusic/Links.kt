@@ -17,5 +17,5 @@ object Links {
     const val ISSUES = "https://github.com/CEOofFameIndustry/Privacy-Music/issues/new"
 
     /** Address for bug reports by e-mail. Empty = the user picks any app from the share sheet. */
-    const val BUG_EMAIL = "2secondary2surfaced@protonmail.com"
+    const val BUG_EMAIL = "1glimmery.bedabble.ceaseless@protonmail.com"
 }

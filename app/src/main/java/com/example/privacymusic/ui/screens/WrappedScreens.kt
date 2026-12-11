@@ -75,19 +75,26 @@ private fun persona(s: StatsCalc.Stats): Triple<String, String, androidx.compose
 
 private fun weekday(i: Int) = listOf(T("понеділок"), T("вівторок"), T("середа"), T("четвер"), T("п'ятниця"), T("субота"), T("неділя"))[i]
 
-/** A number that counts up when the card appears. */
+/**
+ * A number that counts up the first time its card is shown. Later (the statistics refresh while music plays, or the
+ * card comes back into view) it moves on from the number it shows — it never drops back to zero and flashes.
+ */
 @Composable
 private fun countUp(target: Long, play: Boolean): Long {
-    val v = remember { Animatable(0f) }
-    LaunchedEffect(target, play) { if (play) { v.snapTo(0f); v.animateTo(target.toFloat(), tween(1400, easing = FastOutSlowInEasing)) } else v.snapTo(target.toFloat()) }
-    return v.value.toLong()
+    val v = remember { Animatable(if (play) 0f else -1f) }
+    LaunchedEffect(target, play) {
+        if (!play) return@LaunchedEffect
+        if (v.value < 0f) v.snapTo(0f)
+        v.animateTo(target.toFloat(), tween(if (v.value == 0f) 1400 else 600, easing = FastOutSlowInEasing))
+    }
+    return v.value.coerceAtLeast(0f).toLong()
 }
 
-/** Slides in from below, one after another. */
+/** Slides in from below, one after another — once per card; a card already seen stays as it is (no flash). */
 @Composable
 private fun Modifier.enter(i: Int, play: Boolean): Modifier {
-    val p = remember { Animatable(if (play) 0f else 1f) }
-    LaunchedEffect(play) { if (play) { p.snapTo(0f); delay(120L * i); p.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = 260f)) } }
+    val p = remember { Animatable(0f) }
+    LaunchedEffect(play) { if (play && p.value < 1f) { delay(120L * i); p.animateTo(1f, spring(dampingRatio = 0.75f, stiffness = 260f)) } }
     return graphicsLayer { alpha = p.value.coerceIn(0f, 1f); translationY = (1f - p.value) * 60f }
 }
 
@@ -299,9 +306,14 @@ fun WrappedPager(s: StatsCalc.Stats, period: String, onStory: () -> Unit) {
     val cards = remember(s) { wrapCards(s) }
     val pager: PagerState = rememberPagerState { cards.size }
     val scope = rememberCoroutineScope()
+    // Cards that have played their entrance: shown as they are from then on (swiping back and forth doesn't replay it).
+    val seen = remember { mutableStateMapOf<WrapCard, Boolean>() }
+    LaunchedEffect(pager.settledPage, cards) { cards.getOrNull(pager.settledPage)?.let { seen[it] = true } }
     Column {
-        HorizontalPager(pager, Modifier.fillMaxWidth().height(500.dp), contentPadding = PaddingValues(horizontal = 24.dp), pageSpacing = 12.dp) { p ->
-            WrapCardView(cards[p], s, period, Modifier.fillMaxSize(), play = pager.settledPage == p)
+        HorizontalPager(pager, Modifier.fillMaxWidth().height(500.dp), contentPadding = PaddingValues(horizontal = 24.dp), pageSpacing = 12.dp,
+            key = { cards.getOrNull(it)?.ordinal ?: it }) { p ->
+            val card = cards[p]
+            key(card) { WrapCardView(card, s, period, Modifier.fillMaxSize(), play = seen[card] == true) }
         }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             cards.indices.forEach { i ->
