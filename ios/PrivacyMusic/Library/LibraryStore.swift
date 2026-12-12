@@ -14,7 +14,7 @@ final class LibraryStore: ObservableObject {
     }
 
     func track(id: String) -> Track? {
-        id == Track.testToneID ? Track.testTone : tracks.first { $0.id == id }
+        tracks.first { $0.id == id }
     }
 
     // MARK: Import from the Files app

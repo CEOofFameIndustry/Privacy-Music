@@ -7,7 +7,7 @@ import SwiftUI
 struct PrivacyMusicApp: App {
     @StateObject private var library: LibraryStore
     @StateObject private var player: PlayerController
-    @StateObject private var music = MusicLibrary.shared
+    @StateObject private var profiles = ProfileStore.shared
     @StateObject private var downloads = Downloads.shared
     @StateObject private var link = Link.shared
     @AppStorage(I18n.defaultsKey) private var language = I18n.defaultLanguage
@@ -28,11 +28,11 @@ struct PrivacyMusicApp: App {
             RootView()
                 .environmentObject(library)
                 .environmentObject(player)
-                .environmentObject(music)
+                .environmentObject(profiles.library)
                 .environmentObject(downloads)
                 .environmentObject(link)
                 // T() reads the language directly, so rebuilding the tree on change re-translates every screen.
-                .id(language)
+                .id(language + profiles.active)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {

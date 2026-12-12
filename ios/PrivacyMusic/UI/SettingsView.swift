@@ -8,9 +8,80 @@ struct SettingsView: View {
     @AppStorage(LiveActivity.enabledKey) private var liveActivity = true
     @AppStorage(LiveActivity.hideDetailsKey) private var hideDetails = false
 
+    @State private var taste = false
+    @State private var clear = false
+    @AppStorage("phone.preheat") private var preheat = true
+    @AppStorage("phone.quality") private var quality = "auto"
+    var palette = PhonePalette()
+
     var body: some View {
+        if UIDevice.current.userInterfaceIdiom == .phone { phoneSettings }
+        else { tabletSettings }
+    }
+
+    private var phoneSettings: some View {
         Form {
-            if UIDevice.current.userInterfaceIdiom == .phone { PhoneSettings() }
+            Section {
+                NavigationLink { ProfilesView().phoneBack() } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: "person.crop.circle.fill").font(.system(size: 40)).foregroundStyle(palette.tint)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(ProfileStore.shared.currentName).font(.headline)
+                            Text(T("Профілі")).font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }.padding(.vertical, 6)
+                }
+                Button { taste = true } label: { Label(T("Ваші виконавці"), systemImage: "person.2.fill") }
+                    .foregroundStyle(.primary)
+            }
+            Section(T("Оформлення")) {
+                NavigationLink { PhoneSettings().phoneBack() } label: {
+                    Label(T("Кольори, фон і обкладинки"), systemImage: "paintpalette.fill")
+                }
+                Picker(selection: $language) {
+                    Text(T("Як у системі")).tag("system")
+                    ForEach(I18n.languages) { Text($0.name).tag($0.code) }
+                } label: { Label(T("Мова"), systemImage: "globe") }
+            }
+            Section(T("Відтворення")) {
+                Picker(selection: $quality) {
+                    Text(T("Авто")).tag("auto")
+                    Text(T("Висока")).tag("high")
+                    Text(T("Економна")).tag("low")
+                } label: { Label(T("Якість звуку"), systemImage: "waveform") }
+                Toggle(T("Швидкий старт"), isOn: $preheat)
+                NavigationLink { DevicesView().phoneSurface().phoneBack() } label: {
+                    Label(T("Пристрої поруч"), systemImage: "laptopcomputer.and.iphone")
+                }
+                Button { showEq = true } label: { Label(T("Еквалайзер"), systemImage: "slider.vertical.3") }
+            }
+            Section(T("Приватність")) {
+                Toggle(T("Приховувати назву й обкладинку"), isOn: $hideDetails)
+                    .onChange(of: hideDetails) { _, _ in player.publishState() }
+                Toggle(T("Збирати статистику"), isOn: $music.statsOn)
+                NavigationLink { StatsView().phoneBack() } label: {
+                    Label(T("Статистика"), systemImage: "chart.bar.fill")
+                }
+                NavigationLink { PhoneBackupView().phoneBack() } label: {
+                    Label(T("Резервні копії"), systemImage: "externaldrive.fill")
+                }
+                Button(T("Очистити історію прослуховування"), role: .destructive) { clear = true }
+            }
+            Section {
+                LabeledContent("Privacy Music", value: appVersion)
+            }
+        }
+        .phoneSurface()
+        .navigationTitle(T("Налаштування"))
+        .sheet(isPresented: $showEq) { EqualizerSheet() }
+        .fullScreenCover(isPresented: $taste) { PhoneTastePicker() }
+        .confirmationDialog(T("Очистити історію прослуховування?"), isPresented: $clear, titleVisibility: .visible) {
+            Button(T("Очистити"), role: .destructive) { music.clearHistory() }
+        }
+    }
+
+    private var tabletSettings: some View {
+        Form {
             Section(T("Мова інтерфейсу")) {
                 Picker(T("Мова"), selection: $language) {
                     Text(T("Як у системі")).tag("system")

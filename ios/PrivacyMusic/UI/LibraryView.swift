@@ -6,13 +6,13 @@ struct LibraryView: View {
     @EnvironmentObject private var library: LibraryStore
     @EnvironmentObject private var player: PlayerController
     @State private var importing = false
-    @State private var namingPlaylist = false
-    @State private var importingPlaylist = false
+    @EnvironmentObject private var music: MusicLibrary
+    @EnvironmentObject private var downloads: Downloads
 
     var body: some View {
         Group {
             if UIDevice.current.userInterfaceIdiom == .phone {
-                phoneLibrary.listStyle(.insetGrouped)
+                phoneLibrary
             } else {
                 tabletLibrary
             }
@@ -46,51 +46,96 @@ struct LibraryView: View {
 
     var palette = PhonePalette()
 
-    private var phoneLibrary: some View {
-        List {
-            Section {
-                NavigationLink { PlaylistsView() } label: {
-                    Label(T("Усі плейлисти"), systemImage: "music.note.list")
-                }
-                PlaylistActionButtons(create: { namingPlaylist = true }, importPlaylist: { importingPlaylist = true })
-            } header: {
-                sectionTitle(T("Плейлисти"))
-            }
-            Section {
-                likedLink
-                downloadsLink
-            } header: {
-                sectionTitle(T("Колекція"))
-            }
-            Section {
-                historyLink
-                statisticsLink
-                queueLink
-            } header: {
-                sectionTitle(T("Відтворення"))
-            }
-            Section {
-                if library.tracks.isEmpty { emptyState }
-                importedTracks
-                testTrack
-            } header: {
-                sectionTitle(T("На цьому пристрої"))
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .background {
-            LinearGradient(colors: [palette.bright.opacity(0.18), Color(uiColor: .systemGroupedBackground)],
-                           startPoint: .topLeading, endPoint: .center).ignoresSafeArea()
-        }
-        .modifier(PlaylistActionPresentation(naming: $namingPlaylist, importing: $importingPlaylist))
+    private var collection: [Track] {
+        var seen = Set<String>()
+        let songs = music.liked + downloads.songs + music.playlists.flatMap(\.songs)
+        return songs.filter { seen.insert($0.id).inserted }.map(\.track) + library.tracks
     }
 
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title)
-            .font(.title3.bold())
-            .foregroundStyle(.primary)
-            .textCase(nil)
-            .accessibilityAddTraits(.isHeader)
+    private var phoneLibrary: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                if palette.dense {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) { categories }.padding(.horizontal)
+                    }
+                } else {
+                    VStack(spacing: 0) { categories }
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .phoneGlass(radius: 26).padding(.horizontal)
+                }
+                if palette.dense && !music.playlists.isEmpty {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 16)], spacing: 20) {
+                        ForEach(music.playlists) { list in
+                            NavigationLink {
+                                UserPlaylistView(id: list.id).phoneBack().phoneSurface()
+                            } label: {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    RemoteImage(url: YTParser.resize(list.songs.first?.thumbnail, 400))
+                                        .aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 15))
+                                    Text(list.name).font(.headline).lineLimit(1)
+                                    Text(T("{0} пісень", list.songs.count)).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }.padding(.horizontal)
+                }
+                HomeTrackShelf(title: T("Нещодавно додані"), tracks: Array(collection.prefix(24)))
+                HStack {
+                    queueLink
+                    Spacer()
+                    statisticsLink
+                }.font(.subheadline.bold()).padding().phoneGlass(radius: 20).padding(.horizontal)
+            }.padding(.vertical, 10)
+        }
+        .buttonStyle(.plain)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                NavigationLink { StatsView().phoneBack() } label: {
+                    Label(T("Статистика"), systemImage: "chart.bar.fill")
+                }
+                NavigationLink { SettingsView().phoneBack() } label: {
+                    Label(T("Налаштування"), systemImage: "gearshape")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var categories: some View {
+        category(T("Плейлисти"), "music.note.list", music.playlists.count) { PlaylistsView() }
+        category(T("Вподобані"), "heart.fill", music.liked.count) { LikedSongsView() }
+        category(T("Альбоми"), "square.stack.fill") { LibraryGroups(tracks: collection, albums: true) }
+        category(T("Виконавці"), "music.mic") { LibraryGroups(tracks: collection, albums: false) }
+        category(T("Завантажено"), "arrow.down.circle.fill", downloads.songs.count) { DownloadsView() }
+        category(T("Історія"), "clock.fill") { HistoryView() }
+        category(T("На цьому пристрої"), "iphone", library.tracks.count) {
+            List {
+                if library.tracks.isEmpty { emptyState }
+                importedTracks
+            }.navigationTitle(T("На цьому пристрої"))
+                .toolbar { Button { importing = true } label: { Label(T("Додати музику"), systemImage: "plus") } }
+        }
+    }
+
+    private func category<Destination: View>(_ title: String, _ icon: String, _ count: Int? = nil,
+                                             @ViewBuilder destination: () -> Destination) -> some View {
+        NavigationLink {
+            destination().phoneSurface().phoneBack()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon).foregroundStyle(palette.tint).frame(width: 26)
+                Text(title).font(palette.dense ? .subheadline.bold() : .headline)
+                if !palette.dense {
+                    Spacer()
+                    if let count { Text("\(count)").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary) }
+                    Image(systemName: "chevron.forward").font(.caption.bold()).foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, palette.dense ? 14 : 2)
+            .frame(minHeight: palette.dense || palette.compact ? 46 : 54)
+            .background { if palette.dense { Capsule().fill(.thinMaterial) } }
+            .contentShape(Rectangle())
+        }
     }
 
     private var tabletLibrary: some View {
@@ -110,7 +155,6 @@ struct LibraryView: View {
                     emptyState
                 }
             }
-            Section(T("Тестовий трек")) { testTrack }
             if !library.tracks.isEmpty {
                 Section(T("Пісні")) { importedTracks }
             }
@@ -136,23 +180,15 @@ struct LibraryView: View {
     }
 
     private var statisticsLink: some View {
-        NavigationLink { StatsView() } label: {
+        NavigationLink { StatsView().phoneBack() } label: {
             Label(T("Статистика"), systemImage: "chart.bar.fill")
         }
     }
 
     private var queueLink: some View {
-        NavigationLink { QueueView() } label: {
+        NavigationLink { QueueView().phoneSurface().phoneBack() } label: {
             Label(T("Черга"), systemImage: "list.bullet")
         }
-    }
-
-    private var testTrack: some View {
-        TrackRow(track: Track.testTone, isCurrent: player.current?.id == Track.testToneID)
-            .contentShape(Rectangle())
-            .onTapGesture { player.play([Track.testTone], startAt: 0) }
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { player.play([Track.testTone], startAt: 0) }
     }
 
     private var importedTracks: some View {
@@ -179,12 +215,6 @@ struct LibraryView: View {
         VStack(alignment: .leading, spacing: 12) {
             Label(T("Медіатека порожня"), systemImage: "music.note.house")
                 .font(.headline)
-            Text(T("Додайте музику із застосунку «Файли»: натисніть «Додати музику» і виберіть аудіофайли (MP3, M4A, AAC, WAV, AIFF, FLAC). Файли копіюються в пам'ять застосунку й нікуди не надсилаються."))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Text(T("Щоб перевірити звук без інтернету, увімкніть тестовий трек нижче."))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
             Button { importing = true } label: { Label(T("Додати музику"), systemImage: "plus.circle.fill") }
                 .buttonStyle(.borderedProminent)
         }
@@ -221,5 +251,54 @@ struct TrackRow: View {
             }
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct LibraryGroups: View {
+    let tracks: [Track]
+    let albums: Bool
+    @EnvironmentObject private var player: PlayerController
+
+    var body: some View {
+        let groups = Dictionary(grouping: tracks) { track in
+            albums ? (track.albumID ?? track.album ?? "") : (track.artistID ?? track.artist ?? "")
+        }
+        let keys = groups.keys.filter { !$0.isEmpty }.sorted {
+            title(groups[$0]?.first).localizedCaseInsensitiveCompare(title(groups[$1]?.first)) == .orderedAscending
+        }
+        List {
+            if keys.isEmpty { ContentUnavailableView(T("Поки немає даних"), systemImage: "music.note") }
+            ForEach(keys, id: \.self) { key in
+                if let items = groups[key], let first = items.first {
+                    NavigationLink {
+                        List {
+                            if let id = albums ? first.albumID : first.artistID {
+                                NavigationLink { BrowsePageView(browseId: id).phoneSurface().phoneBack() } label: {
+                                    Label(title(first), systemImage: "music.note.house")
+                                }
+                            }
+                            ForEach(Array(items.enumerated()), id: \.element.id) { index, track in
+                                Button { player.play(items, startAt: index) } label: {
+                                    TrackRow(track: track, isCurrent: player.current?.id == track.id)
+                                }.buttonStyle(.plain)
+                            }
+                        }.navigationTitle(title(first)).phoneSurface().phoneBack()
+                    } label: {
+                        HStack(spacing: 14) {
+                            CoverView(track: first, size: 54)
+                                .clipShape(RoundedRectangle(cornerRadius: albums ? 9 : 27))
+                            VStack(alignment: .leading) {
+                                Text(title(first)).font(.headline)
+                                Text(T("{0} пісень", items.count)).font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }.navigationTitle(albums ? T("Альбоми") : T("Виконавці"))
+    }
+
+    private func title(_ track: Track?) -> String {
+        (albums ? track?.album : track?.artist) ?? ""
     }
 }

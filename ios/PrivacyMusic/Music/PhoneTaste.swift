@@ -1,0 +1,180 @@
+import Foundation
+import Combine
+
+/// A seed can be picked offline, before the catalogue supplies its portrait and channel.
+struct TasteArtist: Codable, Identifiable, Hashable {
+    var name: String
+    var browseID: String?
+    var thumbnail: String?
+    var id: String { name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
+    func matches(_ other: Self) -> Bool {
+        id == other.id || (browseID != nil && browseID == other.browseID)
+    }
+
+    static func unique(_ artists: [Self]) -> [Self] {
+        var names = Set<String>()
+        var channels = Set<String>()
+        return artists.filter {
+            guard !$0.id.isEmpty, names.insert($0.id).inserted else { return false }
+            if let channel = $0.browseID { return channels.insert(channel).inserted }
+            return true
+        }
+    }
+
+    private static let families = [
+        ["Linkin Park", "Evanescence", "Bring Me The Horizon", "Paramore", "System Of A Down", "Korn"],
+        ["Billie Eilish", "Lana Del Rey", "Olivia Rodrigo", "Sabrina Carpenter", "Taylor Swift", "Lorde"],
+        ["Океан Ельзи", "The Hardkiss", "Бумбокс", "Один в каное", "Без Обмежень", "Скрябін"],
+        ["The Weeknd", "SZA", "Frank Ocean", "Bruno Mars", "Rihanna", "Ariana Grande"],
+        ["Arctic Monkeys", "The Neighbourhood", "The 1975", "Tame Impala", "Gorillaz", "Radiohead"],
+        ["Kendrick Lamar", "Tyler, The Creator", "J. Cole", "Travis Scott", "Eminem", "Drake"],
+        ["KOLA", "Klavdia Petrivna", "Jerry Heil", "DOROFEEVA", "alyona alyona", "YAKTAK"],
+        ["Daft Punk", "The Chemical Brothers", "Justice", "Disclosure", "Fred again..", "Skrillex"],
+        ["BLACKPINK", "BTS", "Stray Kids", "aespa", "TWICE", "NewJeans"],
+        ["Queen", "David Bowie", "Pink Floyd", "AC/DC", "Led Zeppelin", "Metallica"],
+        ["Bad Bunny", "KAROL G", "J Balvin", "Shakira", "ROSALÍA", "Rauw Alejandro"],
+        ["Adele", "Coldplay", "Ed Sheeran", "Harry Styles", "Sam Smith", "Dua Lipa"]
+    ]
+    static let seeds = families.map { TasteArtist(name: $0[0]) }
+
+    static func neighbours(of artist: Self) -> [Self] {
+        guard let group = families.first(where: { $0.contains(where: { $0.lowercased() == artist.id }) }) else { return [] }
+        return group.map { Self(name: $0) }.filter { !$0.matches(artist) }
+    }
+
+    static func catalogue(_ shelves: [Shelf], includeCredits: Bool = false) -> [Self] {
+        let items = shelves.flatMap(\.items)
+        var artists = items.compactMap { item -> Self? in
+            guard case .artist(let a) = item else { return nil }
+            return Self(name: a.name, browseID: a.browseId, thumbnail: a.thumbnail)
+        }
+        if includeCredits {
+            for song in items.compactMap(\.song) {
+                for ref in song.artists where ref.id != nil {
+                    artists.append(Self(name: ref.name, browseID: ref.id))
+                }
+            }
+        }
+        return unique(artists)
+    }
+
+    func resolved() async -> Self {
+        if browseID != nil { return self }
+        guard let result = try? await YTMusic.shared.search(name) else { return self }
+        return Self.catalogue(result, includeCredits: true).first(where: { matches($0) }) ?? self
+    }
+}
+
+@MainActor
+final class PhoneTaste: ObservableObject {
+    static let shared = PhoneTaste()
+    private struct Preferences: Codable {
+        var artists: [TasteArtist] = []
+        var pins: [Song] = []
+        var hidden: [Song] = []
+    }
+    @Published private var preferences = Preferences()
+    @Published private(set) var profileID = ""
+    private let defaults: UserDefaults
+    private let currentProfile: () -> String
+    private var key: String { "phone.taste." + profileID }
+    var artists: [TasteArtist] { preferences.artists }
+    var pins: [Song] { preferences.pins }
+    var hidden: [Song] { preferences.hidden }
+
+    init(defaults: UserDefaults = .standard, currentProfile: @escaping () -> String = { PhoneProfile.currentID }) {
+        self.defaults = defaults
+        self.currentProfile = currentProfile
+        reload()
+    }
+
+    func reload() {
+        profileID = currentProfile()
+        preferences = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) } ?? Preferences()
+    }
+
+    private func save() {
+        if let data = try? JSONEncoder().encode(preferences) { defaults.set(data, forKey: key) }
+    }
+
+    func setArtists(_ updated: [TasteArtist], restoring ids: Set<String> = []) {
+        preferences.artists = TasteArtist.unique(updated)
+        preferences.hidden.removeAll { ids.contains($0.id) }
+        save()
+    }
+
+    func isPinned(_ id: String) -> Bool { pins.contains { $0.id == id } }
+    func isHidden(_ id: String) -> Bool { hidden.contains { $0.id == id } }
+
+    func togglePin(_ song: Song) {
+        if isPinned(song.id) {
+            preferences.pins.removeAll { $0.id == song.id }
+        } else {
+            preferences.hidden.removeAll { $0.id == song.id }
+            preferences.pins.insert(song, at: 0)
+        }
+        save()
+    }
+
+    func toggleHidden(_ song: Song) {
+        if isHidden(song.id) {
+            preferences.hidden.removeAll { $0.id == song.id }
+        } else {
+            preferences.pins.removeAll { $0.id == song.id }
+            preferences.hidden.insert(song, at: 0)
+        }
+        save()
+    }
+}
+
+struct TasteMix: Identifiable {
+    let artist: TasteArtist
+    let songs: [Song]
+    let related: [TasteArtist]
+    var id: String { artist.id }
+
+    /// Only explicit artist choices reach this function. Likes and play history are merged locally below.
+    static func fetch(_ choice: TasteArtist) async -> Self {
+        var artist = await choice.resolved()
+        var related: [TasteArtist] = []
+        var songs: [Song] = []
+        var radio: [Song] = []
+        if !Task.isCancelled, let id = artist.browseID, let page = try? await YTMusic.shared.browse(id) {
+            artist.thumbnail = artist.thumbnail ?? page.header?.thumbnail
+            related = TasteArtist.catalogue(page.shelves)
+            songs = page.shelves.flatMap(\.items).compactMap(\.song).filter { !$0.isVideo }
+            if !Task.isCancelled, let playlist = page.header?.radioPlaylistId {
+                radio = (try? await YTMusic.shared.queue(playlistId: playlist).songs) ?? []
+            }
+        }
+        if songs.isEmpty && radio.isEmpty && !Task.isCancelled {
+            let matches = (try? await YTMusic.shared.search(artist.name)) ?? []
+            songs = matches.flatMap(\.items).compactMap(\.song).filter { song in
+                song.artists.contains { artist.matches(TasteArtist(name: $0.name, browseID: $0.id)) }
+            }
+        }
+        return Self(artist: artist, songs: weave([songs, radio], excluding: [], limit: 30), related: related)
+    }
+
+    /// Round-robin lets a small source contribute even if the first source contains hundreds of songs.
+    static func weave(_ sources: [[Song]], excluding hidden: Set<String>, limit: Int) -> [Song] {
+        guard limit > 0 else { return [] }
+        var seen = hidden
+        var iterators = sources.map { $0.makeIterator() }
+        var result: [Song] = []
+        while result.count < limit {
+            let before = result.count
+            for i in iterators.indices {
+                while let song = iterators[i].next() {
+                    guard !song.isVideo, !song.id.isEmpty, !song.id.hasPrefix("local:"), seen.insert(song.id).inserted else { continue }
+                    result.append(song)
+                    if result.count == limit { return result }
+                    break
+                }
+            }
+            if result.count == before { break }
+        }
+        return result
+    }
+}

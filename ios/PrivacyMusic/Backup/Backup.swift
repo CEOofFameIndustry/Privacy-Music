@@ -100,3 +100,26 @@ enum Backup {
         return (json, payload)
     }
 }
+
+extension Backup {
+    enum Protection {
+        case encrypted(Data)
+        case plain
+    }
+
+    static func recoveryKey() -> Data {
+        SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+    }
+
+    static func export(_ library: BackupLibrary, protection: Protection) throws -> Data {
+        let json = try library.json()
+        switch protection {
+        case .plain: return json
+        case .encrypted(let key):
+            guard key.count == 32 else { throw BackupError.wrongKeyOrDamaged }
+            let box = try AES.GCM.seal(Gzip.compress(json), using: SymmetricKey(data: key), authenticating: magic)
+            guard let body = box.combined else { throw BackupError.badPayload }
+            return magic + body
+        }
+    }
+}

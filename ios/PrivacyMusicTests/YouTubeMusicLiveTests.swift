@@ -59,6 +59,28 @@ final class YouTubeMusicLiveTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(again), 0.5)
     }
 
+    @MainActor
+    func testTimeToFirstMediaProgress() async throws {
+        try await online()
+        let player = try XCTUnwrap(PlayerController.shared)
+        let song = Song(id: "9bZkp7q19f0", title: "Start latency")
+        defer { player.pause() }
+        await StreamResolver.shared.forget(song.id)
+        for mode in ["uncached URL", "cached URL"] {
+            let start = ProcessInfo.processInfo.systemUptime
+            player.playSongs([song], startAt: 0)
+            var elapsed: Double { ProcessInfo.processInfo.systemUptime - start }
+            while elapsed < 60 && (player.isBuffering || player.position <= 0) {
+                if let failure = player.failure { return XCTFail(failure.message) }
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            XCTAssertGreaterThan(player.position, 0)
+            XCTAssertFalse(player.isBuffering)
+            print("First media progress (\(mode)): \(elapsed) s at \(player.position)")
+            player.pause()
+        }
+    }
+
     /// Exercise the native media stack as well as the HTTP client. Seek near each
     /// natural end so the test crosses three boundaries without playing full songs.
     @MainActor
