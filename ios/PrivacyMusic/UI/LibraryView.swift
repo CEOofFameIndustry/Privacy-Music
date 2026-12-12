@@ -44,6 +44,8 @@ struct LibraryView: View {
         }
     }
 
+    private var palette = PhonePalette()
+
     private var phoneLibrary: some View {
         List {
             Section {
@@ -74,6 +76,11 @@ struct LibraryView: View {
             } header: {
                 sectionTitle(T("На цьому пристрої"))
             }
+        }
+        .scrollContentBackground(.hidden)
+        .background {
+            LinearGradient(colors: [palette.bright.opacity(0.18), Color(uiColor: .systemGroupedBackground)],
+                           startPoint: .topLeading, endPoint: .center).ignoresSafeArea()
         }
         .modifier(PlaylistActionPresentation(naming: $namingPlaylist, importing: $importingPlaylist))
     }

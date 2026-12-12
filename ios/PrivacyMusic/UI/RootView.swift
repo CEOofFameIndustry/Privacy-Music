@@ -9,6 +9,9 @@ struct RootView: View {
     @State private var showNowPlaying = false
     @State private var selection = Tab.home
 
+    private var palette = PhonePalette()
+    private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+
     var body: some View {
         TabView(selection: $selection) {
             tab { HomeView(openSearch: { selection = .search }, openLibrary: { selection = .library }) }
@@ -24,10 +27,13 @@ struct RootView: View {
                 .tabItem { Label(T("Налаштування"), systemImage: "gearshape") }
                 .tag(Tab.settings)
         }
+        .tint(phone ? palette.tint : nil)
+        .preferredColorScheme(phone ? palette.mode : nil)
         .sheet(isPresented: $showNowPlaying) {
-            NowPlayingView()
+            NowPlayingView().tint(phone ? palette.tint : nil)
+                .modifier(PlaybackFailureAlert(enabled: true))
         }
-        .sheet(item: $music.addToPlaylist) { pick in AddToPlaylistSheet(songs: pick.songs) }
+        .sheet(item: Binding(get: { showNowPlaying ? nil : music.addToPlaylist }, set: { music.addToPlaylist = $0 })) { pick in AddToPlaylistSheet(songs: pick.songs) }
         .alert(T("Завантаження"), isPresented: Binding(get: { downloads.lastError != nil }, set: { if !$0 { downloads.lastError = nil } })) {
             Button(T("Закрити"), role: .cancel) {}
         } message: { Text(downloads.lastError ?? "") }
@@ -37,12 +43,7 @@ struct RootView: View {
                 showNowPlaying = true
             }
         }
-        .alert(T("Не вдалося відтворити"), isPresented: failureShown, presenting: player.failure) { _ in
-            Button(T("Пропустити")) { player.skipFailed() }
-            Button(T("Закрити"), role: .cancel) {}
-        } message: { failure in
-            Text(verbatim: failure.track.displayTitle + "\n" + failure.message)
-        }
+        .modifier(PlaybackFailureAlert(enabled: !showNowPlaying))
     }
 
     private func tab<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -54,7 +55,24 @@ struct RootView: View {
             }
     }
 
+}
+
+private struct PlaybackFailureAlert: ViewModifier {
+    @EnvironmentObject private var player: PlayerController
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        content
+        .alert(T("Не вдалося відтворити"), isPresented: failureShown, presenting: player.failure) { _ in
+            Button(T("Спробувати ще раз")) { player.resume() }
+            Button(T("Пропустити")) { player.skipFailed() }
+            Button(T("Закрити"), role: .cancel) {}
+        } message: { failure in
+            Text(verbatim: failure.track.displayTitle + "\n" + failure.message)
+        }
+    }
+
     private var failureShown: Binding<Bool> {
-        Binding(get: { player.failure != nil }, set: { shown in if !shown { player.failure = nil } })
+        Binding(get: { enabled && player.failure != nil }, set: { shown in if enabled && !shown { player.failure = nil } })
     }
 }
