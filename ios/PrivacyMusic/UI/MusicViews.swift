@@ -15,14 +15,16 @@ struct RemoteImage: View {
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(.quaternary)
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else {
-                Image(systemName: "music.note").foregroundStyle(.secondary)
+        Rectangle().fill(.quaternary)
+            .overlay {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    LinearGradient(colors: [.indigo.opacity(0.4), .pink.opacity(0.28), .purple.opacity(0.2)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "music.note").foregroundStyle(.secondary)
+                }
             }
-        }
         .clipShape(round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous)))
         .task(id: url) {
             image = nil
@@ -802,6 +804,9 @@ struct LikedSongsView: View {
         }
         .listStyle(.plain)
         .navigationTitle(T("Сподобалися"))
+        .onAppear {
+            if UIDevice.current.userInterfaceIdiom == .phone { player.preheat(music.liked) }
+        }
         .toolbar {
             if !music.liked.isEmpty {
                 Button { player.playSongs(music.liked, startAt: 0, shuffled: true) } label: { Label(T("Перемішати"), systemImage: "shuffle") }

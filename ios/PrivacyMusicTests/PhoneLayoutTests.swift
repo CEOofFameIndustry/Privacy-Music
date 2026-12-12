@@ -15,6 +15,7 @@ final class PhoneLayoutTests: XCTestCase {
         let song = Song(id: "dQw4w9WgXcQ", title: "Never Gonna Give You Up",
                         artists: [NameRef(name: "Rick Astley", id: nil)], duration: 213,
                         thumbnail: "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg")
+        if let url = song.thumbnail { _ = await ImageCache.shared.load(url) }
         player.play([song.track], startAt: 0)
         player.pause()
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

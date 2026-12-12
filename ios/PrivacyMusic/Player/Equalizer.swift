@@ -26,7 +26,7 @@ final class Equalizer: ObservableObject {
 
     struct State: Codable, Equatable {
         var on = false
-        var gains = Equalizer.flat
+        var gains = EqualizerFilter.flat
         var songs: [String: [Float]] = [:]
         var presets: [Preset] = []
     }
@@ -73,8 +73,18 @@ final class Equalizer: ObservableObject {
     // MARK: the audio tap
 
     /// An audio mix that runs the equalizer on this item's sound.
-    nonisolated static func attach(to item: AVPlayerItem) async {
+    static func attach(to item: AVPlayerItem) async {
         guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first else { return }
+        guard let tap = makeTap() else { return }
+        let params = AVMutableAudioMixInputParameters(track: track)
+        params.audioTapProcessor = tap
+        let mix = AVMutableAudioMix()
+        mix.inputParameters = [params]
+        item.audioMix = mix
+    }
+
+    // Callback functions execute on audio threads and must never inherit main-actor isolation.
+    nonisolated private static func makeTap() -> MTAudioProcessingTap? {
         let processor = EqualizerAudioTap()
         EqualizerTaps.shared.add(processor)
         var callbacks = MTAudioProcessingTapCallbacks(
@@ -100,12 +110,8 @@ final class Equalizer: ObservableObject {
         let status = withExtendedLifetime(processor) {
             MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tapOut)
         }
-        guard status == noErr, let tap = tapOut?.takeRetainedValue() else { return }
-        let params = AVMutableAudioMixInputParameters(track: track)
-        params.audioTapProcessor = tap
-        let mix = AVMutableAudioMix()
-        mix.inputParameters = [params]
-        await MainActor.run { item.audioMix = mix }
+        guard status == noErr else { return nil }
+        return tapOut?.takeRetainedValue()
     }
 }
 

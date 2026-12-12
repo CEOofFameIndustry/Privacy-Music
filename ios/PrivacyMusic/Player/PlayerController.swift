@@ -55,6 +55,7 @@ final class PlayerController: ObservableObject {
     private var retried = false
     private var seekToken = UUID()
     private var warmAssets: [URL: AVURLAsset] = [:]
+    private var tailTask: Task<Void, Never>?
     private var prepareTask: Task<Void, Never>?
     private var preheatTask: Task<Void, Never>?
     private var radioRequest = UUID()
@@ -198,6 +199,7 @@ final class PlayerController: ObservableObject {
 
     private func loadCurrent(autoplay: Bool, startAt: Double = 0, retry: Bool = false) {
         monitor?.cancel()
+        tailTask?.cancel()
         retried = retry
         streaming = false
         sourceDuration = nil
@@ -276,7 +278,7 @@ final class PlayerController: ObservableObject {
     private func attach(_ item: AVPlayerItem, track: Track, autoplay: Bool, startAt: Double) {
         item.preferredForwardBufferDuration = 5
         Equalizer.shared.forSong(track.videoId ?? track.id)
-        Task.detached { await Equalizer.attach(to: item) }
+        Task { await Equalizer.attach(to: item) }
         pendingSeek = startAt > 0 ? startAt : nil
         statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
             Task { @MainActor in
@@ -344,7 +346,26 @@ final class PlayerController: ObservableObject {
         guard isPlaying else { return }
         let next = repeatMode == .one ? current : (index + 1 < queue.count ? queue[index + 1] : (repeatMode == .all ? queue.first : nil))
         guard let next else { return }
+        if !fastStart, let id = next.videoId, Downloads.localFile(id) == nil { return }
         prepareTask = Task { [weak self] in await self?.warm(next) }
+    }
+
+    private func checkTail(_ item: AVPlayerItem, track: Track) {
+        guard UIDevice.current.userInterfaceIdiom == .phone, hasNext, repeatMode != .one,
+              UserDefaults.standard.object(forKey: "phone.trimTail") as? Bool != false,
+              let url = (item.asset as? AVURLAsset)?.url, url.isFileURL, !track.isBundled else { return }
+        let next = queue[index + 1 < queue.count ? index + 1 : 0]
+        if let album = track.album, album == next.album { return }
+        let length = duration
+        tailTask = Task { [weak self] in
+            let scan = Task.detached(priority: .utility) { QuietTail.end(of: url, duration: length) }
+            let end = await withTaskCancellationHandler(operation: { await scan.value }, onCancel: { scan.cancel() })
+            guard let end, !Task.isCancelled, let self, self.player.currentItem === item,
+                  self.duration > end, self.position < end, self.hasNext else { return }
+            item.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 600)
+            self.duration = end
+            self.publishState()
+        }
     }
 
     private func itemStatusChanged(_ item: AVPlayerItem, track: Track) {
@@ -366,6 +387,7 @@ final class PlayerController: ObservableObject {
                 seek(to: duration > 0 && target >= duration ? 0 : target)
             }
             publishState()
+            checkTail(item, track: track)
             // Some containers continue long after their only audio track. Don't truncate
             // genuine extended versions based on catalogue estimates or another track's clock.
             Task { [weak self] in

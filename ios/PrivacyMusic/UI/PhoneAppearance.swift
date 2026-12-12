@@ -105,7 +105,12 @@ private struct PhoneGlass: ViewModifier {
     private func material(_ content: Content, shape: RoundedRectangle) -> some View {
         content
             .background(.ultraThinMaterial, in: shape)
-            .background(palette.base.opacity(0.46), in: shape)
+            .background(palette.base.opacity(0.38), in: shape)
+            .overlay {
+                shape.fill(LinearGradient(colors: [.white.opacity(0.12), .clear, palette.tint.opacity(0.055)],
+                                          startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .allowsHitTesting(false)
+            }
             .overlay {
                 shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.36), .white.opacity(0.04),
                     .white.opacity(0.16)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.85)

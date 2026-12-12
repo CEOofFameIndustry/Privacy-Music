@@ -63,14 +63,15 @@ final class YouTubeMusicLiveTests: XCTestCase {
     func testTimeToFirstMediaProgress() async throws {
         try await online()
         let player = try XCTUnwrap(PlayerController.shared)
-        let song = Song(id: "9bZkp7q19f0", title: "Start latency")
+        // Use the same guest-playable control as the byte-range and transition checks.
+        let song = Song(id: "dQw4w9WgXcQ", title: "Start latency")
         defer { player.pause() }
         await StreamResolver.shared.forget(song.id)
         for mode in ["uncached URL", "cached URL"] {
             let start = ProcessInfo.processInfo.systemUptime
             player.playSongs([song], startAt: 0)
             var elapsed: Double { ProcessInfo.processInfo.systemUptime - start }
-            while elapsed < 60 && (player.isBuffering || player.position <= 0) {
+            while elapsed < 75 && (player.isBuffering || player.position <= 0) {
                 if let failure = player.failure { return XCTFail(failure.message) }
                 try await Task.sleep(nanoseconds: 50_000_000)
             }

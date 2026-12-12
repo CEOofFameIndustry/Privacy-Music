@@ -394,5 +394,17 @@
     "pt": "O YouTube exige login. Tente outra versão da música.",
     "tr": "YouTube oturum açmanızı gerektiriyor. Şarkının başka bir sürümünü deneyin.",
     "zh": "YouTube 要求登录。请尝试其他版本的歌曲。"
+  },
+  "Скорочувати тишу в кінці файлів": {
+    "de": "Stille am Dateiende kürzen",
+    "en": "Trim trailing silence in files",
+    "es": "Acortar el silencio al final de los archivos",
+    "fr": "Réduire le silence en fin de fichier",
+    "it": "Riduci il silenzio a fine file",
+    "ja": "ファイル末尾の無音を短くする",
+    "pl": "Skróć ciszę na końcu plików",
+    "pt": "Reduzir silêncio no fim dos arquivos",
+    "tr": "Dosya sonundaki sessizliği kısalt",
+    "zh": "缩短文件末尾的静音"
   }
 }

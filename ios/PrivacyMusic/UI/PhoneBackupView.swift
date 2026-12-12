@@ -15,12 +15,12 @@ struct PhoneBackupView: View {
             }
             Section(T("Створити копію")) {
                 NavigationLink {
-                    BackupExportView(encrypted: true)
+                    BackupExportView(encrypted: true).phoneBack()
                 } label: {
                     Label(T("Зашифрована резервна копія"), systemImage: "lock.doc")
                 }
                 NavigationLink {
-                    BackupExportView(encrypted: false)
+                    BackupExportView(encrypted: false).phoneBack()
                 } label: {
                     Label(T("Без шифрування"), systemImage: "lock.open")
                 }
@@ -28,7 +28,7 @@ struct PhoneBackupView: View {
             .disabled(music.liked.isEmpty && music.playlists.isEmpty)
             Section {
                 NavigationLink {
-                    BackupImportView()
+                    BackupImportView().phoneBack()
                 } label: {
                     Label(T("Відновити з файлу"), systemImage: "arrow.down.doc")
                 }

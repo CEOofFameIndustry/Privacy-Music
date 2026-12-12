@@ -10,6 +10,7 @@ struct SettingsView: View {
 
     @State private var taste = false
     @State private var clear = false
+    @AppStorage("phone.trimTail") private var trimTail = true
     @AppStorage("phone.preheat") private var preheat = true
     @AppStorage("phone.quality") private var quality = "auto"
     var palette = PhonePalette()
@@ -50,6 +51,7 @@ struct SettingsView: View {
                     Text(T("Економна")).tag("low")
                 } label: { Label(T("Якість звуку"), systemImage: "waveform") }
                 Toggle(T("Швидкий старт"), isOn: $preheat)
+                Toggle(T("Скорочувати тишу в кінці файлів"), isOn: $trimTail)
                 NavigationLink { DevicesView().phoneSurface().phoneBack() } label: {
                     Label(T("Пристрої поруч"), systemImage: "laptopcomputer.and.iphone")
                 }

@@ -120,6 +120,9 @@ struct UserPlaylistView: View {
             }
         }
         .navigationTitle(p?.name ?? "")
+        .onAppear {
+            if UIDevice.current.userInterfaceIdiom == .phone, let p { player.preheat(p.songs) }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let p {
@@ -463,10 +466,15 @@ struct StatsView: View {
 
     @ViewBuilder private func stories(_ c: Calc, persona: (String, String)) -> some View {
         card([.pink, .orange]) {
+            Image(systemName: "waveform.circle.fill").font(.system(size: 52))
             Text(T("Ви слухали")).font(.title2.bold())
             Text("\(c.minutes)").font(.system(size: 72, weight: .black))
             Text(T("хвилин музики")).font(.title3.bold())
-            Text(T("{0} прослуховувань • {1} пісень • {2} виконавців", c.streams, c.songs.count, c.artists.count)).font(.footnote)
+            HStack(spacing: 22) {
+                Label("\(c.streams)", systemImage: "play.fill").accessibilityLabel(T("{0} прослуховувань", c.streams))
+                Label("\(c.songs.count)", systemImage: "music.note").accessibilityLabel(T("Пісні") + " \(c.songs.count)")
+                Label("\(c.artists.count)", systemImage: "music.mic").accessibilityLabel(T("Виконавці") + " \(c.artists.count)")
+            }.font(.headline.monospacedDigit()).padding(.top, 12)
         }
         if let top = c.songs.first {
             card([.indigo, .cyan]) {

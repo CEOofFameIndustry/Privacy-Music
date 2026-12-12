@@ -68,6 +68,15 @@ actor StreamResolver {
         return T("YouTube вимагає входу. Спробуйте іншу версію пісні.")
     }
 
+    nonisolated static func validatePlayback(_ answer: JSONObj) throws {
+        let status = answer.o("playabilityStatus")?.s("status") ?? ""
+        guard status == "OK" else {
+            let reason = answer.o("playabilityStatus")?.s("reason") ?? status
+            if status == "LOGIN_REQUIRED" { throw Failure(message: Self.accessReason(reason)) }
+            throw Failure(message: reason.isEmpty ? T("YouTube не віддав цю пісню.") : reason)
+        }
+    }
+
     func warmup() async { _ = try? await playerInfo() }
 
     // MARK: - steps
@@ -130,12 +139,7 @@ actor StreamResolver {
         let answer = try await Net.json(request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body: body, headers: headers))
         let started = Date()
 
-        let status = answer.o("playabilityStatus")?.s("status") ?? ""
-        guard status == "OK" else {
-            let reason = answer.o("playabilityStatus")?.s("reason") ?? status
-            if status == "LOGIN_REQUIRED" { throw Failure(message: Self.accessReason(reason)) }
-            throw Failure(message: reason.isEmpty ? T("YouTube не віддав цю пісню.") : reason)
-        }
+        try Self.validatePlayback(answer)
         let formats = answer.o("streamingData")?.a("adaptiveFormats") ?? []
         // AAC in MP4 (AVPlayer has no Opus/WebM): itag 140 (128 kbps), else the best other MP4 audio.
         let aac = formats.filter { ($0.s("mimeType") ?? "").hasPrefix("audio/mp4") }

@@ -126,8 +126,8 @@ is lost).
 
 ## What to test
 
-1. **Airplane mode first run:** turn on airplane mode, open the app. The library is empty and explains how to
-   add music. Tap the test track: you hear a chord.
+1. **Airplane mode first run:** skip artist selection, open Library and verify that no sample audio is present.
+   Import a local track to test playback offline.
 2. **Import:** Add music → pick a few MP3/M4A files from the Files app. Check titles, artists and covers. Try one
    broken file (e.g. a renamed `.txt`): you should get a clear error.
 3. **Playback:** play/pause, drag the position slider, next/previous, reorder and delete queue items.

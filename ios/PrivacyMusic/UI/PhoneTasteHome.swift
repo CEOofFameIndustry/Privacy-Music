@@ -213,6 +213,8 @@ struct PhoneTasteHome: View {
             }
         }
         guard !Task.isCancelled, artists == taste.artists else { return }
+        let options = fetched.flatMap(\.songs).filter { !taste.isHidden($0.id) }
+        if !options.isEmpty { player.preheat(options) }
         loaded = request
         loading = false
     }

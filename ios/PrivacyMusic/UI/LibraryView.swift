@@ -71,8 +71,9 @@ struct LibraryView: View {
                                 UserPlaylistView(id: list.id).phoneBack().phoneSurface()
                             } label: {
                                 VStack(alignment: .leading, spacing: 8) {
-                                    RemoteImage(url: YTParser.resize(list.songs.first?.thumbnail, 400))
-                                        .aspectRatio(1, contentMode: .fit).clipShape(RoundedRectangle(cornerRadius: 15))
+                                    Color.clear.aspectRatio(1, contentMode: .fit)
+                                        .overlay { RemoteImage(url: YTParser.resize(list.songs.first?.thumbnail, 400)) }
+                                        .clipShape(RoundedRectangle(cornerRadius: 15))
                                     Text(list.name).font(.headline).lineLimit(1)
                                     Text(T("{0} пісень", list.songs.count)).font(.caption).foregroundStyle(.secondary)
                                 }
@@ -80,7 +81,7 @@ struct LibraryView: View {
                         }
                     }.padding(.horizontal)
                 }
-                HomeTrackShelf(title: T("Нещодавно додані"), tracks: Array(collection.prefix(24)))
+                HomeTrackShelf(title: T("Колекція"), tracks: Array(collection.prefix(24)))
                 HStack {
                     queueLink
                     Spacer()
