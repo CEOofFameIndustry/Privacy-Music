@@ -19,7 +19,7 @@ struct PhonePalette: DynamicProperty {
 }
 
 struct PhoneSettings: View {
-    private var palette = PhonePalette()
+    var palette = PhonePalette()
     var body: some View {
         Section(T("Оформлення")) {
             Picker(T("Тема"), selection: palette.$theme) {
@@ -57,7 +57,7 @@ struct PhoneSettings: View {
 /// A record cut from concentric grooves, with a different label for each local track.
 struct RecordArt: View {
     let seed: String
-    private var palette = PhonePalette()
+    var palette = PhonePalette()
     var body: some View {
         let offset = seed.utf8.reduce(0) { ($0 + Int($1)) % 45 }
         let label = Color(hue: (palette.hue + Double(offset) / 360).truncatingRemainder(dividingBy: 1),
@@ -80,7 +80,7 @@ struct RecordArt: View {
 
 struct PhoneHomeFeature: View {
     @EnvironmentObject private var player: PlayerController
-    private var palette = PhonePalette()
+    var palette = PhonePalette()
     let mix: [Track]
     let openSearch: () -> Void
     let openLibrary: () -> Void

@@ -5,7 +5,7 @@ import UIKit
 struct CoverView: View {
     let track: Track?
     let size: CGFloat
-    private var palette = PhonePalette()
+    var palette = PhonePalette()
 
     var body: some View {
         Group {

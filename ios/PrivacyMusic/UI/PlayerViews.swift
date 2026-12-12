@@ -5,7 +5,7 @@ import SwiftUI
 struct MiniPlayer: View {
     @EnvironmentObject private var player: PlayerController
     let open: () -> Void
-    private var palette = PhonePalette()
+    var palette = PhonePalette()
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     private var compact: Bool { phone && palette.compact }
 
@@ -106,7 +106,7 @@ struct NowPlayingView: View {
         }
     }
 
-    private var palette = PhonePalette()
+    var palette = PhonePalette()
 
     private var phonePlayer: some View {
         GeometryReader { proxy in

@@ -9,7 +9,7 @@ struct RootView: View {
     @State private var showNowPlaying = false
     @State private var selection = Tab.home
 
-    private var palette = PhonePalette()
+    var palette = PhonePalette()
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
     var body: some View {
