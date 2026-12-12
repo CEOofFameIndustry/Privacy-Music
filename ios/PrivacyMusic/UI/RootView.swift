@@ -19,6 +19,43 @@ struct RootView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            tabs.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            if player.current != nil {
+                MiniPlayer { showNowPlaying = true }
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+            if phone { bottomBar }
+        }
+        .background { if phone { PhoneBackdrop() } }
+        .environment(\.dynamicTypeSize, type)
+        .modifier(PhonePower())
+        .tint(phone ? palette.tint : nil)
+        .preferredColorScheme(phone ? palette.mode : nil)
+        .fullScreenCover(isPresented: Binding(get: { phone && !complete }, set: { _ in })) {
+            PhoneTastePicker().interactiveDismissDisabled()
+        }
+        .task {
+            if phone && PhonePolicy.canPrepare { await StreamResolver.shared.warmup() }
+        }
+        .sheet(isPresented: $showNowPlaying) {
+            NowPlayingView().tint(phone ? palette.tint : nil).modifier(PhonePower())
+                .modifier(PlaybackFailureAlert(enabled: true))
+        }
+        .sheet(item: Binding(get: { showNowPlaying ? nil : music.addToPlaylist }, set: { music.addToPlaylist = $0 })) { pick in AddToPlaylistSheet(songs: pick.songs) }
+        .alert(T("Завантаження"), isPresented: Binding(get: { downloads.lastError != nil }, set: { if !$0 { downloads.lastError = nil } })) {
+            Button(T("Закрити"), role: .cancel) {}
+        } message: { Text(downloads.lastError ?? "") }
+        .onOpenURL { url in
+            if url.scheme == PlayerActivityAttributes.openURL.scheme, url.host == "player", player.current != nil {
+                showNowPlaying = true
+            }
+        }
+        .modifier(PlaybackFailureAlert(enabled: !showNowPlaying))
+    }
+
+    private var tabs: some View {
         TabView(selection: $selection) {
             tab {
                 HomeView(openSearch: { selection = .search }, openLibrary: { selection = .library })
@@ -42,42 +79,6 @@ struct RootView: View {
                     .tabItem { Label(T("Налаштування"), systemImage: "gearshape") }.tag(Tab.settings)
             }
         }
-        .environment(\.dynamicTypeSize, type)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            VStack(spacing: 0) {
-                if player.current != nil {
-                    MiniPlayer { showNowPlaying = true }
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-                if phone { bottomBar }
-            }
-            .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: player.current != nil)
-        }
-        .tint(phone ? palette.tint : nil)
-        .preferredColorScheme(phone ? palette.mode : nil)
-        .fullScreenCover(isPresented: Binding(get: { phone && !complete }, set: { _ in })) {
-            PhoneTastePicker().interactiveDismissDisabled()
-        }
-        .task {
-            if phone && UserDefaults.standard.object(forKey: "phone.preheat") as? Bool != false {
-                await StreamResolver.shared.warmup()
-            }
-        }
-        .sheet(isPresented: $showNowPlaying) {
-            NowPlayingView().tint(phone ? palette.tint : nil)
-                .modifier(PlaybackFailureAlert(enabled: true))
-        }
-        .sheet(item: Binding(get: { showNowPlaying ? nil : music.addToPlaylist }, set: { music.addToPlaylist = $0 })) { pick in AddToPlaylistSheet(songs: pick.songs) }
-        .alert(T("Завантаження"), isPresented: Binding(get: { downloads.lastError != nil }, set: { if !$0 { downloads.lastError = nil } })) {
-            Button(T("Закрити"), role: .cancel) {}
-        } message: { Text(downloads.lastError ?? "") }
-        // Tapping the Live Activity (Dynamic Island or lock screen) opens the player.
-        .onOpenURL { url in
-            if url.scheme == PlayerActivityAttributes.openURL.scheme, url.host == "player", player.current != nil {
-                showNowPlaying = true
-            }
-        }
-        .modifier(PlaybackFailureAlert(enabled: !showNowPlaying))
     }
 
     private func tab<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
@@ -93,6 +94,7 @@ struct RootView: View {
             control(.library, T("Медіатека"), "books.vertical")
             control(.search, T("Пошук"), "magnifyingglass")
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
         .padding(5).phoneGlass(radius: palette.dense ? 14 : 34)
         .padding(.horizontal, palette.dense ? 0 : 10).padding(.bottom, palette.dense ? 0 : 4)
     }
@@ -100,7 +102,7 @@ struct RootView: View {
     private func control(_ tab: Tab, _ title: String, _ icon: String) -> some View {
         let active = selection == tab
         return Button {
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) { selection = tab }
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) { selection = tab }
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: active && tab != .search ? icon + ".fill" : icon)
@@ -124,7 +126,7 @@ private struct PhoneBack: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.layoutDirection) private var direction
-    private func back() { withAnimation(reduced ? nil : .smooth(duration: 0.28)) { dismiss() } }
+    private func back() { withAnimation(reduced ? nil : .smooth(duration: 0.2)) { dismiss() } }
 
     func body(content: Content) -> some View {
         if UIDevice.current.userInterfaceIdiom == .phone {
@@ -151,21 +153,29 @@ extension View { func phoneBack() -> some View { modifier(PhoneBack()) } }
 private struct PlaybackFailureAlert: ViewModifier {
     @EnvironmentObject private var player: PlayerController
     let enabled: Bool
+    @State private var embedded: Track?
     @State private var alternative: Track?
     @Environment(\.openURL) private var openURL
 
     func body(content: Content) -> some View {
         content
         .alert(T("Не вдалося відтворити"), isPresented: failureShown, presenting: player.failure) { failure in
-            if let id = failure.track.videoId, let url = URL(string: "https://www.youtube.com/watch?v=" + id) {
+            if !PhonePolicy.offline, let id = failure.track.videoId, PlaylistShare.isID(id), let url = URL(string: "https://www.youtube.com/watch?v=" + id) {
+                Button("Плеєр YouTube тут") { embedded = failure.track }
                 Button(T("Інша версія")) { alternative = failure.track }
                 Button("YouTube") { openURL(url) }
             }
-            Button(T("Спробувати ще раз")) { player.resume() }
+            if !failure.needsLogin { Button(T("Спробувати ще раз")) { player.resume() } }
             Button(T("Пропустити")) { player.skipFailed() }
             Button(T("Закрити"), role: .cancel) {}
         } message: { failure in
-            Text(verbatim: failure.track.displayTitle + "\n" + failure.message)
+            Text(verbatim: failure.track.displayTitle + "\n" + failure.message + (failure.needsLogin ?
+                (StreamResolver.ageCheck(failure.message) ? "\nПідтвердьте вік у YouTube." :
+                 "\nГостьовий доступ обмежено. Фонові запити аудіо призупинено.") : ""))
+        }
+        .sheet(item: $embedded) { track in YouTubePlayback(track: track) }
+        .sheet(item: Binding(get: { enabled ? player.officialTrack : nil }, set: { if enabled { player.officialTrack = $0 } })) { track in
+            YouTubePlayback(track: track)
         }
         .sheet(item: $alternative) { track in AlternativeView(track: track) }
     }

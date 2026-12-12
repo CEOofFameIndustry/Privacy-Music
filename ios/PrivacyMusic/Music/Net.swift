@@ -37,6 +37,7 @@ enum Net {
     }
 
     static func data(_ request: URLRequest) async throws -> Data {
+        guard !PhonePolicy.offline else { throw URLError(.notConnectedToInternet) }
         guard let url = request.url, allowed(url) else { throw Blocked(host: request.url?.host ?? "?") }
         let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) { throw HTTPError(code: http.statusCode) }
@@ -67,6 +68,12 @@ actor ImageCache {
         return FileManager.default.fileExists(atPath: file.path) ? file : nil
     }
 
+    func clear() {
+        for task in inflight.values { task.cancel() }
+        inflight.removeAll()
+        CoverMemory.clear()
+    }
+
     func load(_ url: String) async -> URL? {
         if let hit = Self.cached(url) { return hit }
         if let running = inflight[url] { return await running.value }
@@ -74,7 +81,8 @@ actor ImageCache {
             guard let remote = URL(string: url),
                   let data = try? await Net.data(URLRequest(url: remote)) else { return nil }
             let file = Self.file(for: url)
-            try? data.write(to: file, options: .atomic)
+            guard !Task.isCancelled, !PhonePolicy.offline, data.count <= 12_000_000 else { return nil }
+            do { try data.write(to: file, options: .atomic) } catch { return nil }
             return file
         }
         inflight[url] = task

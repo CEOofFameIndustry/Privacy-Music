@@ -23,11 +23,12 @@ struct PhonePlayerRating: View {
                 music.toggleLike(song)
             }
         } label: {
-            let symbol = (negative ? "hand.thumbsdown" : "hand.thumbsup") + (active ? ".fill" : "")
+            let symbol = (negative ? "heart.slash" : "heart") + (active ? ".fill" : "")
             if asRow {
                 PhoneActionRow(title: title, symbol: symbol)
             } else {
-                Image(systemName: symbol).font(.title3.weight(.medium)).frame(width: 44, height: 44)
+                Image(systemName: symbol).font(.title2.weight(.medium)).frame(width: 44, height: 44)
+                    .foregroundStyle(active && !negative ? Color.accentColor : Color.primary)
             }
         }
         .accessibilityLabel(title)
@@ -61,15 +62,13 @@ struct PhoneSleepMenu: View {
 private struct PhoneActionRow: View {
     let title: String
     let symbol: String
-    var palette = PhonePalette()
-
     var body: some View {
-        HStack(spacing: 14) {
-            if palette.dense { Image(systemName: symbol).frame(width: 24) }
-            Text(title).multilineTextAlignment(.leading)
+        HStack(spacing: 8) {
+            Image(systemName: symbol).font(.title3).frame(width: 44)
+            Text(title).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            if !palette.dense { Image(systemName: symbol).frame(width: 24) }
         }
+        .padding(.vertical, 4)
         .frame(minHeight: 48)
         .contentShape(Rectangle())
     }
@@ -79,7 +78,6 @@ private struct PhoneDownloadButton: View {
     @EnvironmentObject private var downloads: Downloads
     @State private var confirm = false
     let song: Song
-    var asRow = false
 
     var body: some View {
         let saved = downloads.isDownloaded(song.id)
@@ -89,8 +87,7 @@ private struct PhoneDownloadButton: View {
         Button {
             if saved { confirm = true } else { downloads.download([song]) }
         } label: {
-            if asRow { PhoneActionRow(title: title, symbol: symbol) }
-            else { Label(title, systemImage: symbol).playerChip() }
+            PhoneActionRow(title: title, symbol: symbol)
         }
         .disabled(pending)
         .confirmationDialog(T("Видалити завантаження"), isPresented: $confirm, titleVisibility: .visible) {
@@ -106,45 +103,6 @@ extension Track {
         var address = URLComponents(string: "https://music.youtube.com/watch")
         address?.queryItems = [URLQueryItem(name: "v", value: videoId)]
         return address?.url
-    }
-}
-
-private extension View {
-    func playerChip() -> some View {
-        font(.subheadline.weight(.medium)).padding(.horizontal, 14)
-            .frame(minHeight: 40).background(.primary.opacity(0.11), in: Capsule())
-    }
-}
-
-struct PhonePlayerChips: View {
-    @EnvironmentObject private var music: MusicLibrary
-    @EnvironmentObject private var player: PlayerController
-    let track: Track
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                if let song = MusicLibrary.song(from: track) {
-                    Button { music.addToPlaylist = MusicLibrary.Pick(songs: [song]) } label: {
-                        Label(T("Зберегти"), systemImage: "text.badge.plus").playerChip()
-                    }
-                }
-                if let url = track.phoneShareURL {
-                    ShareLink(item: url) { Label(T("Поділитися"), systemImage: "square.and.arrow.up").playerChip() }
-                }
-                if let song = MusicLibrary.song(from: track) {
-                    PhoneDownloadButton(song: song)
-                    Button { player.playRadio(song) } label: {
-                        Label(T("Радіо"), systemImage: "dot.radiowaves.left.and.right").playerChip()
-                    }
-                } else {
-                    Button { player.enqueue(track) } label: {
-                        Label(T("Додати в чергу"), systemImage: "text.append").playerChip()
-                    }
-                }
-                PhoneSleepMenu().background(.primary.opacity(0.11), in: Circle())
-            }
-        }.fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -164,7 +122,6 @@ struct PhonePlayerActions: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 0) {
-                    PhonePlayerHeading(track: track).padding(.vertical, 14)
                     shortcuts.padding(.bottom, 14)
                     Divider()
                     if let song {
@@ -181,16 +138,23 @@ struct PhonePlayerActions: View {
                         PhoneActionRow(title: T("Еквалайзер"), symbol: "slider.horizontal.3")
                     }
                     NavigationLink { DevicesView() } label: {
-                        PhoneActionRow(title: T("Пристрої поруч"), symbol: "airplayaudio")
+                        PhoneActionRow(title: T("Пристрої поруч"), symbol: "laptopcomputer.and.iphone")
                     }
-                    HStack {
+                    HStack(spacing: 8) {
+                        PhoneAudioRoutePicker().frame(width: 44, height: 44)
+                            .accessibilityLabel(T("Пристрій виводу звуку"))
                         Text("AirPlay")
                         Spacer()
-                        PhoneAudioRoutePicker().frame(width: 44, height: 44)
-                    }
+                    }.frame(minHeight: 48)
                 }
-                .padding(.horizontal, 20).padding(.top, 12)
+                .padding(.horizontal, 20).padding(.top, 4)
                 .buttonStyle(.plain)
+            }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                PhonePlayerHeading(track: track)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 22).padding(.bottom, 10)
+                    .background(palette.base)
             }
             .background(palette.base.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
@@ -221,7 +185,7 @@ struct PhonePlayerActions: View {
     @ViewBuilder private func songActions(_ song: Song) -> some View {
         PhonePlayerRating(song: song, negative: false, asRow: true)
         PhonePlayerRating(song: song, negative: true, asRow: true)
-        PhoneDownloadButton(song: song, asRow: true)
+        PhoneDownloadButton(song: song)
         if let album = track.albumID {
             NavigationLink(value: MusicRoute.album(album)) {
                 PhoneActionRow(title: T("Перейти до альбому"), symbol: "opticaldisc")

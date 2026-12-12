@@ -15,6 +15,7 @@ struct Track: Identifiable, Codable, Hashable {
     var thumbnail: String? = nil
     var artistID: String? = nil
     var albumID: String? = nil
+    var year: Int? = nil
 
     #if DEBUG
     static let testToneID = "bundled:test-tone"

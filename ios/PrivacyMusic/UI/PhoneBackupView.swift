@@ -11,22 +11,22 @@ struct PhoneBackupView: View {
                 LabeledContent(T("Вподобані"), value: "\(music.liked.count)")
                 LabeledContent(T("Плейлисти"), value: "\(music.playlists.count)")
             } footer: {
-                Text(T("У копію входять лише вподобані пісні та плейлисти YouTube Music. Аудіофайли, історія й статистика залишаються на пристрої."))
+                Text(phoneText("У копію входять лише вподобані пісні та плейлисти YouTube Music. Аудіофайли, власні обкладинки, історія й статистика залишаються на пристрої.", "Only liked songs and YouTube Music playlists are backed up. Audio files, custom artwork, history and statistics stay on your device."))
             }
             Section(T("Створити копію")) {
                 NavigationLink {
                     BackupExportView(encrypted: true).phoneBack()
                 } label: {
-                    Label(T("Зашифрована резервна копія"), systemImage: "lock.doc")
+                    Label(phoneText("Експорт із ключем (.pmbackup)", "Export with key (.pmbackup)"), systemImage: "lock.doc")
                 }
                 NavigationLink {
                     BackupExportView(encrypted: false).phoneBack()
                 } label: {
-                    Label(T("Без шифрування"), systemImage: "lock.open")
+                    Label(phoneText("Експорт без шифрування (.json)", "Export unencrypted (.json)"), systemImage: "lock.open")
                 }
             }
             .disabled(music.liked.isEmpty && music.playlists.isEmpty)
-            Section {
+            Section(phoneText("Імпорт медіатеки", "Import library")) {
                 NavigationLink {
                     BackupImportView().phoneBack()
                 } label: {
@@ -39,7 +39,7 @@ struct PhoneBackupView: View {
     }
 }
 
-private struct BackupDocument: FileDocument {
+struct BackupDocument: FileDocument {
     static let encryptedType = UTType(importedAs: "io.github.ceooffameindustry.privacymusic.backup", conformingTo: .data)
     static var readableContentTypes: [UTType] { [encryptedType, .json] }
     let data: Data
@@ -83,7 +83,7 @@ private struct BackupExportView: View {
                     } label: {
                         Label(copied ? T("Ключ скопійовано") : T("Копіювати"), systemImage: "doc.on.doc")
                     }
-                    Toggle(T("Я зберіг ключ у надійному місці"), isOn: $confirmed)
+                    Toggle(phoneText("Ключ збережено в надійному місці", "I saved my key in a safe place"), isOn: $confirmed)
                 } header: {
                     Text(T("Ключ відновлення"))
                 } footer: {

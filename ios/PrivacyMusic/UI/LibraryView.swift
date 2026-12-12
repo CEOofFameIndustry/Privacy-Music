@@ -72,7 +72,7 @@ struct LibraryView: View {
                             } label: {
                                 VStack(alignment: .leading, spacing: 8) {
                                     Color.clear.aspectRatio(1, contentMode: .fit)
-                                        .overlay { RemoteImage(url: YTParser.resize(list.songs.first?.thumbnail, 400)) }
+                                        .overlay { PlaylistCover(playlist: list) }
                                         .clipShape(RoundedRectangle(cornerRadius: 15))
                                     Text(list.name).font(.headline).lineLimit(1)
                                     Text(T("{0} пісень", list.songs.count)).font(.caption).foregroundStyle(.secondary)
@@ -164,7 +164,7 @@ struct LibraryView: View {
 
     private var likedLink: some View {
         NavigationLink { LikedSongsView() } label: {
-            Label(T("Сподобалися"), systemImage: "hand.thumbsup.fill")
+            Label(T("Вподобані"), systemImage: "heart.fill")
         }
     }
 

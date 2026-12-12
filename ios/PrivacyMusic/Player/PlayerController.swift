@@ -3,6 +3,11 @@ import UIKit
 import Foundation
 import SwiftUI // IndexSet-based move/remove used by the queue list
 
+@MainActor
+final class PlaybackClock: ObservableObject {
+    @Published var position = 0.0
+}
+
 /// One audible AVPlayer with a restorable queue. Standby players stay muted and paused.
 ///
 /// Rules from the tester's report: background audio; pause when headphones are unplugged; interruptions (calls,
@@ -14,14 +19,29 @@ final class PlayerController: ObservableObject {
         let id = UUID()
         let track: Track
         let message: String
+        var needsLogin = false
     }
 
-    @Published private(set) var queue: [Track] = []
+    @Published private(set) var queue: [Track] = [] { didSet { queueDirty = true } }
     @Published private(set) var index = 0
     /// True while the user wants playback (playing or waiting for data).
     @Published private(set) var isPlaying = false
     @Published private(set) var isBuffering = false
-    @Published private(set) var position: Double = 0
+    let clock = PlaybackClock()
+    private(set) var position: Double {
+        get { clock.position }
+        set {
+            if UIDevice.current.userInterfaceIdiom != .phone { objectWillChange.send() }
+            clock.position = newValue
+        }
+    }
+    @Published var officialTrack: Track?
+    private var transitionPoint: Any?
+    private var fade: Task<Void, Never>?
+    private var outgoing: AVPlayer?
+    private var mixTask: Task<Void, Never>?
+    private var queueDirty = true
+    private let writer = DispatchQueue(label: "music.queue", qos: .utility)
     @Published private(set) var duration: Double = 0
     @Published var failure: Failure?
 
@@ -123,7 +143,7 @@ final class PlayerController: ObservableObject {
     // MARK: Observing AVPlayer
 
     private func observePlayer() {
-        let interval = CMTime(seconds: 0.5, preferredTimescale: 600)
+        let interval = CMTime(seconds: PhonePolicy.energySaving ? 0.5 : 0.2, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let item = self.player.currentItem else { return }
@@ -183,7 +203,7 @@ final class PlayerController: ObservableObject {
 
     private func countListening(delta: Double) {
         guard isPlaying, !isBuffering, let track = current, !track.isBundled,
-              MusicLibrary.shared.statsOn, delta > 0, delta < 3 else { return }
+              !PhonePolicy.offline, MusicLibrary.shared.statsOn, delta > 0, delta < 3 else { return }
         let id = track.videoId ?? "local:" + track.id
         if let record = listen?.record, record != MusicLibrary.shared.activePlay { listen = nil }
         if listen?.videoId != id { finishListening(); listen = (id, nil, 0) }
@@ -209,13 +229,15 @@ final class PlayerController: ObservableObject {
         guard pendingSeek == nil, seconds.isFinite, !resolving else { return }
         if seconds > position && player.timeControlStatus == .playing { countListening(delta: seconds - position) }
         position = seconds
-        if isPlaying, Date().timeIntervalSince(lastSaved) > 5 { saveState() }
+        if isPlaying, Date().timeIntervalSince(lastSaved) > 15 { saveState() }
     }
 
     // MARK: Loading items
 
     private func loadCurrent(autoplay: Bool, startAt: Double = 0, retry: Bool = false) {
         monitor?.cancel()
+        stopFade()
+        cancelTransition()
         tailTask?.cancel()
         retried = retry
         streaming = false
@@ -240,7 +262,7 @@ final class PlayerController: ObservableObject {
             publishState()
             return
         }
-        if let videoId = track.videoId, let file = Downloads.localFile(videoId) {
+        if let videoId = track.videoId, let file = Downloads.localFile(videoId) ?? TripCache.local(videoId) {
             // Offline metadata may predate precise stream lengths. Treat it as a hint only.
             let saved = Downloads.shared.songs.first { $0.id == videoId }?.duration
             if let saved, saved > 0 { duration = Double(saved) }
@@ -250,6 +272,20 @@ final class PlayerController: ObservableObject {
         if let videoId = track.videoId {
             // A YouTube Music song: find its audio address first (a few seconds; the next one is prepared ahead).
             player.replaceCurrentItem(with: nil)
+            if PhonePolicy.offline || !autoplay {
+                isBuffering = false
+                isPlaying = false
+                if autoplay { report(track, "У приватному режимі доступні тільки збережені пісні.") }
+                publishState()
+                return
+            }
+            if UserDefaults.standard.bool(forKey: "phone.official"), PlaylistShare.isID(videoId) {
+                isPlaying = false
+                isBuffering = false
+                officialTrack = track
+                publishState()
+                return
+            }
             resolving = true
             streaming = true
             monitorProgress()
@@ -273,7 +309,9 @@ final class PlayerController: ObservableObject {
                 } catch {
                     guard let self, self.loadToken == token else { return }
                     self.resolving = false
-                    self.report(track, error.localizedDescription)
+                    let login = (error as? StreamResolver.Failure)?.needsLogin == true
+                    if login { self.clearPreloading() }
+                    self.report(track, error.localizedDescription, login: login)
                 }
             }
             saveState()
@@ -353,7 +391,27 @@ final class PlayerController: ObservableObject {
         prepareNext()
     }
 
-    private var fastStart: Bool { UserDefaults.standard.object(forKey: "phone.preheat") as? Bool ?? true }
+    private var fastStart: Bool { PhonePolicy.canPrepare && !UserDefaults.standard.bool(forKey: "phone.official") }
+
+    func changePrivacy(_ enabled: Bool) {
+        clearPreloading()
+        if enabled {
+            officialTrack = nil
+            Link.shared.syncOn = false
+            Link.shared.enabled = false
+            TripCache.shared.cancel()
+            Downloads.shared.cancelPending()
+            if streaming { pause(); player.replaceCurrentItem(with: nil) }
+            listen = nil
+            Net.session.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
+            Task { await StreamResolver.shared.clear(); await YTMusic.shared.resetVisitor() }
+        } else {
+            // Do not publish private playback into the restored queue.
+            leaveProfile()
+            enterProfile()
+        }
+        publishState()
+    }
 
     private var externalRoute: Bool {
         player.isExternalPlaybackActive || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
@@ -368,7 +426,8 @@ final class PlayerController: ObservableObject {
 
     private func warm(_ track: Track, queued: Bool) async {
         // Local playback can open the file directly. Do not duplicate a download.
-        guard fastStart, let id = track.videoId, Downloads.localFile(id) == nil,
+        guard fastStart, let id = track.videoId, Downloads.localFile(id) == nil, TripCache.local(id) == nil,
+              await StreamResolver.shared.preparationAllowed(), !Task.isCancelled,
               let resolved = try? await StreamResolver.shared.stream(for: id),
               !Task.isCancelled, fastStart, !externalRoute else { return }
         let url = resolved.url
@@ -399,20 +458,89 @@ final class PlayerController: ObservableObject {
 
     func preheat(_ songs: [Song]) {
         preheatTask?.cancel()
-        guard fastStart, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
+        guard fastStart, !resolving, !isPlaying else { return }
         preheatTask = Task { [weak self] in
             guard let song = songs.first(where: { !$0.isVideo }), !Task.isCancelled else { return }
+            do { try await Task.sleep(nanoseconds: 220_000_000) } catch { return }
             await self?.warm(song.track, queued: false)
         }
     }
 
     private func prepareNext() {
         prepareTask?.cancel()
+        cancelTransition()
         guard isPlaying else { return }
+        if let item = player.currentItem, item.status == .readyToPlay { planTransition(item) }
         let next = repeatMode == .one ? current : (index + 1 < queue.count ? queue[index + 1] : (repeatMode == .all ? queue.first : nil))
         guard let next, fastStart else { upcoming = nil; return }
         if upcoming?.id != next.videoId { upcoming = nil }
-        prepareTask = Task { [weak self] in await self?.warm(next, queued: true) }
+        prepareTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+            guard let self, self.isPlaying, !self.resolving else { return }
+            await self.warm(next, queued: true)
+        }
+    }
+
+    private func cancelTransition() {
+        mixTask?.cancel()
+        mixTask = nil
+        if let transitionPoint { player.removeTimeObserver(transitionPoint) }
+        transitionPoint = nil
+    }
+
+    private func stopFade() {
+        fade?.cancel()
+        outgoing?.pause()
+        outgoing = nil
+        fade = nil
+    }
+
+    private func planTransition(_ item: AVPlayerItem) {
+        let maximum = UserDefaults.standard.double(forKey: "phone.transition")
+        guard maximum >= 0.5, !PhonePolicy.energySaving, !externalRoute, isPlaying, repeatMode != .one,
+              index + 1 < queue.count, let current, !current.isBundled,
+              let url = (item.asset as? AVURLAsset)?.url, url.isFileURL else { return }
+        let next = queue[index + 1]
+        guard current.album == nil || current.album != next.album,
+              let target = next.fileURL ?? next.videoId.flatMap({ Downloads.localFile($0) ?? TripCache.local($0) }) else { return }
+        let length = duration
+        mixTask = Task { [weak self] in
+            let work = Task.detached(priority: .utility) { () -> Double? in
+                guard let a = QuietTail.envelope(url, tail: true), let b = QuietTail.envelope(target, tail: false) else { return nil }
+                return BeatGrid.overlap(tail: a, head: b, maximum: maximum)
+            }
+            let seconds = await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+            guard let self, let seconds, !Task.isCancelled, self.player.currentItem === item,
+                  abs(item.duration.seconds - length) < 0.15, self.position < length - seconds else { return }
+            let point = NSValue(time: CMTime(seconds: length - seconds, preferredTimescale: 600))
+            self.transitionPoint = self.player.addBoundaryTimeObserver(forTimes: [point], queue: .main) { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.isPlaying, !self.externalRoute, !PhonePolicy.energySaving,
+                          self.player.currentItem === item, self.repeatMode != .one, self.pendingSeek == nil,
+                          self.index + 1 < self.queue.count, self.queue[self.index + 1] == next,
+                          UserDefaults.standard.double(forKey: "phone.transition") >= seconds,
+                          FileManager.default.fileExists(atPath: target.path),
+                          abs(item.currentTime().seconds - (length - seconds)) < 0.12 else { return }
+                    self.cancelTransition()
+                    let old = self.player
+                    if let observer = self.timeObserver { old.removeTimeObserver(observer) }
+                    self.controlObservation = nil
+                    self.player = AVPlayer()
+                    self.observePlayer()
+                    self.index += 1
+                    self.loadCurrent(autoplay: true)
+                    self.outgoing = old
+                    self.fade = Task { [weak self] in
+                        for step in 1...24 {
+                            do { try await Task.sleep(nanoseconds: UInt64(seconds * 1e9 / 24)) } catch { return }
+                            old.volume = 1 - Float(step) / 24
+                        }
+                        old.pause()
+                        self?.outgoing = nil
+                    }
+                }
+            }
+        }
     }
 
     private func checkTail(_ item: AVPlayerItem, track: Track) {
@@ -453,6 +581,7 @@ final class PlayerController: ObservableObject {
             }
             publishState()
             checkTail(item, track: track)
+            if transitionPoint == nil && mixTask == nil { planTransition(item) }
             // Some containers continue long after their only audio track. Don't truncate
             // genuine extended versions based on catalogue estimates or another track's clock.
             Task { [weak self] in
@@ -472,11 +601,11 @@ final class PlayerController: ObservableObject {
         }
     }
 
-    private func report(_ track: Track, _ message: String) {
+    private func report(_ track: Track, _ message: String, login: Bool = false) {
         pause()
         player.replaceCurrentItem(with: nil)
         pendingSeek = nil
-        failure = Failure(track: track, message: message)
+        failure = Failure(track: track, message: message, needsLogin: login)
     }
 
     private func finishedCurrent() {
@@ -550,6 +679,9 @@ final class PlayerController: ObservableObject {
     }
 
     func pause() {
+        stopFade()
+        cancelTransition()
+        prepareTask?.cancel()
         monitor?.cancel()
         if resolving { loadToken = nil; resolving = false }
         player.pause()
@@ -591,6 +723,7 @@ final class PlayerController: ObservableObject {
 
     func seek(to seconds: Double) {
         guard seconds.isFinite else { return }
+        stopFade()
         let target = max(0, duration > 0 ? min(seconds, duration) : seconds)
         position = target
         pendingSeek = target
@@ -785,24 +918,54 @@ final class PlayerController: ObservableObject {
         var position: Double
         /// YouTube Music songs in the queue (they are not in the device library).
         var remote: [Track]?
+        var revision: UUID?
+    }
+
+    private var revision = UUID()
+    private struct Bookmark: Codable {
+        let revision: UUID
+        let index: Int
+        let position: Double
     }
 
     func saveState() {
         lastSaved = Date()
-        let state = SavedState(trackIDs: queue.map(\.id), index: index, position: position, remote: queue.filter(\.isRemote))
-        if let data = try? JSONEncoder().encode(state) {
-            try? Storage.write(data, to: Storage.playerStateFile)
+        guard !PhonePolicy.offline else { return }
+        let file = Storage.playerStateFile
+        let changed = queueDirty
+        queueDirty = false
+        if changed { revision = UUID() }
+        let mark = Bookmark(revision: revision, index: index, position: position)
+        let tracks = changed ? queue : []
+        writer.async {
+            if changed {
+                let snapshot = SavedState(trackIDs: tracks.map(\.id), index: mark.index, position: mark.position,
+                                          remote: tracks.filter(\.isRemote), revision: mark.revision)
+                guard let data = try? JSONEncoder().encode(snapshot),
+                      (try? Storage.write(data, to: file)) != nil else { return }
+            }
+            if let data = try? JSONEncoder().encode(mark) {
+                try? Storage.write(data, to: file.appendingPathExtension("position"))
+            }
         }
     }
 
     /// Brings back the last queue and position, paused. Playback starts only when the user presses Play.
     private func restoreState() {
+        guard !PhonePolicy.offline else { return }
+        writer.sync {}
         guard let data = try? Data(contentsOf: Storage.playerStateFile),
-              let state = try? JSONDecoder().decode(SavedState.self, from: data) else { return }
+              var state = try? JSONDecoder().decode(SavedState.self, from: data) else { return }
+        if let data = try? Data(contentsOf: Storage.playerStateFile.appendingPathExtension("position")),
+           let mark = try? JSONDecoder().decode(Bookmark.self, from: data), mark.revision == state.revision {
+            state.index = mark.index
+            state.position = mark.position
+        }
+        let byID = Dictionary((state.remote ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var restored: [Track] = []
         var newIndex = 0
         for (i, id) in state.trackIDs.enumerated() {
-            guard let track = library.track(id: id) ?? state.remote?.first(where: { $0.id == id }) else { continue }
+            guard let track = library.track(id: id) ?? byID[id] else { continue }
             if i == state.index { newIndex = restored.count }
             restored.append(track)
         }

@@ -12,6 +12,9 @@ struct PhonePalette: DynamicProperty {
     @AppStorage("phone.monochrome") var mono = false
     @AppStorage("phone.scale") var scale = 0
     @AppStorage("phone.glass") var glass = true
+    @AppStorage("phone.opacity") var opacity = 0.34
+    @AppStorage("phone.intensity") var intensity = 0.76
+    @AppStorage("phone.gradient") var gradient = true
     @AppStorage("phone.blur") var blur = 10.0
     @Environment(\.colorScheme) private var scheme
 
@@ -22,9 +25,13 @@ struct PhonePalette: DynamicProperty {
     var glow: Color { Color(hue: (hue + 0.88).truncatingRemainder(dividingBy: 1), saturation: 0.78, brightness: 0.87) }
     var tint: Color {
         if mono { return dark ? .white : .black }
-        return Color(hue: hue, saturation: dark ? 0.76 : 0.94, brightness: dark ? 1 : (0.12...0.52).contains(hue) ? 0.43 : 0.73)
+        return Color(hue: hue, saturation: dark ? intensity : min(1, intensity + 0.16), brightness: dark ? 1 : (0.12...0.52).contains(hue) ? 0.43 : 0.73)
     }
-    static let swatches = [0x000000, 0x141416, 0x091326, 0x0c201b, 0x1d0c15, 0x1b132d]
+    static let swatches = [0x000000, 0x141416, 0x091326, 0x0c201b, 0x1d0c15, 0x1b132d,
+        0x071f29, 0x23160e, 0x1e2334, 0x241429, 0x211e11, 0x141d23,
+        0x24121a, 0x10172e, 0x14251c, 0x281c1b, 0x161724, 0x131c20]
+    static let names = ["OLED","Graphite","Midnight","Forest","Wine","Violet",
+        "Lagoon","Cacao","Dusk","Orchid","Olive","Storm","Cherry","Iris","Moss","Clay","Ash","Fjord"]
     func paperColor(_ n: Int) -> Color {
         let v = Self.swatches.indices.contains(n) ? Self.swatches[n] : Self.swatches[4]
         let f = dark ? 1.0 : 0.25
@@ -62,19 +69,20 @@ final class PhoneWallpaper: ObservableObject {
 
 struct PhoneBackdrop: View {
     @ObservedObject private var wallpaper = PhoneWallpaper.shared
+    @Environment(\.phoneLimited) private var limited
     @Environment(\.accessibilityReduceTransparency) private var solid
     var palette = PhonePalette()
     var body: some View {
         ZStack {
             palette.base
-            if !solid, let image = wallpaper.image {
+            if !solid, !limited, let image = wallpaper.image {
                 GeometryReader { geo in
                     Image(uiImage: image).resizable().scaledToFill()
                         .frame(width: geo.size.width, height: geo.size.height)
                         .blur(radius: palette.blur).opacity(palette.dark ? 0.35 : 0.18).clipped()
                 }
             }
-            if palette.paper != 0 && !solid {
+            if palette.paper != 0 && !solid && !limited && palette.gradient {
                 RadialGradient(colors: [palette.bright.opacity(0.12), .clear], center: .topTrailing,
                                startRadius: 0, endRadius: 390)
             }
@@ -83,29 +91,33 @@ struct PhoneBackdrop: View {
 }
 
 private struct PhoneGlass: ViewModifier {
+    @Environment(\.phoneLimited) private var limited
     @Environment(\.accessibilityReduceTransparency) private var solid
     var palette = PhonePalette()
     let radius: CGFloat
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if solid || !palette.glass {
+        if limited || solid || !palette.glass {
             content.background(Color(uiColor: .secondarySystemBackground), in: shape)
         } else {
             #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
-                content.glassEffect(.regular, in: shape)
+                content.background(palette.base.opacity(palette.opacity), in: shape).glassEffect(.regular.interactive(), in: shape)
             } else {
                 material(content, shape: shape)
             }
             #else
-            material(content, shape: shape)
+            if #available(iOS 26, *) {
+                content.background(palette.base.opacity(palette.opacity), in: shape)
+                    .background { RuntimeGlass(radius: radius).allowsHitTesting(false) }
+            } else { material(content, shape: shape) }
             #endif
         }
     }
     private func material(_ content: Content, shape: RoundedRectangle) -> some View {
         content
             .background(.ultraThinMaterial, in: shape)
-            .background(palette.base.opacity(0.38), in: shape)
+            .background(palette.base.opacity(palette.opacity), in: shape)
             .overlay {
                 shape.fill(LinearGradient(colors: [.white.opacity(0.12), .clear, palette.tint.opacity(0.055)],
                                           startPoint: .topLeading, endPoint: .bottomTrailing))
@@ -126,7 +138,8 @@ extension View {
     @ViewBuilder func phoneSurface() -> some View {
         if UIDevice.current.userInterfaceIdiom == .phone {
             scrollContentBackground(.hidden).background { PhoneBackdrop() }
-                .toolbarBackground(.hidden, for: .navigationBar)
+                .toolbarBackground(.regularMaterial, for: .navigationBar)
+                .toolbarBackground(.visible, for: .navigationBar)
         } else { self }
     }
 }
@@ -164,10 +177,11 @@ struct PhoneSettings: View {
                     Text(T("Світла")).tag(1)
                     Text(T("Темна")).tag(2)
                 }.pickerStyle(.segmented)
+                presets
                 Text(T("Колір фону")).font(.headline)
-                HStack(spacing: 6) {
-                    ForEach(0..<6, id: \.self) { n in
-                        swatch(palette.paperColor(n), selected: n == palette.paper, name: ["OLED","Graphite","Midnight","Forest","Wine","Violet"][n]) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 8) {
+                    ForEach(0..<PhonePalette.swatches.count, id: \.self) { n in
+                        swatch(palette.paperColor(n), selected: n == palette.paper, name: PhonePalette.names[n]) {
                             palette.paper = n
                         }
                     }
@@ -196,7 +210,7 @@ struct PhoneSettings: View {
         }
         .phoneSurface()
         .navigationTitle(T("Оформлення"))
-        .animation(reduceMotion ? nil : .smooth(duration: 0.28), value: palette.dense)
+        .animation(reduceMotion ? nil : .smooth(duration: 0.2), value: palette.dense)
         .task(id: photo) {
             guard let photo else { return }
             do {
@@ -204,6 +218,33 @@ struct PhoneSettings: View {
                 try wallpaper.replace(data)
             } catch { self.error = error.localizedDescription }
             self.photo = nil
+        }
+    }
+
+    private var presets: some View {
+        let presets: [(String, Int, Double)] = [("Північ", 2, 0.57), ("Інжир", 5, 0.79), ("Роса", 6, 0.48),
+            ("Теракота", 15, 0.055), ("Сакура", 12, 0.935), ("Кедр", 14, 0.29), ("Кварц", 8, 0.64), ("Мед", 7, 0.106)]
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 12) {
+                ForEach(presets, id: \.0) { name, paper, hue in
+                    let color = Color(hue: hue, saturation: 0.68, brightness: 0.95)
+                    Button {
+                        palette.mono = false
+                        palette.paper = paper
+                        palette.hue = hue
+                        palette.intensity = 0.68
+                    } label: {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Image(systemName: "waveform").font(.title2.bold())
+                            Text(name).font(.subheadline.bold())
+                        }.padding(14).frame(minWidth: 118, alignment: .leading)
+                        .foregroundStyle(.white)
+                        .background(LinearGradient(colors: [color, color.opacity(0.25), .black.opacity(0.45)],
+                            startPoint: .topTrailing, endPoint: .bottomLeading))
+                        .background(Color.black).clipShape(RoundedRectangle(cornerRadius: 20))
+                    }.buttonStyle(.plain)
+                }
+            }
         }
     }
 
@@ -225,7 +266,15 @@ struct PhoneSettings: View {
                 Slider(value: palette.$blur, in: 0...38)
                     .accessibilityLabel(T("Розмиття"))
             }
-            Toggle("Glass", isOn: palette.$glass)
+            Toggle("Liquid Glass", isOn: palette.$glass)
+            if palette.glass {
+                LabeledContent("Прозорість", value: "\(Int((1 - palette.opacity) * 100))%")
+                Slider(value: Binding(get: { 1 - palette.opacity }, set: { palette.opacity = 1 - $0 }), in: 0.1...1)
+                    .accessibilityLabel("Прозорість")
+            }
+            Toggle("Градієнт фону", isOn: palette.$gradient)
+            Text("Насиченість акценту").font(.headline)
+            Slider(value: palette.$intensity, in: 0.3...1).accessibilityLabel("Насиченість")
             Toggle(T("Фон з обкладинки"), isOn: palette.$ambient)
             Toggle(T("Компактний мініплеєр"), isOn: palette.$compact)
             Text(T("Розмір тексту")).font(.headline)
@@ -244,6 +293,9 @@ struct PhoneSettings: View {
                 palette.glass = true
                 palette.ambient = true
                 palette.compact = false
+                palette.opacity = 0.34
+                palette.intensity = 0.76
+                palette.gradient = true
                 palette.blur = 10
                 resetImage()
             }.frame(minHeight: 44)
@@ -299,5 +351,51 @@ struct RecordArt: View {
             Circle().stroke(.white.opacity(0.5), lineWidth: 1).scaleEffect(0.38)
             Circle().fill(palette.ink).scaleEffect(0.067)
         }.aspectRatio(1, contentMode: .fit).accessibilityHidden(true)
+    }
+}
+
+struct PhonePower: ViewModifier {
+    @AppStorage("phone.eco") private var forced = false
+    @State private var limited = PhonePolicy.energySaving
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @EnvironmentObject private var player: PlayerController
+
+    private func update() {
+        limited = PhonePolicy.energySaving
+        if limited { player.clearPreloading() }
+    }
+
+    func body(content: Content) -> some View {
+        content.transaction { t in
+            if forced || limited || reduced {
+                t.animation = nil
+                t.disablesAnimations = true
+            }
+        }
+        .environment(\.phoneLimited, limited || forced)
+        .onChange(of: forced) { _, _ in update() }
+        .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in update() }
+        .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in update() }
+    }
+}
+
+private struct LimitedKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var phoneLimited: Bool {
+        get { self[LimitedKey.self] }
+        set { self[LimitedKey.self] = newValue }
+    }
+}
+
+private struct RuntimeGlass: UIViewRepresentable {
+    let radius: CGFloat
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let view = UIVisualEffectView(effect: PMRegularGlass() ?? UIBlurEffect(style: .systemThinMaterial))
+        view.layer.cornerCurve = .continuous
+        view.clipsToBounds = true
+        return view
+    }
+    func updateUIView(_ view: UIVisualEffectView, context: Context) {
+        view.layer.cornerRadius = radius
     }
 }

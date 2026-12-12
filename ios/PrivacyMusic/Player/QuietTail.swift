@@ -35,3 +35,30 @@ enum QuietTail {
         return lastSound + 0.4
     }
 }
+
+extension QuietTail {
+    static func envelope(_ url: URL, tail: Bool) -> [Double]? {
+        guard url.isFileURL, let file = try? AVAudioFile(forReading: url) else { return nil }
+        let format = file.processingFormat
+        guard (8000...96000).contains(format.sampleRate), !format.isInterleaved,
+              (1...2).contains(format.channelCount) else { return nil }
+        let step = Int(format.sampleRate / 100)
+        let frames = step * 800
+        guard file.length > Int64(frames * 2),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)) else { return nil }
+        if tail { file.framePosition = file.length - Int64(frames) }
+        do { try file.read(into: buffer) } catch { return nil }
+        guard Int(buffer.frameLength) == frames, let data = buffer.floatChannelData else { return nil }
+        var values = [Double]()
+        for i in 0..<800 {
+            guard !Task.isCancelled else { return nil }
+            var sum = 0.0
+            for j in (i * step)..<((i + 1) * step) {
+                let sample = max(abs(data[0][j]), abs(data[Int(format.channelCount)-1][j]))
+                sum += Double(sample * sample)
+            }
+            values.append(sqrt(sum / Double(step)))
+        }
+        return values
+    }
+}

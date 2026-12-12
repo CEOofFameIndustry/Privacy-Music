@@ -9,7 +9,8 @@ struct TasteArtist: Codable, Identifiable, Hashable {
     var id: String { name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
     func matches(_ other: Self) -> Bool {
-        id == other.id || (browseID != nil && browseID == other.browseID)
+        if let browseID, let otherChannel = other.browseID { return browseID == otherChannel }
+        return id == other.id
     }
 
     static func unique(_ artists: [Self]) -> [Self] {
@@ -59,8 +60,39 @@ struct TasteArtist: Codable, Identifiable, Hashable {
         return unique(artists)
     }
 
+    /// Preserve the selected label. A credit from another artist on a duet cannot redirect a tap.
+    func accepts(_ header: PageHeader?) -> Bool {
+        guard let header, header.kind == .artist else { return false }
+        return Self(name: header.title).id == id
+    }
+
+    func confirmedPage() async throws -> (Self, Page) {
+        let first = await resolved()
+        if let channel = first.browseID {
+            try Task.checkCancellation()
+            let page = try await YTMusic.shared.browse(channel)
+            if accepts(page.header) { return (first, page) }
+        }
+        // A stored channel can be stale. Re-resolve by exact name before displaying another page.
+        if browseID != nil {
+            try Task.checkCancellation()
+            let fresh = await Self(name: name).resolved()
+            if let channel = fresh.browseID, channel != browseID {
+                try Task.checkCancellation()
+                let page = try await YTMusic.shared.browse(channel)
+                if accepts(page.header) { return (fresh, page) }
+            }
+        }
+        throw ArtistUnavailable(name: name)
+    }
+
+    private struct ArtistUnavailable: LocalizedError {
+        let name: String
+        var errorDescription: String? { T("Нічого не вдалося знайти") + " · " + name }
+    }
+
     func resolved() async -> Self {
-        if browseID != nil { return self }
+        if browseID != nil || PhonePolicy.offline || Task.isCancelled { return self }
         guard let result = try? await YTMusic.shared.search(name) else { return self }
         return Self.catalogue(result, includeCredits: true).first(where: { matches($0) }) ?? self
     }
@@ -132,20 +164,38 @@ struct TasteMix: Identifiable {
     let artist: TasteArtist
     let songs: [Song]
     let related: [TasteArtist]
+    var discoveries: [Song] = []
     var id: String { artist.id }
+
+    /// Network responses finish out of order. Keep each cell tied to its original selection.
+    static func ordered(_ mixes: [Self], for artists: [TasteArtist]) -> [Self] {
+        let byName = Dictionary(mixes.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+        return artists.compactMap { byName[$0.id] }
+    }
+
+    static func recommendations(from mixes: [Self], familiar: [[Song]], hidden: Set<String>) -> [Song] {
+        let known = Set(familiar.flatMap { $0.map(\.id) })
+        let fresh = weave(mixes.map(\.discoveries), excluding: hidden.union(known), limit: 24)
+        let artists = weave(mixes.map(\.songs), excluding: hidden, limit: max(40, mixes.count))
+        let favourites = weave(familiar, excluding: hidden, limit: 18)
+        return weave([artists, fresh, favourites], excluding: hidden, limit: max(40, mixes.count * 3))
+    }
 
     /// Only explicit artist choices reach this function. Likes and play history are merged locally below.
     static func fetch(_ choice: TasteArtist) async -> Self {
-        var artist = await choice.resolved()
+        var artist = choice
         var related: [TasteArtist] = []
         var songs: [Song] = []
         var radio: [Song] = []
-        if !Task.isCancelled, let id = artist.browseID, let page = try? await YTMusic.shared.browse(id) {
+        if !Task.isCancelled, let (confirmed, page) = try? await choice.confirmedPage() {
+            artist = confirmed
             artist.thumbnail = artist.thumbnail ?? page.header?.thumbnail
             related = TasteArtist.catalogue(page.shelves)
             songs = page.shelves.flatMap(\.items).compactMap(\.song).filter { !$0.isVideo }
-            if !Task.isCancelled, let playlist = page.header?.radioPlaylistId {
+            if !Task.isCancelled, !PhonePolicy.energySaving, let playlist = page.header?.radioPlaylistId {
                 radio = (try? await YTMusic.shared.queue(playlistId: playlist).songs) ?? []
+            } else if !Task.isCancelled, !PhonePolicy.energySaving, let seed = songs.first {
+                radio = (try? await YTMusic.shared.radio(seed.id)) ?? []
             }
         }
         if songs.isEmpty && radio.isEmpty && !Task.isCancelled {
@@ -154,7 +204,11 @@ struct TasteMix: Identifiable {
                 song.artists.contains { artist.matches(TasteArtist(name: $0.name, browseID: $0.id)) }
             }
         }
-        return Self(artist: artist, songs: weave([songs, radio], excluding: [], limit: 30), related: related)
+        let discoveries = radio.filter { song in
+            !song.artists.isEmpty && !song.artists.contains { artist.matches(TasteArtist(name: $0.name, browseID: $0.id)) }
+        }
+        return Self(artist: artist, songs: weave([songs, radio], excluding: [], limit: 30),
+                    related: related, discoveries: discoveries)
     }
 
     /// Round-robin lets a small source contribute even if the first source contains hundreds of songs.
@@ -176,5 +230,16 @@ struct TasteMix: Identifiable {
             if result.count == before { break }
         }
         return result
+    }
+}
+
+enum PhoneGenre {
+    static let names = ["Pop", "Rock", "Hip-Hop", "R&B", "Indie", "K-Pop", "Jazz", "Lo-Fi",
+                        "Dance", "Metal", "Soul", "Techno", "Ambient", "Acoustic", "Chill", "Workout"]
+
+    static func playlistQuery(_ input: String) -> String {
+        let term = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        return term.localizedCaseInsensitiveContains("playlist") || term.localizedCaseInsensitiveContains("плейлист")
+            ? term : term + " playlist"
     }
 }

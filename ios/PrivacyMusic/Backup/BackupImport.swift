@@ -87,7 +87,9 @@ struct BackupLibrary: Equatable {
                           "created_at": list.created, "modified": list.modified])
             for (position, song) in list.songs.enumerated() {
                 try include(song, liked: false)
-                positions.append(["playlist_id": i + 1, "position": position, "song_id": song.id])
+                var row: JSONObj = ["playlist_id": i + 1, "position": position, "song_id": song.id]
+                if let added = list.addedAt?[song.id] { row["added_at"] = added }
+                positions.append(row)
             }
         }
         let library: JSONObj = ["songs": songs, "playlists": lists, "playlist_songs": positions]
@@ -119,10 +121,12 @@ struct BackupLibrary: Equatable {
         }
 
         var positions: [Int64: [(Int, Song)]] = [:]
+        var dates: [Int64: [String: Int64]] = [:]
         for entry in entries {
             guard let id = entry["playlist_id"] as? Int64, let songID = entry.s("song_id"),
                   let song = known[songID], let index = entry["position"] as? Int else { continue }
             positions[id, default: []].append((index, song))
+            if let added = entry["added_at"] as? Int64 { dates[id, default: [:]][songID] = added }
         }
         var result: [UserPlaylist] = []
         var seen = Set<String>()
@@ -135,7 +139,7 @@ struct BackupLibrary: Equatable {
             guard seen.insert(uid).inserted else { throw BackupError.badPayload }
             let songs = (positions[id] ?? []).sorted { $0.0 < $1.0 }.map { $0.1 }
             result.append(UserPlaylist(id: uid, name: name, description: row.s("description") ?? "", songs: songs,
-                                       created: created, modified: row["modified"] as? Int64 ?? created))
+                                       created: created, modified: row["modified"] as? Int64 ?? created, addedAt: dates[id]))
         }
         liked = likes
         likedAt = times

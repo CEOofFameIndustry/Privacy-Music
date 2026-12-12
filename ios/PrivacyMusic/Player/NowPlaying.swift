@@ -15,7 +15,7 @@ final class NowPlaying {
             center.nowPlayingInfo = nil
             return
         }
-        let hidden = UIDevice.current.userInterfaceIdiom == .phone && LiveActivity.hidesDetails
+        let hidden = UIDevice.current.userInterfaceIdiom == .phone && (LiveActivity.hidesDetails || PhonePolicy.offline)
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: hidden ? "Privacy Music" : track.displayTitle,
             MPMediaItemPropertyArtist: hidden ? "" : track.displayArtist,
