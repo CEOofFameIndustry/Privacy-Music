@@ -27,7 +27,7 @@ struct RemoteImage: View {
         .task(id: url) {
             image = nil
             guard let url else { return }
-            if let file = await ImageCache.shared.load(url), let img = UIImage(contentsOfFile: file.path) { image = img }
+            if let file = await ImageCache.shared.load(url), !Task.isCancelled, let img = UIImage(contentsOfFile: file.path) { image = img }
         }
         .accessibilityHidden(true)
     }
@@ -217,6 +217,8 @@ struct HomeView: View {
         .musicDestinations()
     }
 
+    private var palette = PhonePalette()
+
     private var phoneHome: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 26) {
@@ -238,6 +240,10 @@ struct HomeView: View {
                 }
             }
             .padding(.vertical)
+        }
+        .background {
+            LinearGradient(colors: [palette.bright.opacity(0.13), .clear], startPoint: .top, endPoint: .center)
+                .ignoresSafeArea()
         }
     }
 
@@ -279,32 +285,17 @@ private struct PersonalHomeView: View {
         let liked = Array(music.liked.prefix(6))
         let added = Array(library.tracks.reversed().prefix(6))
 
-        if recent.isEmpty && frequent.isEmpty && liked.isEmpty && added.isEmpty {
-            ContentUnavailableView {
-                Label(T("Історія порожня"), systemImage: "clock")
-            } description: {
-                EmptyView()
-            } actions: {
-                ViewThatFits {
-                    HStack(spacing: 12) { startActions }
-                    VStack(spacing: 12) { startActions }
-                }
-            }
-        } else {
-            HomeTrackShelf(title: T("Нещодавно слухали"), tracks: recent.map(\.track))
-            HomeTrackShelf(title: T("Часто слухаєте"), tracks: frequent.map(\.track))
-            HomeTrackShelf(title: T("Вподобані"), tracks: liked.map(\.track))
-            HomeTrackShelf(title: T("Нещодавно додані"), tracks: added)
-        }
+        let mixes = (recent + frequent + liked).map(\.track) + added
+        PhoneHomeFeature(mix: uniqueTracks(mixes), openSearch: openSearch, openLibrary: openLibrary)
+        HomeTrackShelf(title: T("Нещодавно слухали"), tracks: recent.map(\.track))
+        HomeTrackShelf(title: T("Часто слухаєте"), tracks: frequent.map(\.track))
+        HomeTrackShelf(title: T("Вподобані"), tracks: liked.map(\.track))
+        HomeTrackShelf(title: T("Нещодавно додані"), tracks: added)
     }
 
-    private var startActions: some View {
-        Group {
-            Button(action: openSearch) { Label(T("Пошук"), systemImage: "magnifyingglass") }
-                .buttonStyle(.borderedProminent)
-            Button(action: openLibrary) { Label(T("Медіатека"), systemImage: "music.note.list") }
-                .buttonStyle(.bordered)
-        }
+    private func uniqueTracks(_ tracks: [Track]) -> [Track] {
+        var ids = Set<String>()
+        return tracks.filter { ids.insert($0.id).inserted }
     }
 }
 
@@ -347,7 +338,7 @@ private struct HomeTrackButton: View {
 }
 
 private struct HomeTrackCard: View, Equatable {
-    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 124
+    @ScaledMetric(relativeTo: .body) private var width: CGFloat = 140
     let track: Track
 
     init(track: Track) { self.track = track }
@@ -356,19 +347,8 @@ private struct HomeTrackCard: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Group {
-                if let url = track.coverURL, let image = UIImage(contentsOfFile: url.path) {
-                    Image(uiImage: image).resizable().scaledToFill()
-                } else if track.isRemote, let thumbnail = track.thumbnail {
-                    RemoteImage(url: thumbnail)
-                } else {
-                    Rectangle().fill(.quaternary)
-                        .overlay { Image(systemName: "music.note").font(.title).foregroundStyle(.secondary) }
-                }
-            }
-            .frame(width: width, height: width)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .accessibilityHidden(true)
+            CoverView(track: track, size: width)
+                .shadow(color: .black.opacity(0.12), radius: 5, y: 3)
             Text(track.displayTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
             Text(track.displayArtist).font(.caption).foregroundStyle(.secondary).lineLimit(2)
         }

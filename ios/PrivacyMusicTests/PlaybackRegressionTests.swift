@@ -9,8 +9,8 @@ final class PlaybackRegressionTests: XCTestCase {
     }
 
     @MainActor
-    func testClockDoesNotAdvanceWhileResolving() {
-        let player = PlayerController(library: LibraryStore())
+    func testClockDoesNotAdvanceWhileResolving() throws {
+        let player = try XCTUnwrap(PlayerController.shared)
         defer { player.pause() }
         player.play([Song(id: "dQw4w9WgXcQ", title: "Waiting", duration: 180).track], startAt: 0)
         XCTAssertTrue(player.isBuffering)
@@ -23,8 +23,8 @@ final class PlaybackRegressionTests: XCTestCase {
     }
 
     @MainActor
-    func testSkipAtRepeatBoundaryWrapsToFirstTrack() {
-        let player = PlayerController(library: LibraryStore())
+    func testSkipAtRepeatBoundaryWrapsToFirstTrack() throws {
+        let player = try XCTUnwrap(PlayerController.shared)
         let mode = player.repeatMode
         defer {
             player.pause()
@@ -40,8 +40,11 @@ final class PlaybackRegressionTests: XCTestCase {
     // Exercise real AVPlayer transitions, including identical track IDs and an incorrect catalogue length.
     @MainActor
     func testFourConsecutiveTracksOnSimulator() async throws {
-        let player = PlayerController(library: LibraryStore())
+        let player = try XCTUnwrap(PlayerController.shared)
         defer { player.pause() }
+        let previous = player.repeatMode
+        defer { while player.repeatMode != previous { player.cycleRepeat() } }
+        while player.repeatMode != .off { player.cycleRepeat() }
         var tone = Track.testTone
         tone.duration = 480
         player.play(Array(repeating: tone, count: 4), startAt: 0)

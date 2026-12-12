@@ -1,10 +1,17 @@
-# Privacy Music for iPhone and iPad (0.3.0)
+# Privacy Music for iPhone and iPad (0.4.0)
 
 The iOS/iPadOS app. Stage 2 brings **YouTube Music** to the iPhone: home, search, albums, artists, playlists and
 streaming, as a guest (no account, no cookies). It also plays music files you add, shows the playing song on the
 lock screen, in Control Center and in the Dynamic Island, and imports the encrypted backup from the Android app.
 Same privacy rules as the other apps: no Google SDKs, no analytics, no accounts. Network requests go only to
 YouTube's own hosts (`Music/Net.swift` is the allowlist); the app never asks for local-network access.
+
+New on iPhone in 0.4.0
+
+- Customizable theme, hue, player backdrop and mini player. Home mixes recent, frequent, liked and local tracks.
+- iPhone uses system Now Playing alone. The app dismisses old Live Activities on launch. The extension stays embedded for iPad.
+- Only the active AVPlayerItem can advance the queue. No clock drift during buffering. Stalled streams retry once after 15 seconds without progress. Address resolution has a separate 75-second timeout.
+- PlaybackRegressionTests exercises four successive items on the simulator. PhoneLayoutTests attaches screen captures to the test result bundle.
 
 New in 0.3.0 (stage 2):
 
@@ -135,13 +142,9 @@ is lost).
 12. **Lock screen and Control Center (0.2.0):** play a song with a cover, lock the screen. Title, artist, cover and
     the moving position are shown. Play/pause, next/previous and dragging the position work from there and from
     Control Center. With AirPods: double/triple press skips, taking one out pauses.
-13. **Dynamic Island (iPhone 14 Pro and newer):** while playing, go to the Home Screen. Compact: cover on the left,
-    a progress ring on the right that moves. Long press: cover, title, artist, a moving progress bar and three
-    buttons that work. Tap: the app opens on the player. On other iPhones check the lock-screen banner instead.
-14. **Pause, next and end of queue:** pausing from the app updates the island/banner within a second (ring and bar
-    stop). Next track: new title and cover. When the last song in the queue ends, the island and banner go away.
-15. **Settings → Dynamic Island and lock screen banner:** switch "Show while playing" off (the banner disappears),
-    on again and press Play. Turn on "Hide title and cover": the banner shows only "Privacy Music" with no cover.
+13. **Dynamic Island** on a supported iPhone. Confirm exactly one system media presentation after upgrade and after relaunch.
+14. **Pause, next and end of queue.** Check that the clock stops during buffering. Skip several times, then listen through at least four streamed tracks with the phone locked.
+15. **Privacy.** Turn on Hide title and cover. Verify that system controls show Privacy Music without track artwork.
 
 ## What to send back with a report
 

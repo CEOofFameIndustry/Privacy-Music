@@ -58,4 +58,34 @@ final class YouTubeMusicLiveTests: XCTestCase {
         _ = try await StreamResolver.shared.url(for: "dQw4w9WgXcQ")
         XCTAssertLessThan(Date().timeIntervalSince(again), 0.5)
     }
+
+    /// Exercise the native media stack as well as the HTTP client. Seek near each
+    /// natural end so the test crosses three boundaries without playing full songs.
+    @MainActor
+    func testStreamContinuesThroughThreeBoundaries() async throws {
+        try await online()
+        let id = "dQw4w9WgXcQ"
+        _ = try await StreamResolver.shared.url(for: id)
+        let player = try XCTUnwrap(PlayerController.shared)
+        let previous = player.repeatMode
+        defer {
+            player.pause()
+            while player.repeatMode != previous { player.cycleRepeat() }
+        }
+        while player.repeatMode != .off { player.cycleRepeat() }
+        let song = Song(id: id, title: "Stream transition test", duration: 480)
+        player.playSongs(Array(repeating: song, count: 4), startAt: 0)
+        var verified = Set<Int>()
+        for _ in 0..<900 {
+            try await Task.sleep(nanoseconds: 100_000_000)
+            if let error = player.failure { return XCTFail(error.message) }
+            guard !player.isBuffering, player.isPlaying, player.position > 0.5,
+                  player.position < 30, player.duration > 30, player.duration < 480,
+                  verified.insert(player.index).inserted else { continue }
+            print("Streaming item #\(player.index + 1) at \(player.position) of \(player.duration)")
+            if player.index == 3 { break }
+            player.seek(to: player.duration - 2)
+        }
+        XCTAssertEqual(verified, [0, 1, 2, 3])
+    }
 }

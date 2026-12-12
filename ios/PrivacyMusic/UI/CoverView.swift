@@ -5,6 +5,7 @@ import UIKit
 struct CoverView: View {
     let track: Track?
     let size: CGFloat
+    private var palette = PhonePalette()
 
     var body: some View {
         Group {
@@ -12,6 +13,11 @@ struct CoverView: View {
                 Image(uiImage: image).resizable().scaledToFill()
             } else if let remote = track?.thumbnail {
                 RemoteImage(url: remote)
+            } else if UIDevice.current.userInterfaceIdiom == .phone {
+                ZStack {
+                    LinearGradient(colors: [palette.glow, palette.ink, palette.bright], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    RecordArt(seed: track?.id ?? "PM").padding(size * 0.075)
+                }
             } else {
                 ZStack {
                     Rectangle().fill(.quaternary)
