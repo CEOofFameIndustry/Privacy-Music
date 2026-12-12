@@ -217,7 +217,7 @@ struct HomeView: View {
         .musicDestinations()
     }
 
-    private var palette = PhonePalette()
+    var palette = PhonePalette()
 
     private var phoneHome: some View {
         ScrollView {

@@ -44,7 +44,7 @@ struct LibraryView: View {
         }
     }
 
-    private var palette = PhonePalette()
+    var palette = PhonePalette()
 
     private var phoneLibrary: some View {
         List {
