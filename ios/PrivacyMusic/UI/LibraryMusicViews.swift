@@ -21,7 +21,7 @@ struct PlaylistsView: View {
                                        description: Text(T("Створіть плейлист або додайте пісню через її меню (довге натискання).")))
             }
             ForEach(music.playlists) { p in
-                NavigationLink { UserPlaylistView(id: p.id) } label: {
+                NavigationLink { UserPlaylistView(id: p.id).phoneSurface().phoneBack() } label: {
                     HStack(spacing: 12) {
                         RemoteImage(url: YTParser.resize(p.songs.first?.thumbnail, 160)).frame(width: 52, height: 52)
                         VStack(alignment: .leading, spacing: 2) {
@@ -284,20 +284,34 @@ struct DownloadsView: View {
     }
 }
 
+@MainActor
+private func historyTrack(_ song: Song, library: LibraryStore) -> Track? {
+    song.id.hasPrefix("local:") ? library.track(id: String(song.id.dropFirst(6))) : song.track
+}
+
 struct HistoryView: View {
     @EnvironmentObject private var music: MusicLibrary
     @EnvironmentObject private var player: PlayerController
+    @EnvironmentObject private var library: LibraryStore
+    @State private var confirm = false
 
     var body: some View {
-        let songs = Array(music.history.prefix(300))
+        let tracks = music.history.prefix(300).compactMap { historyTrack($0, library: library) }
         List {
-            if songs.isEmpty { ContentUnavailableView(T("Історія порожня"), systemImage: "clock") }
-            ForEach(Array(songs.enumerated()), id: \.element.id) { i, s in
-                Button { player.playSongs(songs, startAt: i) } label: { SongRow(song: s) }.buttonStyle(.plain)
+            if music.statsUnavailable { Label(T("Дані недоступні"), systemImage: "lock.fill") }
+            else if tracks.isEmpty { ContentUnavailableView(T("Історія порожня"), systemImage: "clock") }
+            ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
+                Button { player.play(tracks, startAt: i) } label: {
+                    TrackRow(track: track, isCurrent: player.current?.id == track.id)
+                }.buttonStyle(.plain)
             }
         }
         .navigationTitle(T("Історія"))
-        .toolbar { if !songs.isEmpty { Button(T("Очистити")) { music.clearHistory() } } }
+        .toolbar { if !music.plays.isEmpty { Button(T("Очистити")) { confirm = true } } }
+        .confirmationDialog(T("Очистити історію"), isPresented: $confirm, titleVisibility: .visible) {
+            Button(T("Очистити"), role: .destructive) { music.clearHistory() }
+            Button(T("Скасувати"), role: .cancel) {}
+        }
     }
 }
 
@@ -340,10 +354,15 @@ struct LyricsSheet: View {
 
 struct StatsView: View {
     @EnvironmentObject private var music: MusicLibrary
-    @EnvironmentObject private var player: PlayerController
+    @EnvironmentObject private var library: LibraryStore
     @State private var days = 28
+    @Environment(\.dynamicTypeSize) private var type
+    var palette = PhonePalette()
+    private var periods: [(Int, String)] {
+        [(7, T("7 днів")), (28, T("4 тижні")), (182, T("6 місяців")), (365, T("Рік")), (0, T("Весь час"))]
+    }
 
-    private struct Calc {
+    struct Calc {
         var minutes = 0
         var streams = 0
         var songs: [(Song, Int)] = []
@@ -352,18 +371,18 @@ struct StatsView: View {
         var streak = 0
     }
 
-    private func calc() -> Calc {
-        let from = days > 0 ? MusicLibrary.now() - Int64(days) * 86_400_000 : 0
+    static func calc(plays: [PlayRecord], songs: [String: Song], days: Int, now: Int64 = MusicLibrary.now()) -> Calc {
+        let from = days > 0 ? now - Int64(days) * 86_400_000 : 0
         var c = Calc()
         var songCount: [String: Int] = [:]
         var artistMs: [String: Int64] = [:]
         var daysWith = Set<Int>()
         let cal = Calendar.current
         var total: Int64 = 0
-        for p in music.plays where p.at >= from && p.ms > 0 {
+        for p in plays where p.at >= from && p.at <= now && p.ms > 0 {
             total += p.ms
-            let song = music.songs[p.song]
-            let dur = Int64((song?.duration ?? 0) * 1000)
+            let song = songs[p.song]
+            let dur = Int64(min(30, max(0, song?.duration ?? 0))) * 1000
             if p.ms >= 30_000 || (dur > 0 && dur < 30_000 && p.ms >= dur * 9 / 10) { songCount[p.song, default: 0] += 1; c.streams += 1 }
             for a in song?.artists ?? [] { artistMs[a.name, default: 0] += p.ms }
             let date = Date(timeIntervalSince1970: Double(p.at) / 1000)
@@ -371,9 +390,9 @@ struct StatsView: View {
             daysWith.insert(cal.ordinality(of: .day, in: .era, for: date) ?? 0)
         }
         c.minutes = Int(total / 60_000)
-        c.songs = songCount.compactMap { id, n in music.songs[id].map { ($0, n) } }.sorted { $0.1 > $1.1 }
+        c.songs = songCount.compactMap { id, n in songs[id].map { ($0, n) } }.sorted { $0.1 > $1.1 }
         c.artists = artistMs.sorted { $0.value > $1.value }.map { ($0.key, $0.value) }
-        if let today = cal.ordinality(of: .day, in: .era, for: Date()) {
+        if let today = cal.ordinality(of: .day, in: .era, for: Date(timeIntervalSince1970: Double(now) / 1000)) {
             var d = daysWith.contains(today) ? today : today - 1
             while daysWith.contains(d) { c.streak += 1; d -= 1 }
         }
@@ -381,77 +400,125 @@ struct StatsView: View {
     }
 
     var body: some View {
-        let c = calc()
+        let c = Self.calc(plays: music.plays, songs: music.songs, days: days)
         let peak = c.hours.indices.max { c.hours[$0] < c.hours[$1] } ?? 21
         let persona: (String, String) = peak >= 5 && peak <= 11 ? (T("Ранкова пташка"), "sun.max.fill")
             : peak >= 12 && peak <= 17 ? (T("Денний слухач"), "bolt.fill")
             : peak >= 18 && peak <= 22 ? (T("Вечірній мрійник"), "sparkles") : (T("Нічна сова"), "moon.stars.fill")
         ScrollView {
             VStack(spacing: 16) {
-                Picker("", selection: $days) {
-                    Text(T("7 днів")).tag(7); Text(T("4 тижні")).tag(28); Text(T("Рік")).tag(365); Text(T("Весь час")).tag(0)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(periods, id: \.0) { value, name in
+                            Button { days = value } label: {
+                                Text(name).font(.subheadline.bold())
+                                    .foregroundStyle(days == value ? palette.base : Color.primary)
+                                    .padding(.horizontal, 16).frame(minHeight: 44)
+                                    .background(days == value ? palette.tint : Color.primary.opacity(0.08), in: Capsule())
+                            }.accessibilityAddTraits(days == value ? .isSelected : [])
+                        }
+                    }
                 }
-                .pickerStyle(.segmented)
+                if music.statsUnavailable { Label(T("Дані недоступні"), systemImage: "lock.fill") }
                 if !music.statsOn { Toggle(T("Збирати статистику"), isOn: $music.statsOn) }
-                if c.minutes == 0 && c.streams == 0 {
+                if c.hours.allSatisfy({ $0 == 0 }) {
                     ContentUnavailableView(T("Поки немає даних"), systemImage: "chart.bar", description: Text(T("Послухайте музику — тут з'являться хвилини, топ пісень і виконавців.")))
                 } else {
-                    card([.pink, .orange]) {
-                        Text(T("Ви слухали")).font(.title2.bold())
-                        Text("\(c.minutes)").font(.system(size: 72, weight: .black))
-                        Text(T("хвилин музики")).font(.title3.bold())
-                        Text(T("{0} прослуховувань • {1} пісень • {2} виконавців", c.streams, c.songs.count, c.artists.count)).font(.footnote)
+                    TabView {
+                        stories(c, persona: persona)
                     }
-                    if let top = c.songs.first {
-                        card([.indigo, .cyan]) {
-                            Text(T("Ваша пісня №1")).font(.title2.bold())
-                            RemoteImage(url: YTParser.resize(top.0.thumbnail, 600)).frame(width: 180, height: 180)
-                            Text(top.0.title).font(.title2.weight(.black)).lineLimit(2)
-                            Text(top.0.artistText).font(.callout)
-                            Text(T("{0} разів", top.1)).font(.footnote.bold())
-                        }
-                    }
-                    if c.songs.count >= 3 {
-                        card([.green, .mint]) {
-                            Text(T("Ваш топ пісень")).font(.title2.bold())
-                            ForEach(Array(c.songs.prefix(5).enumerated()), id: \.offset) { i, item in
-                                HStack(spacing: 10) {
-                                    Text("\(i + 1)").font(.title2.weight(.black)).frame(width: 28)
-                                    RemoteImage(url: YTParser.resize(item.0.thumbnail, 120)).frame(width: 44, height: 44)
-                                    VStack(alignment: .leading) { Text(item.0.title).bold().lineLimit(1); Text(item.0.artistText).font(.caption).lineLimit(1) }
-                                    Spacer()
-                                }
-                            }
-                            Button { player.playSongs(c.songs.prefix(50).map { $0.0 }, startAt: 0) } label: { Label(T("Слухати ваш топ"), systemImage: "play.fill") }
-                                .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
-                        }
-                    }
-                    if !c.artists.isEmpty {
-                        card([.red, .purple]) {
-                            Text(T("Ваші улюблені виконавці")).font(.title2.bold())
-                            ForEach(Array(c.artists.prefix(5).enumerated()), id: \.offset) { i, a in
-                                HStack { Text("\(i + 1)").font(.title2.weight(.black)).frame(width: 28); Text(a.0).bold(); Spacer(); Text(T("{0} хв", a.1 / 60_000)).font(.caption) }
-                            }
-                        }
-                    }
-                    card([.orange, .red]) {
-                        Text(T("Який ви слухач")).font(.title2.bold())
-                        Image(systemName: persona.1).font(.system(size: 64))
-                        Text(persona.0).font(.largeTitle.weight(.black))
-                        Text(T("{0} днів поспіль з музикою", c.streak)).font(.callout.bold())
-                    }
+                    .tabViewStyle(.page(indexDisplayMode: .always))
+                    .frame(height: type.isAccessibilitySize ? 680 : 430)
+                    .id(days)
+                    hourly(c.hours, peak: peak, cRepeats: c.streams - c.songs.count)
                 }
             }
             .padding()
         }
         .navigationTitle(T("Статистика"))
+        .phoneSurface()
+    }
+
+    private func hourly(_ hours: [Int64], peak: Int, cRepeats: Int) -> some View {
+        let high = max(1, hours[peak])
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Image(systemName: "waveform")
+                Text(T("Ви слухали")).font(.headline)
+                Spacer()
+                Text(String(format: "%02d:00 – %02d:00", peak, (peak + 1) % 24)).font(.callout.monospacedDigit())
+            }
+            HStack(alignment: .bottom, spacing: 4) {
+                ForEach(hours.indices, id: \.self) { i in
+                    Capsule().fill(i == peak ? palette.tint : palette.tint.opacity(0.45))
+                        .frame(height: 4 + 88 * CGFloat(hours[i]) / CGFloat(high))
+                        .accessibilityLabel("\(i):00").accessibilityValue(T("{0} хв", hours[i] / 60000))
+                }
+            }
+            HStack { Text("00"); Spacer(); Text("06"); Spacer(); Text("12"); Spacer(); Text("18"); Spacer(); Text("23") }
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            Label(T("Повтори") + "  \(max(0, cRepeats))", systemImage: "repeat")
+        }.padding(18).phoneGlass(radius: 24)
+    }
+
+    @ViewBuilder private func stories(_ c: Calc, persona: (String, String)) -> some View {
+        card([.pink, .orange]) {
+            Text(T("Ви слухали")).font(.title2.bold())
+            Text("\(c.minutes)").font(.system(size: 72, weight: .black))
+            Text(T("хвилин музики")).font(.title3.bold())
+            Text(T("{0} прослуховувань • {1} пісень • {2} виконавців", c.streams, c.songs.count, c.artists.count)).font(.footnote)
+        }
+        if let top = c.songs.first {
+            card([.indigo, .cyan]) {
+                Text(T("Ваша пісня №1")).font(.title2.bold())
+                RemoteImage(url: YTParser.resize(top.0.thumbnail, 600)).frame(width: 180, height: 180)
+                Text(top.0.title).font(.title2.weight(.black)).lineLimit(2)
+                Text(top.0.artistText).font(.callout)
+                Text(T("{0} разів", top.1)).font(.footnote.bold())
+            }
+        }
+        if c.songs.count >= 3 {
+            card([.green, .mint]) {
+                Text(T("Ваш топ пісень")).font(.title2.bold())
+                ForEach(Array(c.songs.prefix(5).enumerated()), id: \.offset) { i, item in
+                    HStack(spacing: 10) {
+                        Text("\(i + 1)").font(.title2.weight(.black)).frame(width: 28)
+                        RemoteImage(url: YTParser.resize(item.0.thumbnail, 120)).frame(width: 44, height: 44)
+                        VStack(alignment: .leading) { Text(item.0.title).bold().lineLimit(1); Text(item.0.artistText).font(.caption).lineLimit(1) }
+                        Spacer()
+                    }
+                }
+                Button {
+                    let tracks = c.songs.prefix(50).compactMap { historyTrack($0.0, library: library) }
+                    if !tracks.isEmpty { PlayerController.shared?.play(tracks, startAt: 0) }
+                } label: { Label(T("Слухати ваш топ"), systemImage: "play.fill") }
+                    .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)
+            }
+        }
+        if !c.artists.isEmpty {
+            card([.red, .purple]) {
+                Text(T("Ваші улюблені виконавці")).font(.title2.bold())
+                ForEach(Array(c.artists.prefix(5).enumerated()), id: \.offset) { i, a in
+                    HStack { Text("\(i + 1)").font(.title2.weight(.black)).frame(width: 28); Text(a.0).bold(); Spacer(); Text(T("{0} хв", a.1 / 60_000)).font(.caption) }
+                }
+            }
+        }
+        card([.orange, .red]) {
+            Text(T("Який ви слухач")).font(.title2.bold())
+            Image(systemName: persona.1).font(.system(size: 64))
+            Text(persona.0).font(.largeTitle.weight(.black))
+            Text(T("{0} днів поспіль з музикою", c.streak)).font(.callout.bold())
+        }
     }
 
     private func card<Content: View>(_ colors: [Color], @ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) { content() }
-            .foregroundStyle(.white)
-            .padding(22)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) { content() }
+                .foregroundStyle(.white)
+                .padding(22).padding(.bottom, 28)
+                .frame(maxWidth: .infinity, minHeight: 420, alignment: .leading)
+        }
+        .background(LinearGradient(colors: colors + [.black.opacity(0.4)], startPoint: .topLeading, endPoint: .bottomTrailing))
+        .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
     }
 }

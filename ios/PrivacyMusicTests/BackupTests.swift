@@ -91,3 +91,62 @@ final class I18nTests: XCTestCase {
         XCTAssertEqual(I18n.languages.count, 11)
     }
 }
+
+extension BackupTests {
+    @MainActor
+    func testAndroidPreviewMergesWithoutReplacingLocalEditsOrImportingActivity() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let music = MusicLibrary(directory: directory)
+        let key = try Backup.parseKey(fixtureKey())
+        let plan = try BackupImport.preview(file: fixture("sample", "pmbackup"), key: key)
+        XCTAssertEqual(plan.liked.map(\.id), ["aaaaaaaaaa3", "aaaaaaaaaa1"])
+        XCTAssertEqual(plan.playlists.map(\.name), ["Дорога", "Focus"])
+        XCTAssertEqual(plan.playlists.first?.songs.map(\.id), ["aaaaaaaaaa1", "aaaaaaaaaa3"])
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: directory.path).isEmpty)
+        let local = Song(id: "localChoice", title: "Keep")
+        music.setLiked(local, true)
+        try music.restore(plan)
+        let id = try XCTUnwrap(plan.playlists.first?.id)
+        music.edit(id) { $0.name = "Renamed"; $0.songs = [local] }
+        try music.restore(plan)
+        try music.restore(plan)
+        let saved = MusicLibrary(directory: directory)
+        XCTAssertEqual(saved.liked.count, 3)
+        XCTAssertEqual(saved.playlists.count, 2)
+        XCTAssertEqual(saved.playlist(id)?.name, "Renamed")
+        XCTAssertEqual(saved.playlist(id)?.songs.map(\.id), ["localChoice", "aaaaaaaaaa1", "aaaaaaaaaa3"])
+        XCTAssertTrue(saved.plays.isEmpty && saved.songs.isEmpty && saved.searches.isEmpty)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: directory.path), ["music.json"])
+    }
+
+    @MainActor
+    func testBothExportModesRoundTripOnlyTheLibrary() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let music = MusicLibrary(directory: directory)
+        let song = Song(id: "aaaaaaaaaa1", title: "Public title")
+        music.setLiked(song, true)
+        _ = music.createPlaylist("Mix", songs: [song, Song(id: "bbbbbbbbbb2", title: "Other", isVideo: true)])
+        _ = music.startPlay(Song(id: "private", title: "Hidden"))
+        let snapshot = BackupLibrary(music)
+        let clear = try Backup.export(snapshot, protection: .plain)
+        XCTAssertEqual(try BackupImport.preview(file: clear), snapshot)
+        let key = Backup.recoveryKey()
+        let file = try Backup.export(snapshot, protection: .encrypted(key))
+        XCTAssertNil(file.range(of: Data(song.title.utf8)))
+        XCTAssertNotEqual(file, try Backup.export(snapshot, protection: .encrypted(key)))
+        XCTAssertEqual(try BackupImport.preview(file: file, key: key), snapshot)
+        XCTAssertThrowsError(try BackupImport.preview(file: file))
+        XCTAssertThrowsError(try BackupImport.preview(file: clear, key: key))
+        for data in [clear, try Backup.decrypt(file, key: key)] {
+            let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? JSONObj)
+            let tables = try XCTUnwrap(payload["library"] as? JSONObj)
+            XCTAssertEqual(Set(tables.keys), ["songs", "playlists", "playlist_songs"])
+            XCTAssertNil(data.range(of: Data("Hidden".utf8)))
+            XCTAssertEqual(tables.a("songs").count, 2)
+        }
+    }
+}

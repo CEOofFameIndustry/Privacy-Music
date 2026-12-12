@@ -2,33 +2,67 @@ import SwiftUI
 
 struct RootView: View {
     private enum Tab: Hashable { case home, search, library, settings }
-
     @EnvironmentObject private var player: PlayerController
     @EnvironmentObject private var music: MusicLibrary
     @EnvironmentObject private var downloads: Downloads
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var size
+    @AppStorage("phone.tasteComplete") private var complete = false
     @State private var showNowPlaying = false
     @State private var selection = Tab.home
-
+    @Namespace private var dock
     var palette = PhonePalette()
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
+    private var type: DynamicTypeSize {
+        if !phone || size.isAccessibilitySize || palette.scale == 0 { return size }
+        return palette.scale > 0 ? max(size, .xLarge) : .medium
+    }
 
     var body: some View {
         TabView(selection: $selection) {
-            tab { HomeView(openSearch: { selection = .search }, openLibrary: { selection = .library }) }
-                .tabItem { Label(T("Головна"), systemImage: "house.fill") }
-                .tag(Tab.home)
-            tab { SearchView() }
-                .tabItem { Label(T("Пошук"), systemImage: "magnifyingglass") }
-                .tag(Tab.search)
+            tab {
+                HomeView(openSearch: { selection = .search }, openLibrary: { selection = .library })
+                    .toolbar {
+                        if phone {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                NavigationLink { SettingsView().phoneBack() } label: {
+                                    Image(systemName: "gearshape").accessibilityLabel(T("Налаштування"))
+                                }
+                            }
+                        }
+                    }
+            }
+            .tabItem { Label(T("Головна"), systemImage: "house.fill") }.tag(Tab.home)
             tab { LibraryView() }
-                .tabItem { Label(T("Медіатека"), systemImage: "music.note.list") }
-                .tag(Tab.library)
-            tab { SettingsView() }
-                .tabItem { Label(T("Налаштування"), systemImage: "gearshape") }
-                .tag(Tab.settings)
+                .tabItem { Label(T("Медіатека"), systemImage: "music.note.list") }.tag(Tab.library)
+            tab { SearchView() }
+                .tabItem { Label(T("Пошук"), systemImage: "magnifyingglass") }.tag(Tab.search)
+            if !phone {
+                tab { SettingsView() }
+                    .tabItem { Label(T("Налаштування"), systemImage: "gearshape") }.tag(Tab.settings)
+            }
+        }
+        .environment(\.dynamicTypeSize, type)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 0) {
+                if player.current != nil {
+                    MiniPlayer { showNowPlaying = true }
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if phone { bottomBar }
+            }
+            .animation(reduceMotion ? nil : .smooth(duration: 0.26), value: player.current != nil)
         }
         .tint(phone ? palette.tint : nil)
         .preferredColorScheme(phone ? palette.mode : nil)
+        .fullScreenCover(isPresented: Binding(get: { phone && !complete }, set: { _ in })) {
+            PhoneTastePicker().interactiveDismissDisabled()
+        }
+        .task {
+            if phone && UserDefaults.standard.object(forKey: "phone.preheat") as? Bool != false {
+                await StreamResolver.shared.warmup()
+            }
+        }
         .sheet(isPresented: $showNowPlaying) {
             NowPlayingView().tint(phone ? palette.tint : nil)
                 .modifier(PlaybackFailureAlert(enabled: true))
@@ -47,32 +81,133 @@ struct RootView: View {
     }
 
     private func tab<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        NavigationStack { content() }
-            .safeAreaInset(edge: .bottom) {
-                if player.current != nil {
-                    MiniPlayer { showNowPlaying = true }
-                }
-            }
+        NavigationStack {
+            content().phoneSurface()
+        }
+        .toolbar(phone ? .hidden : .automatic, for: .tabBar)
     }
 
+    private var bottomBar: some View {
+        HStack(spacing: 2) {
+            control(.home, T("Головна"), "house")
+            control(.library, T("Медіатека"), "books.vertical")
+            control(.search, T("Пошук"), "magnifyingglass")
+        }
+        .padding(5).phoneGlass(radius: palette.dense ? 14 : 34)
+        .padding(.horizontal, palette.dense ? 0 : 10).padding(.bottom, palette.dense ? 0 : 4)
+    }
+
+    private func control(_ tab: Tab, _ title: String, _ icon: String) -> some View {
+        let active = selection == tab
+        return Button {
+            withAnimation(reduceMotion ? nil : .smooth(duration: 0.26)) { selection = tab }
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: active && tab != .search ? icon + ".fill" : icon)
+                    .font(.system(size: 20, weight: .semibold)).contentTransition(.symbolEffect(.replace))
+                Text(title).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .foregroundStyle(active ? palette.tint : Color.primary.opacity(0.8))
+            .background {
+                if active {
+                    Capsule().fill(palette.tint.opacity(0.14)).matchedGeometryEffect(id: "tab", in: dock)
+                }
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+    }
 }
+
+/// Both gestures commit a single dismissal, independent of the speed of the finger.
+private struct PhoneBack: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.layoutDirection) private var direction
+    private func back() { withAnimation(reduced ? nil : .smooth(duration: 0.28)) { dismiss() } }
+
+    func body(content: Content) -> some View {
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            content.navigationBarBackButtonHidden(true)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(action: back) { Image(systemName: "chevron.backward").font(.headline) }
+                            .accessibilityLabel(T("Назад"))
+                    }
+                }
+                .overlay(alignment: .leading) {
+                    Color.clear.frame(width: 18).contentShape(Rectangle()).accessibilityHidden(true)
+                        .gesture(DragGesture(minimumDistance: 16).onEnded { event in
+                            let x = event.translation.width * (direction == .rightToLeft ? -1 : 1)
+                            if x > 44 && x > abs(event.translation.height) { back() }
+                        })
+                }
+        } else { content }
+    }
+}
+
+extension View { func phoneBack() -> some View { modifier(PhoneBack()) } }
 
 private struct PlaybackFailureAlert: ViewModifier {
     @EnvironmentObject private var player: PlayerController
     let enabled: Bool
+    @State private var alternative: Track?
+    @Environment(\.openURL) private var openURL
 
     func body(content: Content) -> some View {
         content
-        .alert(T("Не вдалося відтворити"), isPresented: failureShown, presenting: player.failure) { _ in
+        .alert(T("Не вдалося відтворити"), isPresented: failureShown, presenting: player.failure) { failure in
+            if let id = failure.track.videoId, let url = URL(string: "https://www.youtube.com/watch?v=" + id) {
+                Button(T("Інша версія")) { alternative = failure.track }
+                Button("YouTube") { openURL(url) }
+            }
             Button(T("Спробувати ще раз")) { player.resume() }
             Button(T("Пропустити")) { player.skipFailed() }
             Button(T("Закрити"), role: .cancel) {}
         } message: { failure in
             Text(verbatim: failure.track.displayTitle + "\n" + failure.message)
         }
+        .sheet(item: $alternative) { track in AlternativeView(track: track) }
     }
 
     private var failureShown: Binding<Bool> {
         Binding(get: { enabled && player.failure != nil }, set: { shown in if enabled && !shown { player.failure = nil } })
+    }
+}
+
+private struct AlternativeView: View {
+    let track: Track
+    @EnvironmentObject private var player: PlayerController
+    @Environment(\.dismiss) private var dismiss
+    @State private var songs: [Song] = []
+    @State private var loading = true
+    @State private var error: String?
+    var body: some View {
+        NavigationStack {
+            List(songs) { song in
+                Button {
+                    player.playAlternative(song, for: track)
+                    dismiss()
+                } label: { SongRow(song: song) }.buttonStyle(.plain)
+            }
+            .phoneSurface()
+            .overlay {
+                if loading { ProgressView() }
+                else if songs.isEmpty { ContentUnavailableView(error ?? T("Нічого не вдалося знайти"), systemImage: "magnifyingglass") }
+            }
+            .navigationTitle(T("Інша версія")).navigationBarTitleDisplayMode(.inline)
+            .toolbar { Button(T("Закрити")) { dismiss() } }
+            .task {
+                defer { loading = false }
+                do {
+                    let shelves = try await YTMusic.shared.search([track.artist, track.title].compactMap { $0 }.joined(separator: " "))
+                    var seen = Set<String>()
+                    songs = shelves.flatMap(\.items).compactMap(\.song).filter {
+                        !$0.isVideo && $0.id != track.videoId && seen.insert($0.id).inserted
+                    }
+                    player.preheat(songs)
+                } catch { self.error = error.localizedDescription }
+            }
+        }
     }
 }

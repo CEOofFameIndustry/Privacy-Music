@@ -29,7 +29,7 @@ enum Gzip {
         return out
     }
 
-    /// Builds a gzip stream (used by tests; the app itself only reads backups).
+    /// Builds a gzip stream for PMBACKUP1.
     static func compress(_ data: Data, fileName: String? = nil) throws -> Data {
         var out = Data([0x1f, 0x8b, 8, fileName == nil ? 0 : 0x08, 0, 0, 0, 0, 0, 255])
         if let fileName {

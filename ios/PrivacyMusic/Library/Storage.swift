@@ -9,7 +9,7 @@ enum Storage {
     static let covers = root.appendingPathComponent("Covers", isDirectory: true)
     static let restored = root.appendingPathComponent("Restored", isDirectory: true)
     static let libraryFile = root.appendingPathComponent("library.json")
-    static let playerStateFile = root.appendingPathComponent("player.json")
+    static var playerStateFile: URL { PhoneProfile.currentDirectory.appendingPathComponent("player.json") }
     /// Liked songs and recent searches from YouTube Music (on this device only).
     static let likesFile = root.appendingPathComponent("likes.json")
     static let searchesFile = root.appendingPathComponent("searches.json")

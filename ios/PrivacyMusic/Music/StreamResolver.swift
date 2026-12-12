@@ -25,6 +25,7 @@ actor StreamResolver {
     private static let userAgent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1"
     private static let clientVersion = "5.20260707"
 
+    private var preparing: Task<(url: String, sts: Int, visitor: String?), Error>?
     private var cache: [String: Resolved] = [:]
     private var running: [String: Task<Resolved, Error>] = [:]
     /// The TV player script (address, signature timestamp) and the guest visitor token, refreshed every few hours.
@@ -37,13 +38,21 @@ actor StreamResolver {
     }
 
     func stream(for videoId: String) async throws -> Resolved {
-        if let hit = cache[videoId], hit.expires > Date().addingTimeInterval(120) { return hit }
-        if let task = running[videoId] { return try await task.value }
-        let task = Task { try await self.resolve(videoId) }
-        running[videoId] = task
-        defer { running[videoId] = nil }
+        let quality = UserDefaults.standard.string(forKey: "phone.quality") ?? "auto"
+        let key = quality + ":" + videoId
+        if let hit = cache[key], hit.expires > Date().addingTimeInterval(120) { return hit }
+        if let task = running[key] { return try await task.value }
+        let task = Task { try await self.resolve(videoId, quality: quality) }
+        running[key] = task
+        defer { running[key] = nil }
         let resolved = try await task.value
-        cache[videoId] = resolved
+        if cache.count >= 40 {
+            cache = cache.filter { $0.value.expires > Date().addingTimeInterval(120) }
+            if cache.count >= 40, let oldest = cache.min(by: { $0.value.expires < $1.value.expires })?.key {
+                cache.removeValue(forKey: oldest)
+            }
+        }
+        cache[key] = resolved
         return resolved
     }
 
@@ -52,7 +61,14 @@ actor StreamResolver {
         Task { _ = try? await self.url(for: videoId) }
     }
 
-    func forget(_ videoId: String) { cache[videoId] = nil }
+    func forget(_ videoId: String) { cache = cache.filter { !$0.key.hasSuffix(":" + videoId) } }
+
+    nonisolated static func accessReason(_ reason: String?) -> String {
+        if let reason, !reason.isEmpty, reason != "LOGIN_REQUIRED" { return reason }
+        return T("YouTube вимагає входу. Спробуйте іншу версію пісні.")
+    }
+
+    func warmup() async { _ = try? await playerInfo() }
 
     // MARK: - steps
 
@@ -70,6 +86,14 @@ actor StreamResolver {
 
     private func playerInfo() async throws -> (url: String, sts: Int, visitor: String?) {
         if let p = player, Date().timeIntervalSince(p.fetched) < 4 * 3600 { return (p.url, p.sts, p.visitor) }
+        if let preparing { return try await preparing.value }
+        let task = Task { try await self.fetchPlayerInfo() }
+        preparing = task
+        defer { preparing = nil }
+        return try await task.value
+    }
+
+    private func fetchPlayerInfo() async throws -> (url: String, sts: Int, visitor: String?) {
         let page = String(decoding: try await Net.data(request("https://www.youtube.com/tv")), as: UTF8.self)
         guard let js = page.firstMatch(#""jsUrl":"([^"]+)""#) else { throw Failure(message: T("Не вдалося отримати дані програвача YouTube.")) }
         let visitor = page.firstMatch(#""visitorData":"([^"]+)""#) ?? page.firstMatch(#""VISITOR_DATA":"([^"]+)""#)
@@ -94,7 +118,7 @@ actor StreamResolver {
         return code
     }
 
-    private func resolve(_ videoId: String) async throws -> Resolved {
+    private func resolve(_ videoId: String, quality: String) async throws -> Resolved {
         let info = try await playerInfo()
         var client: JSONObj = ["clientName": "TVHTML5", "clientVersion": Self.clientVersion, "deviceMake": "Samsung", "deviceModel": "UKS9800",
                                "userAgent": Self.userAgent, "osName": "Tizen", "osVersion": "2.4.0", "hl": YTMusic.language, "gl": YTMusic.region]
@@ -109,13 +133,15 @@ actor StreamResolver {
         let status = answer.o("playabilityStatus")?.s("status") ?? ""
         guard status == "OK" else {
             let reason = answer.o("playabilityStatus")?.s("reason") ?? status
-            if status == "LOGIN_REQUIRED" { throw Failure(message: T("YouTube дозволяє слухати цю пісню лише після входу (обмеження за віком).")) }
+            if status == "LOGIN_REQUIRED" { throw Failure(message: Self.accessReason(reason)) }
             throw Failure(message: reason.isEmpty ? T("YouTube не віддав цю пісню.") : reason)
         }
         let formats = answer.o("streamingData")?.a("adaptiveFormats") ?? []
         // AAC in MP4 (AVPlayer has no Opus/WebM): itag 140 (128 kbps), else the best other MP4 audio.
         let aac = formats.filter { ($0.s("mimeType") ?? "").hasPrefix("audio/mp4") }
-        guard let format = aac.first(where: { ($0["itag"] as? Int) == 140 }) ?? aac.max(by: { (($0["bitrate"] as? Int) ?? 0) < (($1["bitrate"] as? Int) ?? 0) }) else {
+        let ranked = aac.sorted { (($0["bitrate"] as? Int) ?? 0) < (($1["bitrate"] as? Int) ?? 0) }
+        let standard = aac.first { ($0["itag"] as? Int) == 140 } ?? ranked.last
+        guard let format = quality == "low" ? ranked.first : (quality == "high" ? ranked.last : standard) else {
             throw Failure(message: T("Для цієї пісні немає звуку у форматі, який підтримує iPhone."))
         }
 

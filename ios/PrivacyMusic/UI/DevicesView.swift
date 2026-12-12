@@ -60,7 +60,7 @@ struct DevicesView: View {
 
     private var rows: [(String, String, String)] {
         [("likes", T("Вподобані пісні"), "hand.thumbsup"), ("playlists", T("Плейлисти"), "music.note.list"),
-         ("stats", T("Статистика й історія прослуховувань"), "chart.bar"), ("eq", T("Пресети еквалайзера"), "slider.vertical.3")]
+         ("eq", T("Пресети еквалайзера"), "slider.vertical.3")]
     }
 
     @ViewBuilder private var statusSection: some View {

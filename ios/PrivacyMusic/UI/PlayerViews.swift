@@ -11,27 +11,44 @@ struct MiniPlayer: View {
 
     var body: some View {
         if phone {
-            content
-                .padding(.horizontal, 12).padding(.vertical, compact ? 2 : 8)
-                .background(.regularMaterial)
-                .background(palette.bright.opacity(0.25))
-                .overlay(alignment: .bottom) {
-                    GeometryReader { proxy in
-                        Capsule().fill(palette.tint)
-                            .frame(width: proxy.size.width * min(1, max(0, player.position / max(1, player.duration))))
-                    }.frame(height: 3)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .shadow(color: .black.opacity(0.15), radius: 10, y: 3)
-                .padding(.horizontal, 10).padding(.vertical, 5)
+            if palette.dense {
+                phoneContent
+                    .background(.regularMaterial)
+                    .background(palette.base)
+                    .overlay(alignment: .top) { progress }
+            } else {
+                phoneContent
+                    .phoneGlass(radius: 20)
+                    .shadow(color: .black.opacity(0.14), radius: 10, y: 3)
+                    .padding(.horizontal, 10).padding(.vertical, 5)
+            }
         } else {
             content.padding(.horizontal, 16).padding(.vertical, 8)
                 .background(.bar).overlay(alignment: .top) { Divider() }
         }
     }
 
+    private var phoneContent: some View {
+        content
+            .padding(.horizontal, 10).padding(.vertical, compact ? 2 : 6)
+            .buttonStyle(.plain)
+            .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
+                let delta = drag.translation
+                if abs(delta.width) > abs(delta.height), abs(delta.width) > 45 {
+                    if delta.width < 0 { player.next() } else { player.previous() }
+                } else if delta.height < -40 { open() }
+            })
+    }
+
+    private var progress: some View {
+        GeometryReader { proxy in
+            Capsule().fill(.primary)
+                .frame(width: proxy.size.width * CGFloat(min(1, max(0, player.position / max(1, player.duration)))))
+        }.frame(height: 2).accessibilityHidden(true)
+    }
+
     private var content: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: phone ? 1 : 8) {
             Button(action: open) {
                 HStack(spacing: 12) {
                     CoverView(track: player.current, size: compact ? 32 : 40)
@@ -47,8 +64,13 @@ struct MiniPlayer: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            if phone && palette.dense {
+                Button { player.previous() } label: {
+                    Image(systemName: "backward.end.fill").font(.system(size: 19)).frame(width: 44, height: 44)
+                }.accessibilityLabel(T("Попередня"))
+            }
             PlayPauseButton(size: 22)
-            Button { player.next() } label: { Image(systemName: "forward.fill").font(.system(size: 20)).frame(width: 44, height: 44) }
+            Button { player.next() } label: { Image(systemName: phone && palette.dense ? "forward.end.fill" : "forward.fill").font(.system(size: 20)).frame(width: 44, height: 44) }
                 .disabled(!player.hasNext)
                 .accessibilityLabel(T("Наступна"))
         }
@@ -88,11 +110,16 @@ struct NowPlayingView: View {
     @State private var showEq = false
 
     var body: some View {
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            PhonePlayer()
+        } else {
+            tablet
+        }
+    }
+
+    private var tablet: some View {
         NavigationStack {
-            Group {
-                if UIDevice.current.userInterfaceIdiom == .phone { phonePlayer }
-                else { tabletPlayer }
-            }
+            tabletPlayer
             .sheet(isPresented: $showQueue) { NavigationStack { QueueView() } }
             .sheet(isPresented: $showLyrics) { if let t = player.current { LyricsSheet(track: t) } }
             .sheet(isPresented: $showEq) { EqualizerSheet() }
@@ -104,139 +131,6 @@ struct NowPlayingView: View {
                 }
             }
         }
-    }
-
-    var palette = PhonePalette()
-
-    private var phonePlayer: some View {
-        GeometryReader { proxy in
-            let compact = proxy.size.height < 660
-            let side = max(128, min(proxy.size.width - 64, proxy.size.height - (compact ? 340 : 382), 375))
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: compact ? 12 : 20) {
-                    Spacer(minLength: 0)
-                    CoverView(track: player.current, size: side)
-                        .overlay { RoundedRectangle(cornerRadius: side * 0.12, style: .continuous).stroke(.white.opacity(0.16)) }
-                        .shadow(color: .black.opacity(0.25), radius: 18, y: 10)
-                        .id(player.index).transition(.opacity)
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(player.current?.displayTitle ?? T("Нічого не відтворюється"))
-                                .font(.system(.title2, design: .rounded, weight: .bold)).lineLimit(2)
-                            Text(player.current?.displayArtist ?? "")
-                                .foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                        if let song = player.current.flatMap(MusicLibrary.song(from:)) {
-                            Button { music.toggleLike(song) } label: {
-                                Image(systemName: music.isLiked(song.id) ? "heart.fill" : "heart")
-                                    .font(.title2).frame(width: 44, height: 44)
-                            }.accessibilityLabel(music.isLiked(song.id) ? T("Прибрати лайк") : T("Подобається"))
-                        }
-                    }
-                    timeline
-                    transport
-                    actions
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 24)
-                .frame(minHeight: max(0, proxy.size.height - 8))
-            }
-            .scrollBounceBehavior(.basedOnSize)
-        }
-        .background {
-            ZStack {
-                Color(uiColor: .systemBackground)
-                if palette.ambient {
-                    CoverView(track: player.current, size: 460)
-                        .blur(radius: 68).opacity(0.29).offset(y: -180)
-                    LinearGradient(colors: [palette.bright.opacity(0.14), .clear, Color(uiColor: .systemBackground)],
-                                   startPoint: .top, endPoint: .bottom)
-                }
-            }.ignoresSafeArea().allowsHitTesting(false)
-        }
-        .navigationTitle(T("Зараз грає"))
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .onChange(of: player.current?.id) { _, _ in scrub = nil }
-        .onChange(of: player.index) { _, _ in scrub = nil }
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    if let song = player.current.flatMap(MusicLibrary.song(from:)) {
-                        Button { music.addToPlaylist = MusicLibrary.Pick(songs: [song]) } label: {
-                            Label(T("Додати до плейлиста"), systemImage: "text.badge.plus")
-                        }
-                        Button { Downloads.shared.download([song]) } label: {
-                            Label(T("Завантажити"), systemImage: "arrow.down.circle")
-                        }
-                    }
-                    Button { showEq = true } label: { Label(T("Еквалайзер"), systemImage: "slider.vertical.3") }
-                } label: { Image(systemName: "ellipsis.circle") }
-                .accessibilityLabel(T("Налаштування"))
-            }
-        }
-    }
-
-    private var timeline: some View {
-        VStack(spacing: 0) {
-            Slider(value: Binding(get: { min(scrub ?? player.position, upperBound) }, set: { scrub = $0 }),
-                   in: 0...upperBound) { editing in
-                if !editing, let target = scrub { player.seek(to: target); scrub = nil }
-            }
-            .disabled(player.duration <= 0)
-            .accessibilityLabel(T("Позиція"))
-            HStack {
-                Text(formatTime(scrub ?? player.position))
-                Spacer()
-                if player.isBuffering { Text(T("Буферизація…")) }
-                Spacer()
-                Text(formatTime(player.duration))
-            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        }
-    }
-
-    private var transport: some View {
-        HStack {
-            Spacer()
-            Button { player.previous() } label: {
-                Image(systemName: "backward.fill").frame(width: 54, height: 54)
-            }.accessibilityLabel(T("Попередня"))
-            Spacer()
-            PlayPauseButton(size: 34).foregroundStyle(Color(uiColor: .systemBackground))
-                .background(.primary, in: Circle()).shadow(color: .black.opacity(0.15), radius: 10, y: 5)
-            Spacer()
-            Button { player.next() } label: {
-                Image(systemName: "forward.fill").frame(width: 54, height: 54)
-            }.disabled(!player.hasNext).accessibilityLabel(T("Наступна"))
-            Spacer()
-        }.font(.title).buttonStyle(.plain)
-    }
-
-    private var actions: some View {
-        HStack(spacing: 0) {
-            Button { player.cycleRepeat() } label: {
-                Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
-                    .foregroundStyle(player.repeatMode == .off ? Color.secondary : palette.tint)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-            }
-            .accessibilityLabel(player.repeatMode == .one ? T("Повторювати цей трек") : player.repeatMode == .all ? T("Повторювати чергу / плейлист") : T("Повтор вимкнено"))
-            if player.current?.isRemote == true {
-                Button { showLyrics = true } label: {
-                    Image(systemName: "quote.bubble").frame(maxWidth: .infinity, minHeight: 48)
-                }.accessibilityLabel(T("Текст"))
-            }
-            PhoneAudioRoutePicker().frame(width: 44, height: 44).frame(maxWidth: .infinity)
-            Button { showEq = true } label: {
-                Image(systemName: "slider.vertical.3").frame(maxWidth: .infinity, minHeight: 48)
-            }.accessibilityLabel(T("Еквалайзер"))
-            Button { showQueue = true } label: {
-                Image(systemName: "list.bullet").frame(maxWidth: .infinity, minHeight: 48)
-            }.accessibilityLabel(T("Черга"))
-        }
-        .font(.title3.weight(.medium)).buttonStyle(.plain)
-        .padding(.horizontal, 6).padding(.vertical, 3)
-        .background(.thinMaterial, in: Capsule())
     }
 
     private var tabletPlayer: some View {
@@ -325,7 +219,7 @@ struct NowPlayingView: View {
     private var upperBound: Double { max(player.duration, 1) }
 }
 
-private struct PhoneAudioRoutePicker: UIViewRepresentable {
+struct PhoneAudioRoutePicker: UIViewRepresentable {
     func makeUIView(context: Context) -> AVRoutePickerView {
         let picker = AVRoutePickerView()
         picker.prioritizesVideoDevices = false

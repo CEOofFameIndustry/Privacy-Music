@@ -131,6 +131,7 @@ final class Link: ObservableObject {
             } else if var p = peers.first, p.host != host {
                 p.host = host; peers = [p]; saveIdent()
             }
+            guard enabled else { s.close(); return }
             session = s
             status = .connected
             s.send(["t": "info", "name": Self.deviceName])
@@ -151,7 +152,11 @@ final class Link: ObservableObject {
                     }
                 },
             ]
-            while true { handle(try await s.receive()) }
+            while enabled {
+                let message = try await s.receive()
+                guard session === s, enabled else { return }
+                handle(message)
+            }
         } catch {
             session?.close(); session = nil
             for t in timers { t.cancel() }
@@ -237,7 +242,7 @@ final class Link: ObservableObject {
 /// What syncs and which way (same rules and messages as the phone's SyncDirs.kt): "both", "to_pc" (this iPhone →
 /// computer), "to_phone" (computer → this iPhone) or "off" per kind; the newer choice wins on both devices.
 enum SyncDirsIOS {
-    static let cats = ["likes", "playlists", "saved", "stats", "eq"]
+    static let cats = ["likes", "playlists", "saved", "eq"]
     static let dirs = ["to_pc", "both", "to_phone", "off"]
 
     static func get() -> [String: String] {
@@ -253,7 +258,7 @@ enum SyncDirsIOS {
     }
     static func sends() -> Set<String> { Set(get().filter { $0.value == "both" || $0.value == "to_pc" }.keys) }
     static func accepts() -> Set<String> { Set(get().filter { $0.value == "both" || $0.value == "to_phone" }.keys) }
-    static func message() -> JSONObj { ["t": "dirs", "v": get(), "at": at] }
+    static func message() -> JSONObj { ["t": "dirs", "v": get().merging(["stats": "off"]) { _, new in new }, "at": at] }
 
     static func adopt(_ m: JSONObj) -> Bool {
         let when = (m["at"] as? NSNumber)?.int64Value ?? 0
