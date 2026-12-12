@@ -1,7 +1,50 @@
+import AVFoundation
 import XCTest
 @testable import PrivacyMusic
 
 final class PhoneUpgradeTests: XCTestCase {
+    func testTailSamplesBothChannelsAndLeavesSilenceAlone() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 2))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 96000))
+        buffer.frameLength = 96000
+        let samples = try XCTUnwrap(buffer.floatChannelData)
+        for channel in 0..<2 {
+            for frame in 0..<96000 { samples[channel][frame] = 0 }
+        }
+        func write() throws {
+            let writer = try AVAudioFile(forWriting: file, settings: format.settings)
+            try writer.write(from: buffer)
+        }
+        try write()
+        XCTAssertNil(QuietTail.end(of: file, duration: 6))
+        samples[0][47999] = 0.1
+        samples[1][63999] = 0.02
+        try write()
+        XCTAssertEqual(try XCTUnwrap(QuietTail.end(of: file, duration: 6)), 4.4, accuracy: 0.001)
+        samples[0][95999] = 0.001
+        try write()
+        XCTAssertNil(QuietTail.end(of: file, duration: 6))
+    }
+
+    func testTailKeepsFadesAndProtectsShortGaps() {
+        XCTAssertNil(QuietTail.cut(duration: 200, lastSound: 199.1))
+        XCTAssertNil(QuietTail.cut(duration: 200, lastSound: 0))
+        XCTAssertEqual(QuietTail.cut(duration: 200, lastSound: 197), 197.4)
+    }
+
+    func testLyricsRespectRealTimestampsAndMarkEstimates() {
+        let timed = PhoneLyrics(lines: [.init(text: "A", start: 3), .init(text: "B", start: 10)], source: "")
+        XCTAssertFalse(timed.estimated)
+        XCTAssertNil(timed.active(at: 2, duration: 20))
+        XCTAssertEqual(timed.active(at: 10, duration: 20), 1)
+        let plain = PhoneLyrics(lines: [.init(text: "A", start: nil), .init(text: "B", start: nil)], source: "")
+        XCTAssertTrue(plain.estimated)
+        XCTAssertNil(plain.active(at: 0, duration: 0))
+        XCTAssertEqual(plain.time(1, duration: 20), 10)
+    }
+
     func testProfileFolderCannotEscape() {
         XCTAssertEqual(PhoneProfile.directory(for: "../x"), Storage.root)
         XCTAssertEqual(PhoneProfile.directory(for: "main"), Storage.root)
@@ -48,6 +91,15 @@ final class PhoneUpgradeTests: XCTestCase {
         XCTAssertEqual(summary.streams, 2)
         XCTAssertEqual(summary.hours.reduce(0, +), 68000)
         XCTAssertEqual(summary.streak, 1)
+    }
+
+    func testGuestLoginChallengeReportsProviderReason() {
+        let reason = "Увійдіть, щоб підтвердити, що ви не бот"
+        let blocked: JSONObj = ["playabilityStatus": ["status": "LOGIN_REQUIRED", "reason": reason]]
+        XCTAssertThrowsError(try StreamResolver.validatePlayback(blocked)) {
+            XCTAssertEqual($0.localizedDescription, reason)
+        }
+        XCTAssertNoThrow(try StreamResolver.validatePlayback(["playabilityStatus": ["status": "OK"]]))
     }
 
     func testLoginMessageDoesNotInventAgeRestriction() {
