@@ -65,7 +65,10 @@ final class YouTubeMusicLiveTests: XCTestCase {
     func testStreamContinuesThroughThreeBoundaries() async throws {
         try await online()
         let id = "dQw4w9WgXcQ"
-        _ = try await StreamResolver.shared.url(for: id)
+        let source = try await StreamResolver.shared.stream(for: id)
+        let expected = try XCTUnwrap(source.duration)
+        print("Audio duration from the stream: \(expected)")
+        XCTAssertTrue((200...225).contains(expected), "Reference video length is about 213 seconds")
         let player = try XCTUnwrap(PlayerController.shared)
         let previous = player.repeatMode
         defer {
@@ -82,6 +85,7 @@ final class YouTubeMusicLiveTests: XCTestCase {
             guard !player.isBuffering, player.isPlaying, player.position > 0.5,
                   player.position < 30, player.duration > 30, player.duration < 480,
                   verified.insert(player.index).inserted else { continue }
+            XCTAssertEqual(player.duration, expected, accuracy: 1)
             print("Streaming item #\(player.index + 1) at \(player.position) of \(player.duration)")
             if player.index == 3 { break }
             player.seek(to: player.duration - 2)

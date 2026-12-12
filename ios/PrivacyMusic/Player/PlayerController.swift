@@ -50,6 +50,7 @@ final class PlayerController: ObservableObject {
     private var loadToken: UUID?
     private var monitor: Task<Void, Never>?
     private var timing = PlaybackTiming()
+    private var sourceDuration: Double?
     private var streaming = false
     private var retried = false
     private var seekToken = UUID()
@@ -180,6 +181,7 @@ final class PlayerController: ObservableObject {
         monitor?.cancel()
         retried = retry
         streaming = false
+        sourceDuration = nil
         loadToken = nil
         seekToken = UUID()
         pendingSeek = nil
@@ -200,7 +202,9 @@ final class PlayerController: ObservableObject {
             return
         }
         if let videoId = track.videoId, let file = Downloads.localFile(videoId) {
-            // Downloaded: plays from the iPhone, no network.
+            // Offline metadata may predate precise stream lengths. Treat it as a hint only.
+            let saved = Downloads.shared.songs.first { $0.id == videoId }?.duration
+            if let saved, saved > 0 { duration = Double(saved) }
             attach(AVPlayerItem(url: file), track: track, autoplay: autoplay, startAt: startAt)
             return
         }
@@ -221,10 +225,12 @@ final class PlayerController: ObservableObject {
             Task { [weak self] in
                 do {
                     if retry { await StreamResolver.shared.forget(videoId) }
-                    let url = try await StreamResolver.shared.url(for: videoId)
+                    let source = try await StreamResolver.shared.stream(for: videoId)
                     guard let self, self.loadToken == token else { return }
                     self.resolving = false
-                    self.attach(AVPlayerItem(url: url), track: track, autoplay: self.isPlaying, startAt: self.position)
+                    self.sourceDuration = source.duration
+                    if let duration = source.duration { self.duration = duration }
+                    self.attach(AVPlayerItem(url: source.url), track: track, autoplay: self.isPlaying, startAt: self.position)
                 } catch {
                     guard let self, self.loadToken == token else { return }
                     self.resolving = false
@@ -291,8 +297,20 @@ final class PlayerController: ObservableObject {
         switch item.status {
         case .readyToPlay:
             let seconds = item.duration.seconds
-            if seconds.isFinite && seconds > 0 { duration = seconds }
-            if let target = pendingSeek { seek(to: target) }
+            if track.isRemote, let limit = PlaybackTiming.remoteLimit(container: seconds, source: sourceDuration,
+                                                                        catalogue: duration) {
+                #if DEBUG
+                print("Adjusting native duration from \(seconds) to \(limit)")
+                #endif
+                duration = limit
+                item.forwardPlaybackEndTime = CMTime(seconds: limit, preferredTimescale: 600)
+            } else if seconds.isFinite && seconds > 0 {
+                duration = seconds
+            }
+            if let target = pendingSeek {
+                // A previously persisted position may land in the old empty tail.
+                seek(to: duration > 0 && target >= duration ? 0 : target)
+            }
             publishState()
             // Some containers continue long after their only audio track. Don't truncate
             // genuine extended versions based on catalogue estimates or another track's clock.
@@ -300,7 +318,7 @@ final class PlayerController: ObservableObject {
                 guard let tracks = try? await item.asset.loadTracks(withMediaType: .audio), tracks.count == 1,
                       let range = try? await tracks[0].load(.timeRange),
                       let limit = PlaybackTiming.audioLimit(container: seconds, audioEnd: range.end.seconds),
-                      let self, self.player.currentItem === item else { return }
+                      let self, self.player.currentItem === item, limit < self.duration else { return }
                 item.forwardPlaybackEndTime = range.end
                 self.duration = limit
                 if self.position >= limit, self.isPlaying { self.finishedCurrent() }
