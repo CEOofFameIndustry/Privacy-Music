@@ -10,6 +10,17 @@ final class PlaybackTimingTests: XCTestCase {
         XCTAssertNil(PlaybackTiming.audioLimit(container: 180, audioEnd: 480))
     }
 
+    func testRemoteLengthOverridesInflatedAVPlayerTimeOnlyForMatchingAudio() {
+        let observed = 426.131156462585
+        XCTAssertEqual(PlaybackTiming.remoteLimit(container: observed, source: 213.066, catalogue: 480), 213.066)
+        XCTAssertEqual(PlaybackTiming.remoteLimit(container: 480, source: 180, catalogue: nil), 180)
+        XCTAssertEqual(PlaybackTiming.remoteLimit(container: observed, source: nil, catalogue: 213), 213)
+        XCTAssertNil(PlaybackTiming.remoteLimit(container: 480, source: nil, catalogue: 180))
+        XCTAssertNil(PlaybackTiming.remoteLimit(container: 480, source: 480, catalogue: 240))
+        XCTAssertNil(PlaybackTiming.remoteLimit(container: 213, source: 213.06, catalogue: nil))
+        XCTAssertNil(PlaybackTiming.remoteLimit(container: 213, source: .nan, catalogue: nil))
+    }
+
     func testClockFreezesAndRecoveryIsBounded() {
         var probe = PlaybackTiming()
         probe.reset(now: 0, position: 0)

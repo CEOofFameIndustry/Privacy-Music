@@ -19,6 +19,7 @@ actor StreamResolver {
     struct Resolved {
         let url: URL
         let expires: Date
+        let duration: Double?
     }
 
     private static let userAgent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1"
@@ -32,14 +33,18 @@ actor StreamResolver {
     private var context: JSContext?
 
     func url(for videoId: String) async throws -> URL {
-        if let hit = cache[videoId], hit.expires > Date().addingTimeInterval(120) { return hit.url }
-        if let task = running[videoId] { return try await task.value.url }
+        try await stream(for: videoId).url
+    }
+
+    func stream(for videoId: String) async throws -> Resolved {
+        if let hit = cache[videoId], hit.expires > Date().addingTimeInterval(120) { return hit }
+        if let task = running[videoId] { return try await task.value }
         let task = Task { try await self.resolve(videoId) }
         running[videoId] = task
         defer { running[videoId] = nil }
         let resolved = try await task.value
         cache[videoId] = resolved
-        return resolved.url
+        return resolved
     }
 
     /// Starts resolving in the background (the next song while this one plays), so it starts without waiting.
@@ -130,7 +135,7 @@ actor StreamResolver {
             let solved = try solve(playerURL: info.url, code: try await playerCode(info.url), n: n, sig: sig?.value)
             guard var parts = URLComponents(string: address) else { throw Failure(message: T("YouTube не віддав цю пісню.")) }
             var items = parts.queryItems ?? []
-            if let n, let value = solved.n { items = items.map { $0.name == "n" ? URLQueryItem(name: "n", value: value) : $0 } }
+            if n != nil, let value = solved.n { items = items.map { $0.name == "n" ? URLQueryItem(name: "n", value: value) : $0 } }
             if let sig, let value = solved.sig { items.append(URLQueryItem(name: sig.param, value: value)) }
             parts.percentEncodedQuery = items.map { "\($0.name)=\(Self.encode($0.value ?? ""))" }.joined(separator: "&")
             address = parts.string ?? address
@@ -143,7 +148,12 @@ actor StreamResolver {
         if left > 0 { try await Task.sleep(nanoseconds: UInt64((left + 0.6) * 1_000_000_000)) }
 
         let expire = address.firstMatch(#"[?&]expire=(\d+)"#).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) } ?? Date().addingTimeInterval(5 * 3600)
-        return Resolved(url: url, expires: expire)
+        // Keep the selected audio representation's timebase alongside its URL, including
+        // prefetched items. Some fragmented AAC containers report twice this length on iOS.
+        let millis = format.s("approxDurationMs").flatMap(Double.init) ?? (format["approxDurationMs"] as? NSNumber)?.doubleValue
+        let seconds = millis.map { $0 / 1000 } ?? answer.o("videoDetails")?.s("lengthSeconds").flatMap(Double.init)
+        let duration = seconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+        return Resolved(url: url, expires: expire, duration: duration)
     }
 
     /// Seconds of the pre-roll ad (its skip point if it can be skipped), as yt-dlp reads them.

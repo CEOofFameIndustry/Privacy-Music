@@ -40,7 +40,8 @@ final class Downloads: ObservableObject {
 
     private func fetch(_ song: Song) async {
         do {
-            let url = try await StreamResolver.shared.url(for: song.id)
+            let source = try await StreamResolver.shared.stream(for: song.id)
+            let url = source.url
             let tmp = Self.file(for: song.id).appendingPathExtension("part")
             FileManager.default.createFile(atPath: tmp.path, contents: nil)
             let handle = try FileHandle(forWritingTo: tmp)
@@ -70,7 +71,11 @@ final class Downloads: ObservableObject {
             try? FileManager.default.removeItem(at: Self.file(for: song.id))
             try FileManager.default.moveItem(at: tmp, to: Self.file(for: song.id))
             if let thumb = song.thumbnail { _ = await ImageCache.shared.load(YTParser.resize(thumb, 544) ?? thumb) }
-            songs.insert(song, at: 0)
+            var saved = song
+            if let seconds = source.duration, seconds < Double(Int.max) {
+                saved.duration = Int(seconds.rounded(.up))
+            }
+            songs.insert(saved, at: 0)
             save()
         } catch {
             try? FileManager.default.removeItem(at: Self.file(for: song.id).appendingPathExtension("part"))
