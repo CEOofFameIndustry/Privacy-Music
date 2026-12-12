@@ -3,7 +3,7 @@ import UIKit
 import Foundation
 import SwiftUI // IndexSet-based move/remove used by the queue list
 
-/// The one playback controller: an AVPlayer plus our own queue (so "previous" and restoring work simply).
+/// One audible AVPlayer with a restorable queue. Standby players stay muted and paused.
 ///
 /// Rules from the tester's report: background audio; pause when headphones are unplugged; interruptions (calls,
 /// Siri) pause and never auto-resume; the queue and position come back after a relaunch but playback only starts
@@ -35,7 +35,7 @@ final class PlayerController: ObservableObject {
     /// The controller the Live Activity buttons drive (see PlaybackIntentHandler).
     private(set) static weak var shared: PlayerController?
 
-    private let player = AVPlayer()
+    private var player = AVPlayer()
     private let nowPlaying = NowPlaying()
     private let liveActivity = LiveActivity()
     private let library: LibraryStore
@@ -54,7 +54,24 @@ final class PlayerController: ObservableObject {
     private var streaming = false
     private var retried = false
     private var seekToken = UUID()
-    private var warmAssets: [URL: AVURLAsset] = [:]
+    // At most two muted, rate-zero buffers. Never send these to an external route.
+    private struct Standby {
+        let id: String
+        let url: URL
+        let player: AVPlayer
+    }
+    private var upcoming: Standby?
+    private var suggestion: Standby?
+    #if DEBUG
+    private(set) var usedPreparedAudio = false
+    func hasPreparedAudio(_ id: String) -> Bool {
+        [upcoming, suggestion].compactMap { $0 }.contains { entry in
+            guard entry.id == id, entry.player.rate == 0, entry.player.isMuted,
+                  let item = entry.player.currentItem, item.status == .readyToPlay else { return false }
+            return item.loadedTimeRanges.contains { $0.timeRangeValue.duration.seconds > 0.1 }
+        }
+    }
+    #endif
     private var tailTask: Task<Void, Never>?
     private var prepareTask: Task<Void, Never>?
     private var preheatTask: Task<Void, Never>?
@@ -227,7 +244,7 @@ final class PlayerController: ObservableObject {
             // Offline metadata may predate precise stream lengths. Treat it as a hint only.
             let saved = Downloads.shared.songs.first { $0.id == videoId }?.duration
             if let saved, saved > 0 { duration = Double(saved) }
-            attach(AVPlayerItem(asset: warmAssets.removeValue(forKey: file) ?? AVURLAsset(url: file)), track: track, autoplay: autoplay, startAt: startAt)
+            attach(file, track: track, autoplay: autoplay, startAt: startAt)
             return
         }
         if let videoId = track.videoId {
@@ -252,8 +269,7 @@ final class PlayerController: ObservableObject {
                     self.resolving = false
                     self.sourceDuration = source.duration
                     if let duration = source.duration { self.duration = duration }
-                    let asset = self.warmAssets.removeValue(forKey: source.url) ?? AVURLAsset(url: source.url)
-                    self.attach(AVPlayerItem(asset: asset), track: track, autoplay: self.isPlaying, startAt: self.position)
+                    self.attach(source.url, track: track, autoplay: self.isPlaying, startAt: self.position)
                 } catch {
                     guard let self, self.loadToken == token else { return }
                     self.resolving = false
@@ -271,16 +287,41 @@ final class PlayerController: ObservableObject {
             publishState()
             return
         }
-        attach(AVPlayerItem(asset: warmAssets.removeValue(forKey: url) ?? AVURLAsset(url: url)), track: track, autoplay: autoplay, startAt: startAt)
+        attach(url, track: track, autoplay: autoplay, startAt: startAt)
     }
 
     /// Puts a ready item into the player (a local file, or a YouTube Music song once its address is known).
-    private func attach(_ item: AVPlayerItem, track: Track, autoplay: Bool, startAt: Double) {
-        item.preferredForwardBufferDuration = 5
+    private func attach(_ url: URL, track: Track, autoplay: Bool, startAt: Double) {
+        let item: AVPlayerItem
+        let prepared = upcoming?.url == url ? upcoming : (suggestion?.url == url ? suggestion : nil)
+        if upcoming?.url == url { upcoming = nil }
+        if suggestion?.url == url { suggestion = nil }
+        let useBuffer = fastStart && !externalRoute && startAt == 0 && autoplay
+        if useBuffer, let standby = prepared?.player, let buffered = standby.currentItem,
+           buffered.status != .failed, standby.status != .failed {
+            // AVPlayerItem belongs to one player. Promote that player so its decoded buffer survives.
+            player.pause()
+            controlObservation = nil
+            if let timeObserver { player.removeTimeObserver(timeObserver) }
+            player.replaceCurrentItem(with: nil)
+            player = standby
+            player.cancelPendingPrerolls()
+            player.allowsExternalPlayback = true
+            player.isMuted = false
+            item = buffered
+            observePlayer()
+        } else {
+            item = AVPlayerItem(url: url)
+        }
+        let promoted = player.currentItem === item
+        #if DEBUG
+        usedPreparedAudio = promoted
+        #endif
+        item.preferredForwardBufferDuration = 1.5
         Equalizer.shared.forSong(track.videoId ?? track.id)
         Task { await Equalizer.attach(to: item) }
         pendingSeek = startAt > 0 ? startAt : nil
-        statusObservation = item.observe(\.status, options: [.new]) { [weak self] item, _ in
+        statusObservation = item.observe(\.status, options: promoted ? [.initial, .new] : [.new]) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self, self.player.currentItem === item else { return }
                 self.itemStatusChanged(item, track: track)
@@ -299,7 +340,7 @@ final class PlayerController: ObservableObject {
                 self.streamFailure(track)
             }
         })
-        player.replaceCurrentItem(with: item)
+        if !promoted { player.replaceCurrentItem(with: item) }
         monitorProgress()
         if autoplay {
             activateSession()
@@ -314,30 +355,54 @@ final class PlayerController: ObservableObject {
 
     private var fastStart: Bool { UserDefaults.standard.object(forKey: "phone.preheat") as? Bool ?? true }
 
-    // Prepare the media header, not a second audio session. A speculative fetch never starts playback.
-    private func warm(_ track: Track) async {
-        let url: URL
-        if let id = track.videoId, let local = Downloads.localFile(id) { url = local }
-        else if let id = track.videoId {
-            guard let resolved = try? await StreamResolver.shared.stream(for: id) else { return }
-            url = resolved.url
-        } else if let file = track.fileURL { url = file }
-        else { return }
-        guard !Task.isCancelled, warmAssets[url] == nil else { return }
-        let asset = AVURLAsset(url: url)
-        guard (try? await asset.load(.isPlayable)) == true, !Task.isCancelled else { return }
-        if warmAssets.count >= 4, let old = warmAssets.keys.first { warmAssets[old] = nil }
-        warmAssets[url] = asset
+    private var externalRoute: Bool {
+        player.isExternalPlaybackActive || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+    }
+
+    func clearPreloading() {
+        preheatTask?.cancel()
+        prepareTask?.cancel()
+        upcoming = nil
+        suggestion = nil
+    }
+
+    private func warm(_ track: Track, queued: Bool) async {
+        // Local playback can open the file directly. Do not duplicate a download.
+        guard fastStart, let id = track.videoId, Downloads.localFile(id) == nil,
+              let resolved = try? await StreamResolver.shared.stream(for: id),
+              !Task.isCancelled, fastStart, !externalRoute else { return }
+        let url = resolved.url
+        if upcoming?.url == url { return }
+        if suggestion?.url == url {
+            if queued { upcoming = suggestion; suggestion = nil }
+            return
+        }
+        let item = AVPlayerItem(url: url)
+        item.preferredForwardBufferDuration = 1.5
+        let silent = AVPlayer()
+        silent.isMuted = true
+        silent.allowsExternalPlayback = false
+        silent.replaceCurrentItem(with: item)
+        let slot = Standby(id: id, url: url, player: silent)
+        if queued { upcoming = slot } else { suggestion = slot }
+        // Preparation never calls play or activates the audio session.
+        for _ in 0..<150 {
+            guard !Task.isCancelled, silent === upcoming?.player || silent === suggestion?.player else { return }
+            if item.status == .failed || silent.status == .failed { return }
+            if item.status == .readyToPlay && silent.status == .readyToPlay {
+                silent.preroll(atRate: 1) { _ in }
+                return
+            }
+            do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+        }
     }
 
     func preheat(_ songs: [Song]) {
         preheatTask?.cancel()
         guard fastStart, !ProcessInfo.processInfo.isLowPowerModeEnabled else { return }
         preheatTask = Task { [weak self] in
-            for song in songs.lazy.filter({ !$0.isVideo }).prefix(2) {
-                guard !Task.isCancelled else { return }
-                await self?.warm(song.track)
-            }
+            guard let song = songs.first(where: { !$0.isVideo }), !Task.isCancelled else { return }
+            await self?.warm(song.track, queued: false)
         }
     }
 
@@ -345,9 +410,9 @@ final class PlayerController: ObservableObject {
         prepareTask?.cancel()
         guard isPlaying else { return }
         let next = repeatMode == .one ? current : (index + 1 < queue.count ? queue[index + 1] : (repeatMode == .all ? queue.first : nil))
-        guard let next else { return }
-        if !fastStart, let id = next.videoId, Downloads.localFile(id) == nil { return }
-        prepareTask = Task { [weak self] in await self?.warm(next) }
+        guard let next, fastStart else { upcoming = nil; return }
+        if upcoming?.id != next.videoId { upcoming = nil }
+        prepareTask = Task { [weak self] in await self?.warm(next, queued: true) }
     }
 
     private func checkTail(_ item: AVPlayerItem, track: Track) {
@@ -604,9 +669,7 @@ final class PlayerController: ObservableObject {
         pause()
         finishListening()
         radioRequest = UUID()
-        preheatTask?.cancel()
-        prepareTask?.cancel()
-        warmAssets.removeAll()
+        clearPreloading()
         resetShuffle()
         setSleepTimer(0)
         loadToken = nil

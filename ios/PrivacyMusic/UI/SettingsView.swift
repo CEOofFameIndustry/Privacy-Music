@@ -51,6 +51,7 @@ struct SettingsView: View {
                     Text(T("Економна")).tag("low")
                 } label: { Label(T("Якість звуку"), systemImage: "waveform") }
                 Toggle(T("Швидкий старт"), isOn: $preheat)
+                    .onChange(of: preheat) { _, enabled in if !enabled { player.clearPreloading() } }
                 Toggle(T("Скорочувати тишу в кінці файлів"), isOn: $trimTail)
                 NavigationLink { DevicesView().phoneSurface().phoneBack() } label: {
                     Label(T("Пристрої поруч"), systemImage: "laptopcomputer.and.iphone")
