@@ -66,8 +66,20 @@ final class YouTubeMusicLiveTests: XCTestCase {
         // Use the same guest-playable control as the byte-range and transition checks.
         let song = Song(id: "dQw4w9WgXcQ", title: "Start latency")
         defer { player.pause() }
+        player.clearPreloading()
         await StreamResolver.shared.forget(song.id)
-        for mode in ["uncached URL", "cached URL"] {
+        for mode in ["uncached URL", "cached URL", "prepared audio"] {
+            if mode == "prepared audio" {
+                let before = player.position
+                player.preheat([song])
+                for _ in 0..<450 {
+                    if player.hasPreparedAudio(song.id) { break }
+                    try await Task.sleep(nanoseconds: 100_000_000)
+                }
+                XCTAssertTrue(player.hasPreparedAudio(song.id))
+                XCTAssertFalse(player.isPlaying)
+                XCTAssertEqual(player.position, before, accuracy: 0.15)
+            }
             let start = ProcessInfo.processInfo.systemUptime
             player.playSongs([song], startAt: 0)
             var elapsed: Double { ProcessInfo.processInfo.systemUptime - start }
@@ -77,6 +89,7 @@ final class YouTubeMusicLiveTests: XCTestCase {
             }
             XCTAssertGreaterThan(player.position, 0)
             XCTAssertFalse(player.isBuffering)
+            if mode == "prepared audio" { XCTAssertTrue(player.usedPreparedAudio) }
             print("First media progress (\(mode)): \(elapsed) s at \(player.position)")
             player.pause()
         }
