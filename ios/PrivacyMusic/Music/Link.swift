@@ -44,7 +44,7 @@ final class Link: ObservableObject {
         peers = ident.peers
         enabled = UserDefaults.standard.bool(forKey: "link_on")
         syncOn = UserDefaults.standard.object(forKey: "link_sync") as? Bool ?? true
-        if enabled { connect() }
+        if enabled && !PhonePolicy.offline { connect() }
     }
 
     private var privateKey: P256.KeyAgreement.PrivateKey { (try? P256.KeyAgreement.PrivateKey(rawRepresentation: ident.key)) ?? P256.KeyAgreement.PrivateKey() }
@@ -60,6 +60,7 @@ final class Link: ObservableObject {
 
     /// Pairs with the computer at this address (shown on the computer in Devices nearby).
     func pair(host: String) {
+        guard !PhonePolicy.offline else { return }
         let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !host.isEmpty else { return }
         disconnect()
@@ -70,7 +71,7 @@ final class Link: ObservableObject {
     func confirmPairing(_ ok: Bool) { pairDecision?.resume(returning: ok); pairDecision = nil }
 
     func connect() {
-        guard enabled, let peer = peers.first, session == nil, status != .connecting else { return }
+        guard !PhonePolicy.offline, enabled, let peer = peers.first, session == nil, status != .connecting else { return }
         status = .connecting
         Task { await run(host: peer.host, expect: peer) }
     }

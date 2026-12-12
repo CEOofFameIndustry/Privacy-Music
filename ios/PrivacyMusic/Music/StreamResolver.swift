@@ -13,6 +13,7 @@ actor StreamResolver {
 
     struct Failure: LocalizedError {
         let message: String
+        var needsLogin = false
         var errorDescription: String? { message }
     }
 
@@ -24,6 +25,10 @@ actor StreamResolver {
 
     private static let userAgent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1"
     private static let clientVersion = "5.20260707"
+
+    private var blockedUntil = Date.distantPast
+
+    func preparationAllowed() -> Bool { Date() >= blockedUntil && PhonePolicy.canPrepare }
 
     private var preparing: Task<(url: String, sts: Int, visitor: String?), Error>?
     private var cache: [String: Resolved] = [:]
@@ -38,8 +43,9 @@ actor StreamResolver {
     }
 
     func stream(for videoId: String) async throws -> Resolved {
+        guard !PhonePolicy.offline else { throw URLError(.notConnectedToInternet) }
         let quality = UserDefaults.standard.string(forKey: "phone.quality") ?? "auto"
-        let key = quality + ":" + videoId
+        let key = YTMusic.region + ":" + quality + ":" + videoId
         if let hit = cache[key], hit.expires > Date().addingTimeInterval(120) { return hit }
         if let task = running[key] { return try await task.value }
         let task = Task { try await self.resolve(videoId, quality: quality) }
@@ -72,12 +78,34 @@ actor StreamResolver {
         let status = answer.o("playabilityStatus")?.s("status") ?? ""
         guard status == "OK" else {
             let reason = answer.o("playabilityStatus")?.s("reason") ?? status
-            if status == "LOGIN_REQUIRED" { throw Failure(message: Self.accessReason(reason)) }
+            if ["LOGIN_REQUIRED", "AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED"].contains(status) {
+                throw Failure(message: Self.accessReason(reason), needsLogin: true)
+            }
             throw Failure(message: reason.isEmpty ? T("YouTube не віддав цю пісню.") : reason)
         }
     }
 
-    func warmup() async { _ = try? await playerInfo() }
+    func clear() {
+        preparing?.cancel()
+        for job in running.values { job.cancel() }
+        cache.removeAll()
+        player = nil
+        context = nil
+        preprocessed = nil
+    }
+
+    nonisolated static func ageCheck(_ message: String) -> Bool {
+        let normalized = message.lowercased()
+        return ["confirm your age", "verify your age", "age-restricted", "age verification",
+                "свій вік", "ваш вік", "за віком", "підтвердження віку", "возраст"].contains { normalized.contains($0) }
+    }
+
+    func warmup() async {
+        guard PhonePolicy.canPrepare, let info = try? await playerInfo(),
+              preprocessed?.url != info.url, !Task.isCancelled,
+              let code = try? await playerCode(info.url), PhonePolicy.canPrepare else { return }
+        _ = try? solve(playerURL: info.url, code: code, n: nil, sig: nil)
+    }
 
     // MARK: - steps
 
@@ -128,7 +156,10 @@ actor StreamResolver {
     }
 
     private func resolve(_ videoId: String, quality: String) async throws -> Resolved {
+        let began = ProcessInfo.processInfo.systemUptime
         let info = try await playerInfo()
+        try Task.checkCancellation()
+        let prepared = ProcessInfo.processInfo.systemUptime
         var client: JSONObj = ["clientName": "TVHTML5", "clientVersion": Self.clientVersion, "deviceMake": "Samsung", "deviceModel": "UKS9800",
                                "userAgent": Self.userAgent, "osName": "Tizen", "osVersion": "2.4.0", "hl": YTMusic.language, "gl": YTMusic.region]
         if let v = info.visitor { client["visitorData"] = v }
@@ -137,9 +168,13 @@ actor StreamResolver {
         var headers = ["X-YouTube-Client-Name": "7", "X-YouTube-Client-Version": Self.clientVersion, "Origin": "https://www.youtube.com"]
         if let v = info.visitor { headers["X-Goog-Visitor-Id"] = v }
         let answer = try await Net.json(request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body: body, headers: headers))
-        let started = Date()
+        let received = ProcessInfo.processInfo.systemUptime
 
-        try Self.validatePlayback(answer)
+        do { try Self.validatePlayback(answer) }
+        catch let failure as Failure {
+            if failure.needsLogin { blockedUntil = Date().addingTimeInterval(600) }
+            throw failure
+        }
         let formats = answer.o("streamingData")?.a("adaptiveFormats") ?? []
         // AAC in MP4 (AVPlayer has no Opus/WebM): itag 140 (128 kbps), else the best other MP4 audio.
         let aac = formats.filter { ($0.s("mimeType") ?? "").hasPrefix("audio/mp4") }
@@ -162,7 +197,8 @@ actor StreamResolver {
         }
         let n = URLComponents(string: address)?.queryItems?.first(where: { $0.name == "n" })?.value
         if n != nil || sig != nil {
-            let solved = try solve(playerURL: info.url, code: try await playerCode(info.url), n: n, sig: sig?.value)
+            let code = preprocessed?.url == info.url ? "" : try await playerCode(info.url)
+            let solved = try solve(playerURL: info.url, code: code, n: n, sig: sig?.value)
             guard var parts = URLComponents(string: address) else { throw Failure(message: T("YouTube не віддав цю пісню.")) }
             var items = parts.queryItems ?? []
             if n != nil, let value = solved.n { items = items.map { $0.name == "n" ? URLQueryItem(name: "n", value: value) : $0 } }
@@ -172,10 +208,26 @@ actor StreamResolver {
         }
         guard let url = URL(string: address), Net.allowed(url) else { throw Failure(message: T("YouTube не віддав цю пісню.")) }
 
-        // YouTube opens the address only after the ad it wanted to show would have finished.
-        let wait = Self.adWait(answer)
-        let left = wait - Date().timeIntervalSince(started)
-        if left > 0 { try await Task.sleep(nanoseconds: UInt64((left + 0.6) * 1_000_000_000)) }
+        try Task.checkCancellation()
+        let solvedAt = ProcessInfo.processInfo.systemUptime
+        let deadline = received + Self.adWait(answer)
+        // A placement in metadata is not proof that the media server is still waiting.
+        // Read one small range only for an already authorized, playable response.
+        if deadline - solvedAt > 0.35 {
+            var probe = URLRequest(url: url, timeoutInterval: min(1.5, deadline - solvedAt))
+            probe.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
+            let response = try? await Net.session.data(for: probe)
+            let ready = (response?.1 as? HTTPURLResponse)?.statusCode == 206 && response?.0.count == 1024
+            let remaining = deadline - ProcessInfo.processInfo.systemUptime
+            if !ready && remaining > 0 {
+                try await Task.sleep(nanoseconds: UInt64((remaining + 0.1) * 1e9))
+            }
+        }
+        try Task.checkCancellation()
+        #if DEBUG
+        print("Stream stages (s): setup", prepared - began, "catalog", received - prepared,
+              "address", solvedAt - received, "availability", ProcessInfo.processInfo.systemUptime - solvedAt)
+        #endif
 
         let expire = address.firstMatch(#"[?&]expire=(\d+)"#).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) } ?? Date().addingTimeInterval(5 * 3600)
         // Keep the selected audio representation's timebase alongside its URL, including

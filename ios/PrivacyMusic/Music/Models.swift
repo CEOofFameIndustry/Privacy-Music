@@ -30,6 +30,7 @@ struct Song: Codable, Hashable, Identifiable {
     var duration: Int?
     var thumbnail: String?
     var isVideo = false
+    var year: Int? = nil
 
     var artistText: String { artists.map(\.name).joined(separator: ", ") }
 
@@ -37,7 +38,7 @@ struct Song: Codable, Hashable, Identifiable {
     var track: Track {
         Track(id: "yt:" + id, title: title, artist: artistText.isEmpty ? nil : artistText, album: album?.name,
               duration: duration.map(Double.init), fileName: "", hasCover: false, addedAt: Date(),
-              videoId: id, thumbnail: YTParser.resize(thumbnail, 544), artistID: artists.first?.id, albumID: album?.id)
+              videoId: id, thumbnail: YTParser.resize(thumbnail, 544), artistID: artists.first?.id, albumID: album?.id, year: year)
     }
 }
 

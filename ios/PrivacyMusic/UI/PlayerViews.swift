@@ -41,10 +41,7 @@ struct MiniPlayer: View {
     }
 
     private var progress: some View {
-        GeometryReader { proxy in
-            Capsule().fill(.primary)
-                .frame(width: proxy.size.width * CGFloat(min(1, max(0, player.position / max(1, player.duration)))))
-        }.frame(height: 2).accessibilityHidden(true)
+        MiniClock(clock: player.clock, duration: player.duration)
     }
 
     private var content: some View {
@@ -254,5 +251,16 @@ struct QueueView: View {
             }
         }
         .navigationTitle(T("Черга"))
+    }
+}
+
+private struct MiniClock: View {
+    @ObservedObject var clock: PlaybackClock
+    let duration: Double
+    var body: some View {
+        GeometryReader { proxy in
+            Capsule().fill(.primary)
+                .frame(width: proxy.size.width * CGFloat(min(1, max(0, clock.position / max(1, duration)))))
+        }.frame(height: 2).accessibilityHidden(true)
     }
 }

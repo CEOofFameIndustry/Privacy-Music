@@ -8,6 +8,15 @@ struct UserPlaylist: Codable, Identifiable, Hashable {
     var songs: [Song] = []
     var created: Int64
     var modified: Int64
+    /// Initial songs inherit created. Older synced lists may have no per-song dates.
+    var addedAt: [String: Int64]? = nil
+
+    mutating func updateDates(previous: Set<String>, now: Int64) {
+        let current = Set(songs.map(\.id))
+        var dates = (addedAt ?? [:]).filter { current.contains($0.key) }
+        for id in current.subtracting(previous) { dates[id] = now }
+        addedAt = dates.isEmpty ? nil : dates
+    }
 }
 
 /// One listening session of a song: when it started and how long it was actually heard.
@@ -36,7 +45,10 @@ final class MusicLibrary: ObservableObject {
         var statsOn = true
     }
 
-    @Published private(set) var liked: [Song] = []
+    @Published private(set) var liked: [Song] = [] {
+        didSet { likedIDs = Set(liked.map(\.id)) }
+    }
+    private var likedIDs = Set<String>()
     @Published private(set) var playlists: [UserPlaylist] = []
     @Published private(set) var plays: [PlayRecord] = []
     @Published private(set) var searches: [String] = []
@@ -82,6 +94,7 @@ final class MusicLibrary: ObservableObject {
             if stored?.plays != nil || stored?.songs != nil { canSaveLibrary = false }
             statsUnavailable = true
         }
+        likedIDs = Set(liked.map(\.id))
         initialized = true
     }
 
@@ -155,7 +168,7 @@ final class MusicLibrary: ObservableObject {
 
     // MARK: likes
 
-    func isLiked(_ id: String?) -> Bool { id.map { id in liked.contains { $0.id == id } } ?? false }
+    func isLiked(_ id: String?) -> Bool { id.map { likedIDs.contains($0) } ?? false }
 
     func toggleLike(_ song: Song) { setLiked(song, !isLiked(song.id)) }
 
@@ -170,7 +183,7 @@ final class MusicLibrary: ObservableObject {
     static func song(from track: Track) -> Song? {
         guard let id = track.videoId else { return nil }
         return Song(id: id, title: track.title, artists: track.artist.map { [NameRef(name: $0, id: track.artistID)] } ?? [],
-                    album: track.album.map { NameRef(name: $0, id: track.albumID) }, duration: track.duration.map { Int($0) }, thumbnail: track.thumbnail)
+                    album: track.album.map { NameRef(name: $0, id: track.albumID) }, duration: track.duration.map { Int($0) }, thumbnail: track.thumbnail, year: track.year)
     }
 
     // MARK: playlists
@@ -189,13 +202,20 @@ final class MusicLibrary: ObservableObject {
 
     func edit(_ id: String, _ change: (inout UserPlaylist) -> Void) {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
-        change(&playlists[i])
-        playlists[i].modified = Self.now()
+        var list = playlists[i]
+        let previous = Set(list.songs.map(\.id))
+        change(&list)
+        list.modified = Self.now()
+        list.updateDates(previous: previous, now: list.modified)
+        playlists[i] = list
         save()
     }
 
     func add(_ new: [Song], to id: String) {
-        edit(id) { p in for s in new where !p.songs.contains(where: { $0.id == s.id }) { p.songs.append(s) } }
+        edit(id) { p in
+            var ids = Set(p.songs.map(\.id))
+            p.songs += new.filter { ids.insert($0.id).inserted }
+        }
     }
 
     func deletePlaylist(_ id: String) {
@@ -208,7 +228,7 @@ final class MusicLibrary: ObservableObject {
 
     /// The token is valid only for this play. A late player callback cannot revive cleared history.
     func startPlay(_ song: Song) -> Int? {
-        guard statsOn, !statsUnavailable else { return nil }
+        guard !PhonePolicy.offline, statsOn, !statsUnavailable else { return nil }
         let token = Int.random(in: 0..<Int.max)
         activePlay = token
         songs[song.id] = song
@@ -222,7 +242,7 @@ final class MusicLibrary: ObservableObject {
     }
 
     func updatePlay(_ token: Int, ms: Int64, final: Bool) {
-        guard statsOn, !statsUnavailable, token == activePlay, let last = plays.indices.last, ms >= plays[last].ms else { return }
+        guard !PhonePolicy.offline, statsOn, !statsUnavailable, token == activePlay, let last = plays.indices.last, ms >= plays[last].ms else { return }
         if plays[last].ms != ms { plays[last].ms = ms }
         if final { persistPrivateData() }
     }
@@ -269,6 +289,7 @@ final class MusicLibrary: ObservableObject {
     // MARK: searches
 
     func addSearch(_ q: String) {
+        guard !PhonePolicy.offline, !UserDefaults.standard.bool(forKey: "phone.noSearch") else { return }
         let q = q.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         let recent = searches.filter { $0.caseInsensitiveCompare(q) != .orderedSame }
@@ -373,7 +394,9 @@ extension MusicLibrary {
                 var ids = Set(state.playlists[i].songs.map(\.id))
                 let additions = list.songs.filter { ids.insert($0.id).inserted }
                 if !additions.isEmpty {
+                    let previous = Set(state.playlists[i].songs.map(\.id))
                     state.playlists[i].songs.append(contentsOf: additions)
+                    state.playlists[i].updateDates(previous: previous, now: now)
                     state.playlists[i].modified = now
                 }
             } else {

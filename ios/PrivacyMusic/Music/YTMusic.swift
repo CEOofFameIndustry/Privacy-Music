@@ -15,7 +15,13 @@ actor YTMusic {
         let lang = I18n.current
         return lang == "zh" ? "zh-CN" : lang
     }
-    static var region: String { Locale.current.region?.identifier ?? "US" }
+    static var region: String {
+        let selected = UserDefaults.standard.string(forKey: "phone.region") ?? "global"
+        if selected == "device" { return Locale.current.region?.identifier ?? "US" }
+        return selected.count == 2 ? selected : "US"
+    }
+
+    func resetVisitor() { visitorData = nil }
 
     func post(_ endpoint: String, _ body: JSONObj) async throws -> JSONObj {
         var body = body

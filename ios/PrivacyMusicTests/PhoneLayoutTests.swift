@@ -39,6 +39,11 @@ final class PhoneLayoutTests: XCTestCase {
             ("Appearance", AnyView(NavigationStack { PhoneSettings() }), 393, 852),
             ("Backup", AnyView(NavigationStack { PhoneBackupView() }), 393, 852),
             ("Profiles", AnyView(NavigationStack { ProfilesView() }), 393, 852),
+            ("Sound", AnyView(NavigationStack { PlaybackOptions() }), 393, 852),
+            ("Privacy", AnyView(NavigationStack { PrivacyOptions() }), 393, 852),
+            ("Cache", AnyView(NavigationStack { CacheOptions() }), 393, 852),
+            ("LargeType", AnyView(RootView().dynamicTypeSize(.accessibility2)), 375, 740),
+            ("LargePlayer", AnyView(NowPlayingView().dynamicTypeSize(.accessibility2)), 375, 690),
             ("Settings", AnyView(NavigationStack { SettingsView() }), 393, 852)
         ] {
             let dark = !["Compact", "Settings"].contains(label)

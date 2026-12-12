@@ -6,18 +6,19 @@ enum MusicRoute: Hashable {
     case album(String)
     case playlist(String)
     case artist(String)
+    case performer(TasteArtist)
 }
 
 /// A cover from YouTube Music (cached on the device), or a placeholder while it loads.
 struct RemoteImage: View {
     let url: String?
     var round = false
-    @State private var image: UIImage?
+    @State private var picture: (String, UIImage)?
 
     var body: some View {
         Rectangle().fill(.quaternary)
             .overlay {
-                if let image {
+                if let image = picture?.0 == url ? picture?.1 : CoverMemory.hit(url) {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
                     LinearGradient(colors: [.indigo.opacity(0.4), .pink.opacity(0.28), .purple.opacity(0.2)],
@@ -25,11 +26,11 @@ struct RemoteImage: View {
                     Image(systemName: "music.note").foregroundStyle(.secondary)
                 }
             }
+        .contentShape(Rectangle())
         .clipShape(round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous)))
         .task(id: url) {
-            image = nil
-            guard let url else { return }
-            if let file = await ImageCache.shared.load(url), !Task.isCancelled, let img = UIImage(contentsOfFile: file.path) { image = img }
+            guard let url, let image = await CoverMemory.picture(url), !Task.isCancelled else { return }
+            picture = (url, image)
         }
         .accessibilityHidden(true)
     }
@@ -38,6 +39,7 @@ struct RemoteImage: View {
 // MARK: - rows and cards
 
 struct SongRow: View {
+    @Environment(\.dynamicTypeSize) private var type
     let song: Song
     var index: Int?
     @EnvironmentObject private var player: PlayerController
@@ -51,13 +53,13 @@ struct SongRow: View {
                 RemoteImage(url: YTParser.resize(song.thumbnail, 120)).frame(width: 48, height: 48)
             }
             VStack(alignment: .leading, spacing: 2) {
-                Text(song.title).lineLimit(1)
+                Text(song.title).lineLimit(type.isAccessibilitySize ? nil : 2)
                     .foregroundStyle(player.current?.videoId == song.id ? Color.accentColor : Color.primary)
                 Text([song.artistText, song.duration.map { formatTime(Double($0)) } ?? ""].filter { !$0.isEmpty }.joined(separator: " • "))
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(type.isAccessibilitySize ? nil : 1)
             }
             Spacer(minLength: 0)
-            if music.isLiked(song.id) { Image(systemName: "hand.thumbsup.fill").font(.caption).foregroundStyle(.secondary) }
+            if music.isLiked(song.id) { Image(systemName: "heart.fill").font(.caption).foregroundStyle(.secondary) }
         }
         .contentShape(Rectangle())
         .contextMenu { SongMenu(song: song) }
@@ -83,7 +85,7 @@ struct SongMenu: View {
             }
             music.toggleLike(song)
         } label: {
-            Label(music.isLiked(song.id) ? T("Прибрати лайк") : T("Подобається"), systemImage: music.isLiked(song.id) ? "hand.thumbsup.fill" : "hand.thumbsup")
+            Label(music.isLiked(song.id) ? T("Прибрати лайк") : T("Подобається"), systemImage: music.isLiked(song.id) ? "heart.fill" : "heart")
         }
         if UIDevice.current.userInterfaceIdiom == .phone {
             Button {
@@ -112,7 +114,7 @@ struct ItemCard: View {
             Text(item.title).font(.subheadline.weight(.medium)).lineLimit(2)
             if !item.subtitle.isEmpty { Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
         }
-        .frame(width: width, alignment: .leading)
+        .frame(width: width, alignment: .leading).contentShape(Rectangle())
     }
 }
 
@@ -133,7 +135,11 @@ struct ItemLink<Content: View>: View {
             .contextMenu { SongMenu(song: s) }
         case .album(let a): NavigationLink(value: MusicRoute.album(a.browseId)) { content() }.buttonStyle(.plain)
         case .playlist(let p): NavigationLink(value: MusicRoute.playlist(p.browseId)) { content() }.buttonStyle(.plain)
-        case .artist(let a): NavigationLink(value: MusicRoute.artist(a.browseId)) { content() }.buttonStyle(.plain)
+        case .artist(let a):
+            let artist = TasteArtist(name: a.name, browseID: a.browseId, thumbnail: a.thumbnail)
+            let route = UIDevice.current.userInterfaceIdiom == .phone
+                ? MusicRoute.performer(artist) : MusicRoute.artist(a.browseId)
+            NavigationLink(value: route) { content().contentShape(Rectangle()) }.buttonStyle(.plain)
         }
     }
 }
@@ -211,7 +217,11 @@ extension View {
     func musicDestinations() -> some View {
         navigationDestination(for: MusicRoute.self) { route in
             switch route {
-            case .album(let id), .playlist(let id), .artist(let id): BrowsePageView(browseId: id).phoneSurface().phoneBack()
+            case .album(let id), .playlist(let id), .artist(let id):
+                BrowsePageView(browseId: id).id(route).phoneSurface().phoneBack()
+            case .performer(let artist):
+                BrowsePageView(browseId: artist.browseID ?? "", expectedArtist: artist)
+                    .id(route).phoneSurface().phoneBack()
             }
         }
     }
@@ -271,7 +281,7 @@ struct HomeView: View {
             }
             .padding(.vertical)
         }
-        .navigationBarTitleDisplayMode(palette.dense ? .inline : .large)
+        .navigationBarTitleDisplayMode(.inline)
     }
 
     private var visibleShelves: [Shelf] {
@@ -371,6 +381,8 @@ private struct HomeTrackCard: View, Equatable {
 
 struct SearchView: View {
     var palette = PhonePalette()
+    @ScaledMetric(relativeTo: .headline) private var tileWidth: CGFloat = 140
+    @State private var playlistRequest = false
     @State private var filter = Filter.all
     @State private var retry = 0
     @State private var completedRequest: Int?
@@ -429,7 +441,19 @@ struct SearchView: View {
             } else {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 20) {
-                        if phone && !results.isEmpty { filterBar }
+                        if phone && (!results.isEmpty || playlistRequest) { filterBar }
+                        if phone && (filter == .all || filter == .playlists) {
+                            ForEach(music.playlists.filter { $0.name.localizedCaseInsensitiveContains(submitted) }) { list in
+                                localPlaylist(list).padding(.horizontal)
+                            }
+                        }
+                        if playlistRequest && results.isEmpty {
+                            if loading { ProgressView().frame(maxWidth: .infinity) }
+                            else if let error { LoadError(message: error) { retry += 1 } }
+                            else if !music.playlists.contains(where: { $0.name.localizedCaseInsensitiveContains(submitted) }) {
+                                ContentUnavailableView.search(text: submitted)
+                            }
+                        }
                         if filter == .all {
                             ForEach(results) { ShelfView(shelf: $0) }
                         } else {
@@ -440,10 +464,10 @@ struct SearchView: View {
                                     .padding(.horizontal)
                             }
                         }
-                    }.padding(.vertical)
+                    }.padding(.vertical, 22)
                 }
                 .overlay {
-                    if results.isEmpty {
+                    if !playlistRequest && results.isEmpty && !(phone && music.playlists.contains { $0.name.localizedCaseInsensitiveContains(submitted) }) {
                         if loading { ProgressView() }
                         else if let error { LoadError(message: error) { retry += 1 } }
                         else { ContentUnavailableView.search(text: submitted) }
@@ -452,7 +476,7 @@ struct SearchView: View {
             }
         }
         .navigationTitle(T("Пошук"))
-        .navigationBarTitleDisplayMode(phone && palette.dense ? .inline : .large)
+        .navigationBarTitleDisplayMode(phone ? .inline : .large)
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: T("Що хочете послухати?"))
         .onSubmit(of: .search) { submit(query) }
         .onChange(of: query) { _, q in
@@ -483,13 +507,22 @@ struct SearchView: View {
 
     private var filterBar: some View {
         let items = results.flatMap(\.items)
+        let options = Filter.allCases.filter { option in
+            option == .playlists || option == .all || (!playlistRequest && items.contains(where: option.matches))
+        }
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ForEach(Filter.allCases.filter { items.contains(where: $0.matches) }, id: \.self) { option in
-                    Button { filter = option } label: {
+                ForEach(options, id: \.self) { option in
+                    Button {
+                        if option == .playlists && !playlistRequest {
+                            submit(submitted, playlists: true)
+                        } else if option != .playlists && playlistRequest {
+                            submit(submitted)
+                        } else { filter = option }
+                    } label: {
                         Text(option.title).font(.subheadline.bold())
                             .foregroundStyle(filter == option ? palette.base : Color.primary)
-                            .padding(.horizontal, 15).frame(minHeight: 36)
+                            .padding(.horizontal, 15).frame(minHeight: 44)
                             .background(filter == option ? Color.primary : .clear,
                                         in: RoundedRectangle(cornerRadius: palette.dense ? 9 : 18))
                             .phoneGlass(radius: palette.dense ? 9 : 18)
@@ -498,6 +531,22 @@ struct SearchView: View {
                 }
             }.padding(.horizontal)
         }
+    }
+
+    private func localPlaylist(_ list: UserPlaylist) -> some View {
+        NavigationLink {
+            UserPlaylistView(id: list.id).phoneSurface().phoneBack()
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "music.note.list").frame(width: 48, height: 48).phoneGlass(radius: 12)
+                VStack(alignment: .leading) {
+                    Text(list.name).font(.headline)
+                    Text(T("Медіатека")).font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption).foregroundStyle(.secondary)
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
     }
 
     private var phoneSuggestions: some View {
@@ -512,22 +561,37 @@ struct SearchView: View {
                         }
                         searchRows(Array(music.searches.prefix(6)), symbol: "clock.arrow.circlepath")
                     }
-                    Text(T("Жанри й настрій")).font(.title3.bold())
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 10)], spacing: 10) {
-                        ForEach(["Pop", "Rock", "Hip-Hop", "R&B", "Indie", "K-Pop", "Jazz", "Lo-Fi", "Dance", "Metal"], id: \.self) { genre in
-                            Button { submit(genre) } label: {
+                    Text(T("Плейлисти") + " · " + T("Жанри й настрій")).font(.title3.bold())
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: min(tileWidth, 240)), spacing: 10)], spacing: 10) {
+                        ForEach(PhoneGenre.names, id: \.self) { genre in
+                            Button { submit(genre, playlists: true) } label: {
                                 HStack {
-                                    Capsule().fill(genreColor(genre)).frame(width: 5, height: 30)
-                                    Text(genre).font(.headline)
-                                    Spacer()
-                                }.padding(.horizontal, 12).frame(minHeight: palette.dense ? 58 : 72)
-                                .phoneGlass(radius: palette.dense ? 12 : 18)
+                                    Text(genre).font(.headline).fixedSize(horizontal: false, vertical: true)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(14).frame(minHeight: palette.dense ? 64 : 84)
+                                .background {
+                                    let accent = palette.mono ? Color.secondary : genreColor(genre)
+                                    ZStack(alignment: .bottomTrailing) {
+                                        LinearGradient(colors: [accent.opacity(0.14), accent.opacity(0.42)],
+                                                       startPoint: .topLeading, endPoint: .bottomTrailing)
+                                        Image(systemName: "opticaldisc").font(.system(size: 70))
+                                            .foregroundStyle(accent.opacity(0.36)).offset(x: 25, y: 28)
+                                    }.clipShape(RoundedRectangle(cornerRadius: palette.dense ? 12 : 18))
+                                }.contentShape(Rectangle())
                             }.buttonStyle(.plain)
                         }
                     }
                     Text(T("Пісні, альбоми, виконавці й плейлисти. Запити не прив'язані до акаунта."))
                         .font(.footnote).foregroundStyle(.secondary)
                 } else {
+                    Button { submit(query, playlists: true) } label: {
+                        Label(T("Плейлисти") + " · " + query, systemImage: "music.note.list")
+                            .font(.headline).frame(minHeight: 44)
+                    }
+                    ForEach(music.playlists.filter { $0.name.localizedCaseInsensitiveContains(query) }.prefix(3)) { list in
+                        localPlaylist(list)
+                    }
                     searchRows([query] + suggestions.filter { $0 != query }, symbol: "magnifyingglass")
                 }
             }.padding()
@@ -557,22 +621,33 @@ struct SearchView: View {
         .padding(.horizontal, 14).phoneGlass(radius: 16)
     }
 
-    private func submit(_ q: String) {
+    private func submit(_ q: String, playlists: Bool = false) {
         let q = q.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
         query = q; submitted = q; suggestions = []
         music.addSearch(q)
-        filter = .all; retry += 1
+        playlistRequest = playlists
+        filter = playlists ? .playlists : .all
+        results = []
+        loading = true
+        retry += 1
     }
 
     @MainActor private func run(_ q: String) async {
         guard !q.isEmpty else { return }
         results = []; error = nil; loading = true
         do {
-            let shelves = try await YTMusic.shared.search(q)
+            let request = playlistRequest ? PhoneGenre.playlistQuery(q) : q
+            let shelves = try await YTMusic.shared.search(request)
             guard !Task.isCancelled, submitted == q else { return }
             results = shelves
-            if phone { PlayerController.shared?.preheat(shelves.flatMap(\.items).compactMap(\.song)) }
+            if playlistRequest {
+                filter = .playlists
+                if filteredItems.isEmpty {
+                    results = []
+                }
+            }
+            if phone && !playlistRequest { PlayerController.shared?.preheat(shelves.flatMap(\.items).compactMap(\.song)) }
         } catch {
             guard !Task.isCancelled, submitted == q else { return }
             self.error = error.localizedDescription
@@ -588,6 +663,10 @@ struct BrowsePageView: View {
     @ObservedObject private var taste = PhoneTaste.shared
     @State private var expanded = false
     let browseId: String
+    var expectedArtist: TasteArtist? = nil
+    @EnvironmentObject private var music: MusicLibrary
+    @State private var channel: String?
+    @State private var localRank: Int?
     @EnvironmentObject private var player: PlayerController
     @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var page: Page?
@@ -599,7 +678,7 @@ struct BrowsePageView: View {
             if let page {
                 if UIDevice.current.userInterfaceIdiom == .phone, let header = page.header, header.kind == .artist {
                     VStack(alignment: .leading, spacing: 26) {
-                        artistHeader(header, songs: page.songs)
+                        artistHeader(header, songs: page.songs.filter { !$0.isVideo })
                         ForEach(artistShelves(page.shelves)) { ShelfView(shelf: $0) }
                     }
                     .padding(.vertical, 16)
@@ -623,14 +702,28 @@ struct BrowsePageView: View {
                 if let error { LoadError(message: error) { Task { await load() } } } else { ProgressView() }
             }
         }
-        .navigationTitle(page?.header?.title ?? "")
+        .navigationTitle(UIDevice.current.userInterfaceIdiom == .phone ? "" : (page?.header?.title ?? ""))
         .navigationBarTitleDisplayMode(.inline)
         .task { if page == nil { await load() } }
     }
 
     @MainActor private func load() async {
         do {
-            let result = try await YTMusic.shared.browse(browseId)
+            error = nil
+            let result: Page
+            if let expectedArtist {
+                let (matched, confirmed) = try await expectedArtist.confirmedPage()
+                guard !Task.isCancelled else { return }
+                channel = matched.browseID
+                result = confirmed
+            } else {
+                result = try await YTMusic.shared.browse(browseId)
+            }
+            if let header = result.header, header.kind == .artist, !Task.isCancelled {
+                let ranking = StatsView.calc(plays: music.plays, songs: music.songs, days: 28).artists
+                localRank = ranking.firstIndex { $0.0.localizedCaseInsensitiveCompare(header.title) == .orderedSame }
+                    .map { $0 + 1 }
+            }
             guard !Task.isCancelled else { return }
             page = result
             error = nil
@@ -641,62 +734,66 @@ struct BrowsePageView: View {
     }
 
     private func artistHeader(_ header: PageHeader, songs: [Song]) -> some View {
-        let hero = dynamicType.isAccessibilitySize
-            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 14))
-            : AnyLayout(HStackLayout(alignment: .center, spacing: 14))
-        let actions = dynamicType.isAccessibilitySize
-            ? AnyLayout(VStackLayout(spacing: 12))
-            : AnyLayout(HStackLayout(spacing: 12))
-
-        let artist = TasteArtist(name: header.title, browseID: browseId, thumbnail: header.thumbnail)
+        let artist = TasteArtist(name: header.title, browseID: channel ?? browseId,
+                                 thumbnail: header.thumbnail ?? expectedArtist?.thumbnail)
         let selected = taste.artists.contains { $0.matches(artist) }
-        return VStack(alignment: .leading, spacing: 16) {
-            hero {
-                RemoteImage(url: YTParser.resize(header.thumbnail, 400), round: true)
-                    .frame(width: 104, height: 104)
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(header.title)
-                        .font(.title2.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    if !header.subtitle.isEmpty {
-                        Text(header.subtitle).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    if !header.secondSubtitle.isEmpty {
-                        Text(header.secondSubtitle).font(.caption).foregroundStyle(.secondary)
-                    }
+        let metadata = [header.secondSubtitle, header.subtitle].filter { !$0.isEmpty }
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                Spacer(minLength: 130)
+                if let localRank {
+                    Label(T("Ваш топ") + "  №\(localRank) · " + T("4 тижні"), systemImage: "chart.bar.fill")
+                        .font(.subheadline.bold())
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                Text(header.title).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                if !metadata.isEmpty {
+                    Text(metadata.joined(separator: " · ")).font(.subheadline)
+                }
             }
-
-            actions {
-                Button { play(header, songs: songs, shuffled: false) } label: {
-                    Label(T("Відтворити"), systemImage: "play.fill")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.borderedProminent)
-                Button { play(header, songs: songs, shuffled: true) } label: {
-                    Label(T("Перемішати"), systemImage: "shuffle")
-                        .frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.bordered)
+            .foregroundStyle(.white)
+            .padding(20).frame(maxWidth: .infinity, minHeight: 252, alignment: .bottomLeading)
+            .background {
+                RemoteImage(url: YTParser.resize(artist.thumbnail, 900))
+                    .background(Color.indigo)
+                    .overlay {
+                        LinearGradient(colors: [.clear, .black.opacity(0.38), .black.opacity(0.95)],
+                                       startPoint: .top, endPoint: .bottom)
+                    }
             }
-            .disabled(starting || (songs.isEmpty && header.playlistId == nil && header.radioPlaylistId == nil))
+            .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
 
+            HStack(spacing: 10) {
+                Button {
+                    if selected { taste.setArtists(taste.artists.filter { !$0.matches(artist) }) }
+                    else { taste.setArtists(taste.artists + [artist]) }
+                } label: {
+                    Label(selected ? T("Ви підписані") : T("Підписатися"), systemImage: selected ? "checkmark" : "plus")
+                        .font(.subheadline.bold()).frame(minHeight: 44)
+                }
+                .accessibilityLabel(selected ? T("Відписатися") : T("Підписатися"))
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                Spacer(minLength: 0)
+                Group {
+                    Button { play(header, songs: songs, shuffled: true) } label: {
+                        Image(systemName: "shuffle").font(.headline).frame(width: 44, height: 44)
+                    }.accessibilityLabel(T("Перемішати"))
+                    Button { play(header, songs: songs, shuffled: false) } label: {
+                        Group {
+                            if starting { ProgressView() }
+                            else { Image(systemName: "play.fill").font(.title3) }
+                        }.frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.borderedProminent).buttonBorderShape(.circle)
+                    .accessibilityLabel(T("Відтворити"))
+                }
+                .disabled(starting || (songs.isEmpty && header.playlistId == nil && header.radioPlaylistId == nil))
+            }
             if let description = header.description, !description.isEmpty {
-                Text(description).font(.subheadline).foregroundStyle(.secondary).lineLimit(expanded ? nil : 3)
-                Button(expanded ? T("Згорнути") : T("Більше")) { expanded.toggle() }.font(.footnote.bold())
+                DisclosureGroup(T("Про виконавця"), isExpanded: $expanded) {
+                    Text(description).font(.body).foregroundStyle(.secondary).padding(.vertical, 8)
+                }
             }
-            Button {
-                if selected { taste.setArtists(taste.artists.filter { !$0.matches(artist) }) }
-                else { taste.setArtists(taste.artists + [artist]) }
-            } label: {
-                Label(T("Ваші виконавці"), systemImage: selected ? "checkmark.circle.fill" : "plus.circle")
-                    .font(.subheadline.bold()).frame(minHeight: 44)
-            }.accessibilityAddTraits(selected ? .isSelected : [])
-        }
-        .padding(16)
-        .phoneGlass(radius: 22)
-        .padding(.horizontal, 16)
+        }.padding(.horizontal)
     }
 
     private enum ArtistShelfKind: CaseIterable {
@@ -748,7 +845,9 @@ struct BrowsePageView: View {
             Text(h.title).font(.title2.bold()).multilineTextAlignment(.center)
             if !h.subtitle.isEmpty { Text(h.subtitle).font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center) }
             if !h.secondSubtitle.isEmpty { Text(h.secondSubtitle).font(.caption).foregroundStyle(.secondary) }
-            HStack(spacing: 12) {
+            let actions = dynamicType >= .xLarge
+                ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 12))
+            actions {
                 Button { play(h, songs: songs, shuffled: false) } label: { Label(T("Відтворити"), systemImage: "play.fill").frame(maxWidth: .infinity) }
                     .buttonStyle(.borderedProminent)
                 Button { play(h, songs: songs, shuffled: true) } label: { Label(T("Перемішати"), systemImage: "shuffle").frame(maxWidth: .infinity) }
@@ -756,7 +855,17 @@ struct BrowsePageView: View {
             }
             .disabled(starting || (songs.isEmpty && h.playlistId == nil && h.radioPlaylistId == nil))
             .padding(.horizontal)
-            if let d = h.description { Text(d).font(.footnote).foregroundStyle(.secondary).lineLimit(4).padding(.horizontal) }
+            if let description = h.description, !description.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(description).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(expanded || dynamicType.isAccessibilitySize ? nil : 4)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if !dynamicType.isAccessibilitySize {
+                        Button(expanded ? T("Згорнути") : T("Більше")) { expanded.toggle() }
+                            .font(.subheadline.bold()).frame(minHeight: 44)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.top)
@@ -773,13 +882,14 @@ struct BrowsePageView: View {
 
     /// Plays the whole album / playlist (all of it, not only what the page shows), or the artist's radio.
     private func play(_ h: PageHeader, songs: [Song], shuffled: Bool) {
-        let pid = h.kind == .artist ? (h.radioPlaylistId ?? h.playlistId) : h.playlistId
+        let pid = h.kind == .artist ? (h.playlistId ?? (songs.isEmpty ? h.radioPlaylistId : nil)) : h.playlistId
         guard let pid else { player.playSongs(songs, startAt: 0, shuffled: shuffled); return }
         starting = true
         Task {
             let all = (try? await YTMusic.shared.playlistSongs(pid)) ?? []
             starting = false
-            player.playSongs(all.isEmpty ? songs : all.filter { !$0.isVideo || h.kind != .artist }, startAt: 0, shuffled: shuffled)
+            let playable = all.filter { !$0.isVideo || h.kind != .artist }
+            player.playSongs(playable.isEmpty ? songs : playable, startAt: 0, shuffled: shuffled)
         }
     }
 }
@@ -787,31 +897,5 @@ struct BrowsePageView: View {
 // MARK: - Liked songs (in the Library tab)
 
 struct LikedSongsView: View {
-    @EnvironmentObject private var music: MusicLibrary
-    @EnvironmentObject private var player: PlayerController
-
-    var body: some View {
-        List {
-            if music.liked.isEmpty {
-                ContentUnavailableView(T("Поки немає лайків"), systemImage: "hand.thumbsup",
-                                       description: Text(T("Натисніть 👍 у плеєрі або в меню пісні. Лайки зберігаються лише на цьому пристрої.")))
-            }
-            ForEach(Array(music.liked.enumerated()), id: \.element.id) { i, s in
-                Button { player.playSongs(music.liked, startAt: i) } label: { SongRow(song: s) }
-                    .buttonStyle(.plain)
-                    .swipeActions { Button(T("Прибрати лайк"), role: .destructive) { music.toggleLike(s) } }
-            }
-        }
-        .listStyle(.plain)
-        .navigationTitle(T("Сподобалися"))
-        .onAppear {
-            if UIDevice.current.userInterfaceIdiom == .phone { player.preheat(music.liked) }
-        }
-        .toolbar {
-            if !music.liked.isEmpty {
-                Button { player.playSongs(music.liked, startAt: 0, shuffled: true) } label: { Label(T("Перемішати"), systemImage: "shuffle") }
-            }
-        }
-        .musicDestinations()
-    }
+    var body: some View { UserPlaylistView(id: nil) }
 }

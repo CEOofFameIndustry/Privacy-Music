@@ -4,11 +4,19 @@ struct PhonePlayerQueue: View {
     @EnvironmentObject private var player: PlayerController
     @EnvironmentObject private var music: MusicLibrary
     @State private var editing = EditMode.inactive
+    let showSuggestions: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
             HStack {
-                Text(T("Черга")).font(.headline)
+                if player.current?.isRemote == true && !PhonePolicy.offline {
+                    Button(action: showSuggestions) {
+                        Label(phoneText("Пропозиції", "Suggestions"), systemImage: "sparkles")
+                            .font(.subheadline.bold()).lineLimit(1).frame(minHeight: 44)
+                    }
+                } else {
+                    Text(T("Черга")).font(.headline)
+                }
                 Spacer()
                 if !player.queue.isEmpty && player.queue.allSatisfy(\.isRemote) {
                     Button {
@@ -22,7 +30,9 @@ struct PhonePlayerQueue: View {
                     Image(systemName: player.shuffled ? "shuffle.circle.fill" : "shuffle")
                         .frame(width: 44, height: 44)
                 }.accessibilityLabel(player.shuffled ? T("Перемішування увімкнено") : T("Перемішування вимкнено"))
-                EditButton()
+                Button(editing.isEditing ? T("Готово") : T("Змінити")) {
+                    editing = editing.isEditing ? .inactive : .active
+                }.font(.subheadline).frame(minHeight: 44)
             }
             ScrollViewReader { proxy in
                 List {
@@ -40,9 +50,21 @@ struct PhonePlayerQueue: View {
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden)
                 .onAppear { proxy.scrollTo(player.index, anchor: .center) }
+                .onChange(of: player.index) { _, index in
+                    if !editing.isEditing { proxy.scrollTo(index, anchor: .center) }
+                }
             }
         }
         .environment(\.editMode, $editing)
+    }
+}
+
+/// Preserve radio ranking within each group. Refresh favours unseen alternatives.
+enum PhoneQueueChoices {
+    static func select(_ songs: [Song], excluding: Set<String>, previous: Set<String>) -> [Song] {
+        var seen = excluding
+        let choices = songs.filter { !$0.id.isEmpty && !$0.isVideo && seen.insert($0.id).inserted }
+        return choices.filter { !previous.contains($0.id) } + choices.filter { previous.contains($0.id) }
     }
 }
 
@@ -50,40 +72,82 @@ struct PhonePlayerRelated: View {
     @EnvironmentObject private var player: PlayerController
     @ObservedObject private var taste = PhoneTaste.shared
     let track: Track
-    @State private var songs: [Song]?
+    @State private var songs: [Song] = []
+    @State private var previous = Set<String>()
+    @State private var continuation: String?
+    @State private var consumed = Set<String>()
+    @State private var loading = false
     @State private var failed = false
-    @State private var attempt = 0
+    @State private var refresh = 0
 
     var body: some View {
-        Group {
-            if let songs {
-                let choices = songs.filter { !taste.isHidden($0.id) }
-                if choices.isEmpty {
-                    ContentUnavailableView(T("Схожих пісень не знайдено."), systemImage: "music.note")
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 12) {
-                            ForEach(Array(choices.enumerated()), id: \.element.id) { index, song in
-                                Button { player.playSongs(choices, startAt: index) } label: { SongRow(song: song) }
+        let excluded = Set(player.queue.compactMap(\.videoId)).union(taste.hidden.map(\.id))
+        let choices = PhoneQueueChoices.select(songs, excluding: excluded, previous: previous)
+        VStack(spacing: 0) {
+            HStack {
+                Text(phoneText("Пропозиції для черги", "Queue suggestions")).font(.headline)
+                Spacer()
+                Button { refresh += 1 } label: {
+                    Image(systemName: "arrow.clockwise").frame(width: 44, height: 44)
+                }.accessibilityLabel(T("Оновити")).disabled(loading)
+            }
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        Color.clear.frame(height: 1).id("top")
+                        ForEach(choices) { song in
+                            HStack {
+                                Button {
+                                    player.playNext(song.track)
+                                    player.jump(to: player.index + 1)
+                                } label: { SongRow(song: song) }
+                                Button { player.enqueue(song.track) } label: {
+                                    Image(systemName: "plus.circle").font(.title2).frame(width: 44, height: 44)
+                                }.accessibilityLabel(T("Додати в чергу") + " · " + song.title)
                             }
+                        }
+                        if failed {
+                            Button(T("Спробувати ще раз")) {
+                                Task { await load(token: continuation) }
+                            }.frame(minHeight: 44)
+                        } else if let token = continuation {
+                            ProgressView().padding().task(id: token) { await load(token: token) }
+                        } else if loading {
+                            ProgressView().padding()
+                        } else if choices.isEmpty {
+                            Text(T("Схожих пісень не знайдено.")).foregroundStyle(.secondary)
                         }
                     }
                 }
-            } else if failed {
-                LoadError(message: T("Не вдалося завантажити схожі пісні. Спробуйте пізніше.")) { attempt += 1 }
-            } else {
-                ProgressView()
+                .onChange(of: refresh) { _, _ in proxy.scrollTo("top", anchor: .top) }
             }
         }
-        .task(id: attempt) {
-            guard let id = track.videoId else { songs = []; return }
-            failed = false
-            do {
-                let results = try await YTMusic.shared.radio(id)
-                guard !Task.isCancelled else { return }
-                var seen: Set<String> = [id]
-                songs = results.filter { !$0.isVideo && !$0.id.isEmpty && seen.insert($0.id).inserted }
-            } catch { if !Task.isCancelled { failed = true } }
+        .task(id: refresh) { await load(token: continuation, replacing: true) }
+    }
+
+    @MainActor private func load(token: String?, replacing: Bool = false) async {
+        guard !loading, !PhonePolicy.offline, let id = track.videoId else { return }
+        loading = true
+        failed = false
+        defer { loading = false }
+        do {
+            let page: (songs: [Song], continuation: String?)
+            if let token {
+                page = try await YTMusic.shared.queueContinuation(token)
+            } else {
+                page = try await YTMusic.shared.queue(videoId: id, playlistId: "RDAMVM" + id)
+            }
+            try Task.checkCancellation()
+            if let token { consumed.insert(token) } else { consumed.removeAll() }
+            if replacing && !page.songs.isEmpty {
+                previous = Set(songs.map(\.id))
+                songs = page.songs
+            } else {
+                songs += page.songs
+            }
+            continuation = page.songs.isEmpty ? nil : page.continuation.flatMap { consumed.contains($0) ? nil : $0 }
+        } catch {
+            if !Task.isCancelled { failed = true }
         }
     }
 }
@@ -93,6 +157,12 @@ struct PhonePlayerInfo: View {
     @EnvironmentObject private var music: MusicLibrary
     @EnvironmentObject private var downloads: Downloads
     @State private var details: PhoneTrackDetails?
+    @State private var credits: Song?
+    @State private var albumYear: String?
+    private var artist: String {
+        if let names = credits?.artistText, !names.isEmpty { return names }
+        return track.artist ?? details?.artist ?? track.displayArtist
+    }
     @State private var expanded = false
     @State private var comments: PhoneSongComments?
     @State private var requestedComments = false
@@ -104,28 +174,29 @@ struct PhonePlayerInfo: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 132))], spacing: 8) {
                     stat("clock", T("Тривалість"), formatTime(player.duration))
                     if let count = details?.views {
                         stat("eye", T("переглядів"), count.formatted(.number.notation(.compactName)))
                     }
                     if let likes = comments?.likes {
-                        stat("hand.thumbsup", T("лайків"), likes)
+                        stat("heart", T("лайків"), likes)
                     }
                     if let date = details?.published {
                         stat("calendar", T("опубліковано"), date)
                     }
                 }
                 VStack(alignment: .leading, spacing: 12) {
-                    LabeledContent(T("Виконавець"), value: track.displayArtist)
-                    if let album = track.album { LabeledContent(T("Альбом"), value: album) }
+                    field(T("Виконавець"), artist)
+                    if let album = track.album ?? credits?.album?.name { field(T("Альбом"), album) }
+                    if let albumYear { field(phoneText("Рік виходу альбому", "Album release year"), albumYear) }
                     if let id = track.videoId {
                         if music.statsOn && !music.statsUnavailable {
                             let duration = (track.duration ?? player.duration) * 1000
                             let count = music.plays.lazy.filter {
                                 $0.song == id && ($0.ms >= 30_000 || (duration > 0 && duration < 30_000 && Double($0.ms) >= 0.9 * duration))
                             }.count
-                            LabeledContent(T("Статистика"), value: T("{0} прослуховувань", count))
+                            field(phoneText("Кількість прослуховувань", "Play count"), count.formatted())
                         }
                         if downloads.isDownloaded(id) {
                             Label(T("Завантажено"), systemImage: "checkmark.circle")
@@ -135,19 +206,41 @@ struct PhonePlayerInfo: View {
                     }
                 }
                 .padding().phoneGlass(radius: 18)
-                if let id = track.videoId {
+                if let id = track.videoId, !PhonePolicy.offline {
                     remoteInfo(id)
                 }
             }.padding(.vertical, 4)
         }
+        .task(id: track.id) {
+            guard !PhonePolicy.offline, let id = track.videoId else { return }
+            if track.album == nil || track.artist == nil {
+                let matches = try? await YTMusic.shared.songs(ids: [id])
+                guard !Task.isCancelled else { return }
+                credits = matches?.first
+            }
+            if let albumID = track.albumID ?? credits?.album?.id,
+               let album = try? await YTMusic.shared.browse(albumID), !Task.isCancelled,
+               let header = album.header {
+                albumYear = PhoneTrackDetails.year(in: header.subtitle)
+            }
+        }
         .task(id: attempt) {
-            guard let id = track.videoId else { return }
+            guard !PhonePolicy.offline, let id = track.videoId else { return }
             failed = false
             do {
                 let result = try await PhoneTrackDetails.load(id)
                 if !Task.isCancelled { details = result }
             } catch { if !Task.isCancelled { failed = true } }
         }
+    }
+
+    private func field(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.subheadline).foregroundStyle(.secondary)
+            Text(value).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder private func remoteInfo(_ id: String) -> some View {
@@ -242,6 +335,12 @@ struct PhoneTrackDetails {
         description = video?.s("shortDescription")
         let metadata = response.o("microformat", "playerMicroformatRenderer")
         published = (metadata?.s("publishDate") ?? metadata?.s("uploadDate")).map { String($0.prefix(10)) }
+    }
+
+    static func year(in subtitle: String) -> String? {
+        subtitle.components(separatedBy: "•").last?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .firstMatch(#"^((?:19|20)[0-9]{2})$"#)
     }
 
     static func load(_ id: String) async throws -> Self {

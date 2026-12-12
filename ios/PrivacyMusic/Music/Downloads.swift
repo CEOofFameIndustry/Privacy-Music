@@ -21,6 +21,7 @@ final class Downloads: ObservableObject {
 
     /// The local copy of a song, if it is downloaded.
     nonisolated static func localFile(_ id: String) -> URL? {
+        guard PlaylistShare.isID(id) else { return nil }
         let f = file(for: id)
         return FileManager.default.fileExists(atPath: f.path) ? f : nil
     }
@@ -31,10 +32,29 @@ final class Downloads: ObservableObject {
         if let data = try? JSONEncoder().encode(songs) { try? Storage.write(data, to: Storage.downloadsFile) }
     }
 
+    private var pending: [Song] = []
+    private var worker: Task<Void, Never>?
+
+    func cancelPending() {
+        worker?.cancel()
+        pending.removeAll()
+        progress.removeAll()
+    }
+
     func download(_ list: [Song]) {
-        for s in list where !isDownloaded(s.id) && progress[s.id] == nil && !s.isVideo {
+        guard !PhonePolicy.offline else { return }
+        for s in list where PlaylistShare.isID(s.id) && !isDownloaded(s.id) && progress[s.id] == nil && !s.isVideo {
             progress[s.id] = 0
-            Task { await self.fetch(s) }
+            pending.append(s)
+        }
+        guard worker == nil else { return }
+        worker = Task {
+            defer { worker = nil }
+            while !pending.isEmpty && !PhonePolicy.offline {
+                let next = pending.removeFirst()
+                await self.fetch(next)
+                if Task.isCancelled { break }
+            }
         }
     }
 
@@ -51,6 +71,8 @@ final class Downloads: ObservableObject {
             var offset = 0
             var total: Int?
             while total == nil || offset < total! {
+                try Task.checkCancellation()
+                guard !PhonePolicy.offline else { throw CancellationError() }
                 var r = URLRequest(url: url)
                 r.setValue("bytes=\(offset)-\(offset + chunk - 1)", forHTTPHeaderField: "Range")
                 let (data, response) = try await Net.session.data(for: r)
@@ -67,6 +89,7 @@ final class Downloads: ObservableObject {
                 if let t = total, t > 0 { progress[song.id] = Double(offset) / Double(t) }
                 if http.statusCode == 200 { break }
             }
+            guard offset > 0, total == offset else { throw URLError(.badServerResponse) }
             try handle.close()
             try? FileManager.default.removeItem(at: Self.file(for: song.id))
             try FileManager.default.moveItem(at: tmp, to: Self.file(for: song.id))
@@ -79,6 +102,7 @@ final class Downloads: ObservableObject {
             save()
         } catch {
             try? FileManager.default.removeItem(at: Self.file(for: song.id).appendingPathExtension("part"))
+            guard !Task.isCancelled, !PhonePolicy.offline else { return }
             lastError = T("Не вдалося завантажити «{0}»: {1}", song.title, error.localizedDescription)
         }
         progress[song.id] = nil

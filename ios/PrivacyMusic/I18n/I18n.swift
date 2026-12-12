@@ -56,3 +56,13 @@ func T(_ source: String, _ args: CustomStringConvertible...) -> String {
     }
     return text
 }
+
+/// Phone-only labels that have not yet been added to the shared catalogue.
+func phoneText(_ uk: String, _ en: String, _ args: CustomStringConvertible...) -> String {
+    let language = I18n.current
+    var value = language == "uk" ? uk : (I18n.table(language)[uk] ?? en)
+    for (index, arg) in args.enumerated() {
+        value = value.replacingOccurrences(of: "{\(index)}", with: arg.description)
+    }
+    return value
+}

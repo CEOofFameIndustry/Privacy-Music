@@ -4,7 +4,7 @@ import Foundation
 /// a link `https://www.youtube.com/watch_videos?video_ids=…&title=…` (a playlist in YouTube for anyone, a playlist
 /// to save in Privacy Music), and a file `<name>.pmplaylist.json` with all titles and artists.
 enum PlaylistShare {
-    private static func isID(_ s: String) -> Bool {
+    static func isID(_ s: String) -> Bool {
         s.count == 11 && s.allSatisfy { $0.isLetter && $0.isASCII || $0.isNumber && $0.isASCII || $0 == "-" || $0 == "_" }
     }
 
