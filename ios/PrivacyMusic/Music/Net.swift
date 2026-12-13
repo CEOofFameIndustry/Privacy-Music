@@ -1,4 +1,6 @@
 import Foundation
+import ImageIO
+import UIKit
 
 /// Policy for our URLSession only. AVFoundation and the local Link transport are separate.
 enum Net {
@@ -84,7 +86,32 @@ enum Net {
 /// Song covers from YouTube: kept in the cache folder so lists scroll smoothly and the lock screen shows them.
 actor ImageCache {
     static let shared = ImageCache()
-    private var inflight: [String: Task<URL?, Never>] = [:]
+    private let inflight = SingleFlight<URL>()
+    private let decoded = NSCache<NSString, UIImage>()
+
+    init() {
+        decoded.totalCostLimit = 24 * 1024 * 1024
+        decoded.countLimit = 128
+    }
+
+    func image(file: URL, pixels: Int) -> UIImage? {
+        guard !Task.isCancelled, pixels > 0 else { return nil }
+        let side = min(1600, pixels)
+        let key = "\(file.path)#\(side)" as NSString
+        if let hit = decoded.object(forKey: key) { return hit }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: side
+        ]
+        guard let source = CGImageSourceCreateWithURL(file as CFURL, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+              !Task.isCancelled else { return nil }
+        let result = UIImage(cgImage: cg)
+        decoded.setObject(result, forKey: key, cost: cg.bytesPerRow * cg.height)
+        return result
+    }
 
     nonisolated static func file(for url: String) -> URL {
         var hash: UInt64 = 1469598103934665603
@@ -100,17 +127,18 @@ actor ImageCache {
 
     func load(_ url: String) async -> URL? {
         if let hit = Self.cached(url) { return hit }
-        if let running = inflight[url] { return await running.value }
-        let task = Task<URL?, Never> {
-            guard let remote = URL(string: url),
-                  let data = try? await Net.data(URLRequest(url: remote), for: .artwork) else { return nil }
+        return try? await inflight.run(url) {
+            guard let remote = URL(string: url) else { throw URLError(.badURL) }
+            let data = try await Net.data(URLRequest(url: remote), for: .artwork)
+            try Task.checkCancellation()
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  width > 0, height > 0, width <= 25_000_000 / height else { throw URLError(.cannotDecodeContentData) }
             let file = Self.file(for: url)
-            try? data.write(to: file, options: .atomic)
+            try data.write(to: file, options: .atomic)
             return file
         }
-        inflight[url] = task
-        let result = await task.value
-        inflight[url] = nil
-        return result
     }
 }

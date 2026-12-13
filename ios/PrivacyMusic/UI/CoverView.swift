@@ -5,13 +5,14 @@ import UIKit
 struct CoverView: View {
     let track: Track?
     let size: CGFloat
+    @Environment(\.displayScale) private var scale
+    @State private var loaded: (key: String, image: UIImage)?
+    private var key: String { "\(track?.id ?? "")|\(track?.thumbnail ?? "")|\(Int(size * scale))" }
 
     var body: some View {
         Group {
-            if let url = track?.coverURL, let image = UIImage(contentsOfFile: url.path) {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else if let remote = track?.thumbnail {
-                RemoteImage(url: remote)
+            if let loaded, loaded.key == key {
+                Image(uiImage: loaded.image).resizable().scaledToFill()
             } else {
                 ZStack {
                     Rectangle().fill(.quaternary)
@@ -23,6 +24,18 @@ struct CoverView: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.12, style: .continuous))
+        .task(id: key) {
+            let requested = key
+            let file: URL?
+            if let remote = track?.thumbnail, track?.isRemote == true {
+                file = await ImageCache.shared.load(remote)
+            } else {
+                file = track?.coverURL
+            }
+            guard let file, let image = await ImageCache.shared.image(file: file, pixels: Int(size * scale)),
+                  !Task.isCancelled else { return }
+            loaded = (requested, image)
+        }
         .accessibilityHidden(true)
     }
 }

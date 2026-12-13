@@ -83,7 +83,7 @@ final class LiveActivity {
     }
 
     private func thumbnail(for track: Track) -> Data? {
-        if let cached = thumbnail, cached.trackID == track.id { return cached.data }
+        if let cached = thumbnail, cached.trackID == track.id, let data = cached.data { return data }
         var data: Data?
         if let url = track.coverURL, let cover = UIImage(contentsOfFile: url.path) {
             data = Self.thumbnailData(cover)

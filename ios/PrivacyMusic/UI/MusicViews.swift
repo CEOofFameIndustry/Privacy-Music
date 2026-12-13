@@ -13,6 +13,8 @@ struct RemoteImage: View {
     let url: String?
     var round = false
     @State private var image: UIImage?
+    @Environment(\.displayScale) private var scale
+    @State private var pixels = 0
 
     var body: some View {
         ZStack {
@@ -24,10 +26,14 @@ struct RemoteImage: View {
             }
         }
         .clipShape(round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous)))
-        .task(id: url) {
+        .onGeometryChange(for: Int.self) { proxy in
+            Int(max(proxy.size.width, proxy.size.height) * scale)
+        } action: { pixels = $0 }
+        .task(id: "\(url ?? "")#\(pixels)") {
             image = nil
-            guard let url else { return }
-            if let file = await ImageCache.shared.load(url), let img = UIImage(contentsOfFile: file.path) { image = img }
+            guard pixels > 0, let url, let file = await ImageCache.shared.load(url),
+                  let img = await ImageCache.shared.image(file: file, pixels: pixels), !Task.isCancelled else { return }
+            image = img
         }
         .accessibilityHidden(true)
     }
