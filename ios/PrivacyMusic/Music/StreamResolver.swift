@@ -13,10 +13,30 @@ actor StreamResolver {
 
     struct Failure: LocalizedError {
         let message: String
+        var kind: ErrorKind = .unknown
         var errorDescription: String? { message }
     }
 
-    struct Resolved {
+    /// Why a song could not be prepared, as far as the answer actually shows. Unknown stays unknown.
+    enum ErrorKind: Equatable, Sendable {
+        case cancelled
+        case offline
+        case authenticationRequired
+        case verificationRequired
+        case ageRestricted
+        case rateLimited
+        case unavailable
+        case invalidResponse
+        case transport
+        case policyBlocked
+        case unknown
+
+        /// Nothing in the app retries automatically today. If a retry is ever added, only these may be retried,
+        /// once, for the current user intent, and the budget belongs to the whole load (not Net, not each layer).
+        var mayRetry: Bool { self == .offline || self == .transport }
+    }
+
+    struct Resolved: Sendable {
         let url: URL
         let expires: Date
     }
@@ -25,7 +45,7 @@ actor StreamResolver {
     private static let clientVersion = "5.20260707"
 
     private var cache: [String: Resolved] = [:]
-    private var running: [String: Task<Resolved, Error>] = [:]
+    private let flights = SingleFlight<Resolved>()
     /// The TV player script (address, signature timestamp) and the guest visitor token, refreshed every few hours.
     private var player: (url: String, sts: Int, visitor: String?, fetched: Date)?
     private var preprocessed: (url: String, code: String)?
@@ -33,11 +53,8 @@ actor StreamResolver {
 
     func url(for videoId: String) async throws -> URL {
         if let hit = cache[videoId], hit.expires > Date().addingTimeInterval(120) { return hit.url }
-        if let task = running[videoId] { return try await task.value.url }
-        let task = Task { try await self.resolve(videoId) }
-        running[videoId] = task
-        defer { running[videoId] = nil }
-        let resolved = try await task.value
+        // One lookup per song however many callers wait (the player and the prefetch of the next song).
+        let resolved = try await flights.run(videoId) { try await self.resolve(videoId) }
         cache[videoId] = resolved
         return resolved.url
     }
@@ -101,12 +118,9 @@ actor StreamResolver {
         let answer = try await Net.json(request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body: body, headers: headers))
         let started = Date()
 
-        let status = answer.o("playabilityStatus")?.s("status") ?? ""
-        guard status == "OK" else {
-            let reason = answer.o("playabilityStatus")?.s("reason") ?? status
-            if status == "LOGIN_REQUIRED" { throw Failure(message: T("YouTube дозволяє слухати цю пісню лише після входу (обмеження за віком).")) }
-            throw Failure(message: reason.isEmpty ? T("YouTube не віддав цю пісню.") : reason)
-        }
+        let playability = answer.o("playabilityStatus") ?? [:]
+        let status = playability.s("status") ?? ""
+        guard status == "OK" else { throw Self.classify(playability) }
         let formats = answer.o("streamingData")?.a("adaptiveFormats") ?? []
         // AAC in MP4 (AVPlayer has no Opus/WebM): itag 140 (128 kbps), else the best other MP4 audio.
         let aac = formats.filter { ($0.s("mimeType") ?? "").hasPrefix("audio/mp4") }
@@ -166,6 +180,55 @@ actor StreamResolver {
         walk(answer["adPlacements"])
         walk(answer["adSlots"])
         return min(longest, 60)
+    }
+
+    /// Turns a refused `playabilityStatus` into a typed failure. LOGIN_REQUIRED alone is not proof of an age
+    /// limit (YouTube also uses it for "confirm you're not a bot"); only an explicit age gate is called that.
+    /// The message is YouTube's own reason (in the app's language) when there is one.
+    static func classify(_ playability: JSONObj) -> Failure {
+        let status = playability.s("status") ?? ""
+        let reason = playability.s("reason") ?? ""
+        let fallback = reason.isEmpty ? T("Цей трек зараз недоступний для відтворення") : reason
+        let english = reason.lowercased()
+        switch status {
+        case "AGE_VERIFICATION_REQUIRED", "AGE_CHECK_REQUIRED":
+            return Failure(message: T("YouTube дозволяє слухати цю пісню лише після входу (обмеження за віком)."), kind: .ageRestricted)
+        case "LOGIN_REQUIRED":
+            if playability["desktopLegacyAgeGateReason"] != nil || english.contains("confirm your age") {
+                return Failure(message: T("YouTube дозволяє слухати цю пісню лише після входу (обмеження за віком)."), kind: .ageRestricted)
+            }
+            if english.contains("not a bot") || english.contains("confirm you") {
+                return Failure(message: fallback, kind: .verificationRequired)
+            }
+            return Failure(message: fallback, kind: .authenticationRequired)
+        case "UNPLAYABLE", "ERROR", "LIVE_STREAM_OFFLINE", "CONTENT_CHECK_REQUIRED":
+            return Failure(message: reason.isEmpty ? T("YouTube не віддав цю пісню.") : reason, kind: .unavailable)
+        default:
+            return Failure(message: fallback, kind: .unknown)
+        }
+    }
+
+    /// The kind of any error a load can end with (resolver, network layer, task cancellation).
+    static func kind(of error: Error) -> ErrorKind {
+        if error is CancellationError { return .cancelled }
+        if let failure = error as? Failure { return failure.kind }
+        if error is Net.Blocked { return .policyBlocked }
+        if let http = error as? Net.HTTPError {
+            if http.code == 429 { return .rateLimited }
+            if http.code == -1 { return .invalidResponse }
+            // 403 and others: not assumed to mean "address expired" or anything else specific.
+            return .unknown
+        }
+        if let url = error as? URLError {
+            switch url.code {
+            case .cancelled: return .cancelled
+            case .notConnectedToInternet, .timedOut, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost,
+                 .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff:
+                return .offline
+            default: return .transport
+            }
+        }
+        return .unknown
     }
 
     // MARK: - the puzzles (JavaScriptCore + yt-dlp's solver)
@@ -240,6 +303,30 @@ actor StreamResolver {
         allowed.insert(charactersIn: "-._~")
         return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
     }
+}
+
+/// One running operation per key; later callers for the same key wait for it instead of starting another.
+/// A caller that stops waiting (its task cancelled) does not cancel the shared work, which other callers may need;
+/// the entry is removed only by the operation that created it, so an old finish never removes a newer entry.
+actor SingleFlight<Value: Sendable> {
+    private var running: [String: (id: UUID, task: Task<Value, Error>)] = [:]
+    /// Calls that joined an operation already running (tests).
+    private(set) var joins = 0
+
+    func run(_ key: String, _ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        if let entry = running[key] {
+            joins += 1
+            return try await entry.task.value
+        }
+        let id = UUID()
+        let task = Task { try await work() }
+        running[key] = (id, task)
+        defer { if running[key]?.id == id { running[key] = nil } }
+        return try await task.value
+    }
+
+    /// How many keys are being worked on now (tests).
+    var count: Int { running.count }
 }
 
 extension String {
