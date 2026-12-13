@@ -55,8 +55,10 @@ actor StreamResolver {
 
     func url(for videoId: String) async throws -> URL {
         try Task.checkCancellation()
+        let trace = PlaybackTrace()
+        trace.mark("Resolver queued")
         let key = videoId + ":" + YTMusic.language + ":" + YTMusic.region
-        if let hit = cache[key], hit.expires > Date().addingTimeInterval(120) { return hit.url }
+        if let hit = cache[key], hit.expires > Date().addingTimeInterval(120) { trace.mark("Cache hit"); return hit.url }
         let generation = generations[videoId] ?? UUID()
         generations[videoId] = generation
         consumers[videoId, default: 0] += 1
@@ -67,7 +69,7 @@ actor StreamResolver {
                 consumers[videoId] = nil
             }
         }
-        let resolved = try await flights.run(key + generation.uuidString) { try await self.resolve(videoId) }
+        let resolved = try await flights.run(key + generation.uuidString) { try await self.resolve(videoId, trace: trace) }
         try Task.checkCancellation()
         guard generations[videoId] == generation else { throw CancellationError() }
         if cache.count >= 64, let oldest = cache.min(by: { $0.value.expires < $1.value.expires }) {
@@ -123,8 +125,10 @@ actor StreamResolver {
         return code
     }
 
-    private func resolve(_ videoId: String) async throws -> Resolved {
+    private func resolve(_ videoId: String, trace: PlaybackTrace) async throws -> Resolved {
+        trace.mark("Resolver start")
         let info = try await playerInfo()
+        trace.mark("Player info ready")
         var client: JSONObj = ["clientName": "TVHTML5", "clientVersion": Self.clientVersion, "deviceMake": "Samsung", "deviceModel": "UKS9800",
                                "userAgent": Self.userAgent, "osName": "Tizen", "osVersion": "2.4.0", "hl": YTMusic.language, "gl": YTMusic.region]
         if let v = info.visitor { client["visitorData"] = v }
@@ -132,8 +136,10 @@ actor StreamResolver {
                              "playbackContext": ["contentPlaybackContext": ["html5Preference": "HTML5_PREF_WANTS", "signatureTimestamp": info.sts]]]
         var headers = ["X-YouTube-Client-Name": "7", "X-YouTube-Client-Version": Self.clientVersion, "Origin": "https://www.youtube.com"]
         if let v = info.visitor { headers["X-Goog-Visitor-Id"] = v }
+        trace.mark("Player request")
         let answer = try await Net.json(request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body: body, headers: headers), for: .player)
-        let started = Date()
+        let started = ContinuousClock.now
+        trace.mark("Player response")
 
         let playability = answer.o("playabilityStatus") ?? [:]
         let status = playability.s("status") ?? ""
@@ -170,9 +176,12 @@ actor StreamResolver {
 
         // YouTube opens the address only after the ad it wanted to show would have finished.
         let wait = Self.adWait(answer)
-        let left = wait - Date().timeIntervalSince(started)
+        let elapsed = started.duration(to: .now).components
+        let left = wait - Double(elapsed.seconds) - Double(elapsed.attoseconds) / 1e18
+        trace.mark("Explicit wait begin")
         if left > 0 { try await Task.sleep(nanoseconds: UInt64((left + 0.6) * 1_000_000_000)) }
 
+        trace.mark("Explicit wait end")
         let expire = address.firstMatch(#"[?&]expire=(\d+)"#).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) } ?? Date().addingTimeInterval(5 * 3600)
         return Resolved(url: url, expires: expire)
     }
