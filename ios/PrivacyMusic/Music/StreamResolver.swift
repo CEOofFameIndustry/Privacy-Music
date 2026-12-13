@@ -46,25 +46,41 @@ actor StreamResolver {
 
     private var cache: [String: Resolved] = [:]
     private let flights = SingleFlight<Resolved>()
+    private var generations: [String: UUID] = [:]
+    private var consumers: [String: Int] = [:]
     /// The TV player script (address, signature timestamp) and the guest visitor token, refreshed every few hours.
     private var player: (url: String, sts: Int, visitor: String?, fetched: Date)?
     private var preprocessed: (url: String, code: String)?
     private var context: JSContext?
 
     func url(for videoId: String) async throws -> URL {
-        if let hit = cache[videoId], hit.expires > Date().addingTimeInterval(120) { return hit.url }
-        // One lookup per song however many callers wait (the player and the prefetch of the next song).
-        let resolved = try await flights.run(videoId) { try await self.resolve(videoId) }
-        cache[videoId] = resolved
+        try Task.checkCancellation()
+        let key = videoId + ":" + YTMusic.language + ":" + YTMusic.region
+        if let hit = cache[key], hit.expires > Date().addingTimeInterval(120) { return hit.url }
+        let generation = generations[videoId] ?? UUID()
+        generations[videoId] = generation
+        consumers[videoId, default: 0] += 1
+        defer {
+            consumers[videoId, default: 1] -= 1
+            if consumers[videoId] == 0 {
+                generations[videoId] = nil
+                consumers[videoId] = nil
+            }
+        }
+        let resolved = try await flights.run(key + generation.uuidString) { try await self.resolve(videoId) }
+        try Task.checkCancellation()
+        guard generations[videoId] == generation else { throw CancellationError() }
+        if cache.count >= 64, let oldest = cache.min(by: { $0.value.expires < $1.value.expires }) {
+            cache[oldest.key] = nil
+        }
+        cache[key] = resolved
         return resolved.url
     }
 
-    /// Starts resolving in the background (the next song while this one plays), so it starts without waiting.
-    nonisolated func prefetch(_ videoId: String) {
-        Task { _ = try? await self.url(for: videoId) }
+    func forget(_ videoId: String) {
+        generations[videoId] = nil
+        cache = cache.filter { !$0.key.hasPrefix(videoId + ":") }
     }
-
-    func forget(_ videoId: String) { cache[videoId] = nil }
 
     // MARK: - steps
 
@@ -185,11 +201,11 @@ actor StreamResolver {
 
     /// Turns a refused `playabilityStatus` into a typed failure. LOGIN_REQUIRED alone is not proof of an age
     /// limit (YouTube also uses it for "confirm you're not a bot"); only an explicit age gate is called that.
-    /// The message is YouTube's own reason (in the app's language) when there is one.
+    /// Never render untrusted server text.
     static func classify(_ playability: JSONObj) -> Failure {
         let status = playability.s("status") ?? ""
         let reason = playability.s("reason") ?? ""
-        let fallback = reason.isEmpty ? T("Цей трек зараз недоступний для відтворення") : reason
+        let fallback = T("Цей трек зараз недоступний для відтворення")
         let english = reason.lowercased()
         switch status {
         case "AGE_VERIFICATION_REQUIRED", "AGE_CHECK_REQUIRED":
@@ -198,12 +214,12 @@ actor StreamResolver {
             if playability["desktopLegacyAgeGateReason"] != nil || english.contains("confirm your age") {
                 return Failure(message: T("YouTube дозволяє слухати цю пісню лише після входу (обмеження за віком)."), kind: .ageRestricted)
             }
-            if english.contains("not a bot") || english.contains("confirm you") {
+            if english.contains("not a bot") {
                 return Failure(message: fallback, kind: .verificationRequired)
             }
             return Failure(message: fallback, kind: .authenticationRequired)
-        case "UNPLAYABLE", "ERROR", "LIVE_STREAM_OFFLINE", "CONTENT_CHECK_REQUIRED":
-            return Failure(message: reason.isEmpty ? T("YouTube не віддав цю пісню.") : reason, kind: .unavailable)
+        case "UNPLAYABLE", "ERROR", "LIVE_STREAM_OFFLINE":
+            return Failure(message: T("YouTube не віддав цю пісню."), kind: .unavailable)
         default:
             return Failure(message: fallback, kind: .unknown)
         }
@@ -223,8 +239,7 @@ actor StreamResolver {
         if let url = error as? URLError {
             switch url.code {
             case .cancelled: return .cancelled
-            case .notConnectedToInternet, .timedOut, .networkConnectionLost, .cannotFindHost, .cannotConnectToHost,
-                 .dnsLookupFailed, .dataNotAllowed, .internationalRoamingOff:
+            case .notConnectedToInternet:
                 return .offline
             default: return .transport
             }
@@ -307,27 +322,56 @@ actor StreamResolver {
 }
 
 /// One running operation per key; later callers for the same key wait for it instead of starting another.
-/// A caller that stops waiting (its task cancelled) does not cancel the shared work, which other callers may need;
-/// the entry is removed only by the operation that created it, so an old finish never removes a newer entry.
+/// Registration, cancellation and completion remove a waiter only under actor isolation.
 actor SingleFlight<Value: Sendable> {
-    private var running: [String: (id: UUID, task: Task<Value, Error>)] = [:]
-    /// Calls that joined an operation already running (tests).
+    private struct Entry {
+        let id: UUID
+        let task: Task<Void, Never>
+        var waiters: [UUID: CheckedContinuation<Value, Error>]
+    }
+    private var running: [String: Entry] = [:]
     private(set) var joins = 0
+    var count: Int { running.count }
 
     func run(_ key: String, _ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
-        if let entry = running[key] {
-            joins += 1
-            return try await entry.task.value
+        let waiter = UUID()
+        let result: Value = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
+                if running[key] != nil {
+                    joins += 1
+                    running[key]?.waiters[waiter] = continuation
+                    return
+                }
+                let id = UUID()
+                let task = Task {
+                    do {
+                        try Task.checkCancellation()
+                        let value = try await work()
+                        finish(key, id, .success(value))
+                    } catch { finish(key, id, .failure(error)) }
+                }
+                running[key] = Entry(id: id, task: task, waiters: [waiter: continuation])
+            }
+        } onCancel: {
+            Task { await self.cancel(key, waiter) }
         }
-        let id = UUID()
-        let task = Task { try await work() }
-        running[key] = (id, task)
-        defer { if running[key]?.id == id { running[key] = nil } }
-        return try await task.value
+        try Task.checkCancellation()
+        return result
     }
 
-    /// How many keys are being worked on now (tests).
-    var count: Int { running.count }
+    private func cancel(_ key: String, _ waiter: UUID) {
+        guard let continuation = running[key]?.waiters.removeValue(forKey: waiter) else { return }
+        if running[key]?.waiters.isEmpty == true {
+            running.removeValue(forKey: key)?.task.cancel()
+        }
+        continuation.resume(throwing: CancellationError())
+    }
+
+    private func finish(_ key: String, _ id: UUID, _ result: Result<Value, Error>) {
+        guard running[key]?.id == id, let entry = running.removeValue(forKey: key) else { return }
+        for continuation in entry.waiters.values { continuation.resume(with: result) }
+    }
 }
 
 extension String {

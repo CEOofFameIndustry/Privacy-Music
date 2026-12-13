@@ -35,14 +35,14 @@ final class PlayerController: ObservableObject {
     /// system integrations (Now Playing, Live Activity, audio-session observers).
     struct Dependencies {
         var resolve: @Sendable (String) async throws -> URL
-        var prefetch: @Sendable (String) -> Void
+        var prefetch: @Sendable (String) async -> Void
         var downloadedFile: (String) -> URL?
         var stateFile: URL?
         var systemIntegration: Bool
 
         static var live: Dependencies {
             Dependencies(resolve: { try await StreamResolver.shared.url(for: $0) },
-                         prefetch: { StreamResolver.shared.prefetch($0) },
+                         prefetch: { _ = try? await StreamResolver.shared.url(for: $0) },
                          downloadedFile: { Downloads.localFile($0) },
                          stateFile: Storage.playerStateFile,
                          systemIntegration: true)
@@ -61,7 +61,7 @@ final class PlayerController: ObservableObject {
 
     /// Repeat: off → the whole queue → this track (same order as on Android and the computer).
     enum RepeatMode: Int { case off, all, one }
-    @Published private(set) var repeatMode: RepeatMode = RepeatMode(rawValue: UserDefaults.standard.integer(forKey: "repeatMode")) ?? .off
+    @Published private(set) var repeatMode: RepeatMode = .off
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
     /// The entry Next / end of song moves to, or nil at the end of the queue.
@@ -76,7 +76,7 @@ final class PlayerController: ObservableObject {
 
     private let player = AVPlayer()
     private let nowPlaying = NowPlaying()
-    private let liveActivity = LiveActivity()
+    private lazy var liveActivity = LiveActivity()
     private let library: LibraryStore
     private let deps: Dependencies
     private var timeObserver: Any?
@@ -103,7 +103,10 @@ final class PlayerController: ObservableObject {
     init(library: LibraryStore, dependencies: Dependencies = .live) {
         self.library = library
         self.deps = dependencies
-        if dependencies.systemIntegration { configureSession() }
+        if dependencies.systemIntegration {
+            repeatMode = RepeatMode(rawValue: UserDefaults.standard.integer(forKey: "repeatMode")) ?? .off
+            configureSession()
+        }
         observePlayer()
         restoreState()
         if dependencies.systemIntegration {
@@ -134,7 +137,7 @@ final class PlayerController: ObservableObject {
     }
 
     private func activateSession() {
-        try? AVAudioSession.sharedInstance().setActive(true)
+        if deps.systemIntegration { try? AVAudioSession.sharedInstance().setActive(true) }
     }
 
     // MARK: Observing AVPlayer
@@ -177,7 +180,7 @@ final class PlayerController: ObservableObject {
 
     /// Adds the half second just heard to the current song's record (created after 5 s of listening).
     private func countListening() {
-        guard isPlaying, !isBuffering, let track = current, let id = track.videoId else { return }
+        guard deps.systemIntegration, isPlaying, !isBuffering, let track = current, let id = track.videoId else { return }
         if listen?.videoId != id { finishListening(); listen = (id, nil, 0) }
         listen!.heard += 500
         if listen!.record == nil, listen!.heard >= 5000, let song = MusicLibrary.song(from: track) {
@@ -205,6 +208,7 @@ final class PlayerController: ObservableObject {
     private func invalidateLoad() {
         loadGeneration += 1
         seekGeneration += 1
+        cancelPrefetch()
         loadTask?.cancel()
         loadTask = nil
         statusObservation = nil
@@ -342,10 +346,25 @@ final class PlayerController: ObservableObject {
         generation == loadGeneration && player.currentItem.map(ObjectIdentifier.init) == itemID
     }
 
-    /// The next YouTube Music song's address is found while this one plays, so it starts at once.
+    private var prefetchTask: Task<Void, Never>?
+    private var prefetchID: String?
+
+    private func cancelPrefetch() {
+        prefetchTask?.cancel()
+        prefetchTask = nil
+        prefetchID = nil
+    }
+
+    /// Address only. Never opens a second AVPlayerItem.
     private func prepareNext() {
-        guard let next = nextIndex, next != index, let id = queue[next].videoId else { return }
-        deps.prefetch(id)
+        guard isPlaying, phase == .ready, repeatMode != .one,
+              let next = nextIndex, next != index, let id = queue[next].videoId,
+              deps.downloadedFile(id) == nil else { cancelPrefetch(); return }
+        guard prefetchID != id else { return }
+        cancelPrefetch()
+        prefetchID = id
+        let prefetch = deps.prefetch
+        prefetchTask = Task { await prefetch(id) }
     }
 
     private func itemStatusChanged(_ itemID: ObjectIdentifier, generation: Int, track: Track) {
@@ -368,7 +387,6 @@ final class PlayerController: ObservableObject {
                 becomeReady()
             }
         case .failed:
-            if let id = track.videoId { Task { await StreamResolver.shared.forget(id) } }
             fail(track, track.isRemote ? T("Не вдалося відтворити пісню з YouTube Music. Спробуйте ще раз.") : T("Файл пошкоджено або цей формат не підтримується."))
         default:
             break
@@ -537,7 +555,7 @@ final class PlayerController: ObservableObject {
 
     func cycleRepeat() {
         repeatMode = RepeatMode(rawValue: (repeatMode.rawValue + 1) % 3) ?? .off
-        UserDefaults.standard.set(repeatMode.rawValue, forKey: "repeatMode")
+        if deps.systemIntegration { UserDefaults.standard.set(repeatMode.rawValue, forKey: "repeatMode") }
         publishState()
     }
 
@@ -696,6 +714,17 @@ final class PlayerController: ObservableObject {
         queue = restored
         index = newIndex
         loadCurrent(autoplay: false, startAt: sameTrack ? state.position : 0, prepare: false)
+    }
+
+    func shutdown() {
+        invalidateLoad()
+        player.pause()
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        timeObserver = nil
+        controlObservation = nil
+        for observer in sessionObservers { NotificationCenter.default.removeObserver(observer) }
+        sessionObservers.removeAll()
+        player.replaceCurrentItem(with: nil)
     }
 
     // MARK: Test seams (read-only)

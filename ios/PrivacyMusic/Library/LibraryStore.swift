@@ -9,8 +9,8 @@ final class LibraryStore: ObservableObject {
     /// Files that could not be imported, shown to the user once.
     @Published var importErrors: [String] = []
 
-    init() {
-        load()
+    init(loadFromDisk: Bool = true) {
+        if loadFromDisk { load() }
     }
 
     func track(id: String) -> Track? {

@@ -4,10 +4,12 @@ import XCTest
 
 /// A resolver whose answers the test releases one at a time, so races are reproduced in a fixed order.
 actor ControlledResolver {
+    private var closed = false
     private var waiting: [(id: String, continuation: CheckedContinuation<URL, Error>)] = []
     private(set) var calls: [String] = []
 
     func resolve(_ id: String) async throws -> URL {
+        guard !closed else { throw CancellationError() }
         calls.append(id)
         return try await withCheckedThrowingContinuation { waiting.append((id, $0)) }
     }
@@ -15,9 +17,12 @@ actor ControlledResolver {
     func pending(_ id: String) -> Int { waiting.filter { $0.id == id }.count }
 
     /// Waits until `count` requests for `id` are waiting (the controller starts them in its own task).
-    func waitForRequests(_ id: String, count: Int = 1) async {
-        for _ in 0..<10_000 where pending(id) < count { await Task.yield() }
-        XCTAssertGreaterThanOrEqual(pending(id), count, "resolver was not asked for \(id)")
+    func waitForRequests(_ id: String, count: Int = 1) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while pending(id) < count {
+            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
     }
 
     /// Answers the oldest waiting request for `id`.
@@ -28,6 +33,7 @@ actor ControlledResolver {
 
     /// Releases whatever is left so no continuation leaks past a test.
     func failAll() {
+        closed = true
         for entry in waiting { entry.continuation.resume(throwing: CancellationError()) }
         waiting = []
     }
@@ -43,6 +49,7 @@ final class PrefetchLog: @unchecked Sendable {
 
 @MainActor
 final class PlayerControllerTests: XCTestCase {
+    private let toneDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
     private let resolver = ControlledResolver()
     private let prefetches = PrefetchLog()
 
@@ -56,8 +63,13 @@ final class PlayerControllerTests: XCTestCase {
             downloadedFile: { downloaded[$0] },
             stateFile: stateFile,
             systemIntegration: false)
-        let player = PlayerController(library: LibraryStore(), dependencies: deps)
-        addTeardownBlock { await resolver.failAll() }
+        let player = PlayerController(library: LibraryStore(loadFromDisk: false), dependencies: deps)
+        let dir = toneDirectory
+        addTeardownBlock {
+            await player.shutdown()
+            await resolver.failAll()
+            try? FileManager.default.removeItem(at: dir)
+        }
         return player
     }
 
@@ -69,7 +81,7 @@ final class PlayerControllerTests: XCTestCase {
     /// A real copy of the bundled 4-second test tone with its own address, so items can be told apart.
     private func tone(_ name: String) throws -> URL {
         let source = try XCTUnwrap(Track.testTone.fileURL, "TestTone.wav missing from the app bundle")
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("PlayerControllerTests", isDirectory: true)
+        let dir = toneDirectory
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let copy = dir.appendingPathComponent(name + ".wav")
         if !FileManager.default.fileExists(atPath: copy.path) { try FileManager.default.copyItem(at: source, to: copy) }
@@ -78,8 +90,8 @@ final class PlayerControllerTests: XCTestCase {
 
     /// Polls a condition (AVFoundation prepares items on its own threads); `check` runs on every poll.
     private func eventually(_ what: String, timeout: TimeInterval = 5, check: () -> Void = {}, _ condition: () -> Bool) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
+        let deadline = ContinuousClock.now + .seconds(timeout)
+        while ContinuousClock.now < deadline {
             check()
             if condition() { return }
             try? await Task.sleep(nanoseconds: 10_000_000)
@@ -88,8 +100,6 @@ final class PlayerControllerTests: XCTestCase {
     }
 
     private func setRepeat(_ mode: PlayerController.RepeatMode, on player: PlayerController) {
-        let saved = UserDefaults.standard.object(forKey: "repeatMode")
-        addTeardownBlock { UserDefaults.standard.set(saved, forKey: "repeatMode") }
         while player.repeatMode != mode { player.cycleRepeat() }
     }
 
@@ -99,9 +109,11 @@ final class PlayerControllerTests: XCTestCase {
     func testOnlyLatestOfThreeLoadsBecomesCurrent() async throws {
         let player = makePlayer()
         player.play([song("A"), song("B"), song("C")], startAt: 0)
+        try await resolver.waitForRequests("A")
         player.jump(to: 1)
+        try await resolver.waitForRequests("B")
         player.jump(to: 2)
-        for id in ["A", "B", "C"] { await resolver.waitForRequests(id) }
+        try await resolver.waitForRequests("C")
 
         await resolver.complete("C", with: .success(try tone("C")))
         await player.waitForLoad()
@@ -117,8 +129,9 @@ final class PlayerControllerTests: XCTestCase {
     func testRepeatedLoadOfSameSongIgnoresOlderResult() async throws {
         let player = makePlayer()
         player.play([song("A")], startAt: 0)
+        try await resolver.waitForRequests("A")
         player.play([song("A")], startAt: 0)
-        await resolver.waitForRequests("A", count: 2)
+        try await resolver.waitForRequests("A", count: 2)
 
         await resolver.complete("A", with: .success(try tone("A-old")))
         await eventually("old A dropped") { player.staleResultsIgnored == 1 }
@@ -134,7 +147,7 @@ final class PlayerControllerTests: XCTestCase {
     func testPauseDuringResolveNeverAutoplays() async throws {
         let player = makePlayer()
         player.play([song("A")], startAt: 0)
-        await resolver.waitForRequests("A")
+        try await resolver.waitForRequests("A")
         player.pause()
         XCTAssertFalse(player.isPlaying)
 
@@ -155,7 +168,7 @@ final class PlayerControllerTests: XCTestCase {
         let player = makePlayer()
         let a = song("A")
         player.play([a], startAt: 0)
-        await resolver.waitForRequests("A")
+        try await resolver.waitForRequests("A")
         player.forget(a)
         XCTAssertNil(player.current)
 
@@ -189,13 +202,12 @@ final class PlayerControllerTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
         XCTAssertEqual(player.phase, .idle)
         XCTAssertNil(player.loadedItemURL)
-        for _ in 0..<50 { await Task.yield() }
         let calls = await resolver.calls
         XCTAssertEqual(calls, [], "restore must not look anything up")
         XCTAssertEqual(prefetches.all, [], "restore must not prefetch")
 
         player.resume()
-        await resolver.waitForRequests("A")
+        try await resolver.waitForRequests("A")
         await resolver.complete("A", with: .success(try tone("A")))
         await player.waitForLoad()
         await eventually("ready at the saved position",
@@ -269,7 +281,9 @@ final class PlayerControllerTests: XCTestCase {
     func testLoginRequiredIsNotAssumedToBeAgeRestriction() {
         let plain = StreamResolver.classify(["status": "LOGIN_REQUIRED", "reason": "Увійдіть"])
         XCTAssertEqual(plain.kind, .authenticationRequired)
-        XCTAssertEqual(plain.message, "Увійдіть", "YouTube's own reason is shown, not an invented one")
+        XCTAssertNotEqual(plain.message, "Увійдіть")
+        XCTAssertEqual(StreamResolver.kind(of: URLError(.timedOut)), .transport)
+        XCTAssertEqual(StreamResolver.classify(["status": "CONTENT_CHECK_REQUIRED"]).kind, .unknown)
 
         let bot = StreamResolver.classify(["status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you’re not a bot"])
         XCTAssertEqual(bot.kind, .verificationRequired)
@@ -293,7 +307,7 @@ final class PlayerControllerTests: XCTestCase {
     func testVerificationRequiredIsNotRetried() async throws {
         let player = makePlayer()
         player.play([song("A")], startAt: 0)
-        await resolver.waitForRequests("A")
+        try await resolver.waitForRequests("A")
         let failure = StreamResolver.classify(["status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you’re not a bot"])
         XCTAssertFalse(failure.kind.mayRetry)
         await resolver.complete("A", with: .failure(failure))
@@ -302,7 +316,6 @@ final class PlayerControllerTests: XCTestCase {
         XCTAssertNotNil(player.failure)
         XCTAssertFalse(player.isPlaying)
         XCTAssertEqual(player.phase, .failed)
-        for _ in 0..<50 { await Task.yield() }
         let calls = await resolver.calls
         XCTAssertEqual(calls, ["A"], "no automatic retry")
     }
@@ -311,7 +324,7 @@ final class PlayerControllerTests: XCTestCase {
     func testCancellationIsNotShownAsError() async throws {
         let player = makePlayer()
         player.play([song("A")], startAt: 0)
-        await resolver.waitForRequests("A")
+        try await resolver.waitForRequests("A")
         await resolver.complete("A", with: .failure(URLError(.cancelled)))
         await player.waitForLoad()
         XCTAssertNil(player.failure)
@@ -323,7 +336,7 @@ final class PlayerControllerTests: XCTestCase {
         let local = try XCTUnwrap(Track.testTone.fileURL)
         let player = makePlayer()
         player.play([song("A"), Track.testTone], startAt: 0)
-        await resolver.waitForRequests("A")
+        try await resolver.waitForRequests("A")
         await resolver.complete("A", with: .failure(URLError(.notConnectedToInternet)))
         await player.waitForLoad()
         XCTAssertNotNil(player.failure)
@@ -340,27 +353,58 @@ final class PlayerControllerTests: XCTestCase {
 
 /// The resolver's single-flight: one lookup per key, shared by every waiting caller.
 final class SingleFlightTests: XCTestCase {
+    private func waitUntil(_ condition: () async -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !(await condition()) {
+            guard ContinuousClock.now < deadline else { throw URLError(.timedOut) }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
     actor Gate {
+        private var opened: Int?
         private var continuation: CheckedContinuation<Int, Never>?
         private(set) var started = 0
         func wait() async -> Int {
+            if let opened { return opened }
             started += 1
             return await withCheckedContinuation { continuation = $0 }
         }
-        func open(_ value: Int) { continuation?.resume(returning: value); continuation = nil }
+        func open(_ value: Int) { opened = value; continuation?.resume(returning: value); continuation = nil }
+    }
+
+    func testLastCancellationReleasesKeyBeforeOldWorkReturns() async throws {
+        let gate = Gate()
+        addTeardownBlock { await gate.open(-1) }
+        let flight = SingleFlight<Int>()
+        let old = Task { try await flight.run("k") { await gate.wait() } }
+        try await waitUntil { await gate.started == 1 }
+        old.cancel()
+        try await waitUntil { await flight.count == 0 }
+        let fresh = try await flight.run("k") { 17 }
+        XCTAssertEqual(fresh, 17)
+        await gate.open(0)
     }
 
     func testCancelledWaiterDoesNotBreakOtherWaiterOrNextOperation() async throws {
         let flight = SingleFlight<Int>()
         let gate = Gate()
+        addTeardownBlock { await gate.open(-1) }
         let first = Task { try await flight.run("k") { await gate.wait() } }
-        for _ in 0..<10_000 { if await gate.started == 1 { break }; await Task.yield() }
+        try await waitUntil { await gate.started == 1 }
         let second = Task { try await flight.run("k") { XCTFail("joined callers must not start new work"); return -1 } }
-        for _ in 0..<10_000 { if await flight.joins == 1 { break }; await Task.yield() }
+        try await waitUntil { await flight.joins == 1 }
         let joins = await flight.joins
         XCTAssertEqual(joins, 1)
 
         first.cancel()
+        let cancelled = expectation(description: "waiter leaves before shared work finishes")
+        Task {
+            do { _ = try await first.value; XCTFail("cancelled consumer received value") }
+            catch { XCTAssertTrue(error is CancellationError) }
+            cancelled.fulfill()
+        }
+        await fulfillment(of: [cancelled], timeout: 3)
         await gate.open(42)
         let secondValue = try await second.value
         XCTAssertEqual(secondValue, 42, "the other caller still gets the shared result")

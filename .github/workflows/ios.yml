@@ -10,6 +10,11 @@ on:
   pull_request:
     paths: ["ios/**", "app/src/main/assets/i18n/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
+    inputs:
+      live:
+        type: boolean
+        description: Run external YouTube tests separately
+        default: false
 
 permissions:
   contents: read
@@ -75,6 +80,7 @@ jobs:
             -project PrivacyMusic.xcodeproj -scheme PrivacyMusic \
             -destination "id=$UDID" \
             -derivedDataPath build/DerivedData-test \
+            -skip-testing:PrivacyMusicTests/YouTubeMusicLiveTests \
             -resultBundlePath build/logs/tests.xcresult \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee build/logs/test.log
@@ -142,6 +148,15 @@ jobs:
             ios/build/ipa/build-info.txt
           if-no-files-found: error
           retention-days: 30
+
+      - name: Live provider checks (manual)
+        if: inputs.live
+        run: |
+          set -euo pipefail
+          UDID=$(grep -Eo '[A-F0-9-]{36}' build/logs/simulator.txt | head -1)
+          xcodebuild test -project PrivacyMusic.xcodeproj -scheme PrivacyMusic -destination "id=$UDID" \
+            -derivedDataPath build/DerivedData-test -only-testing:PrivacyMusicTests/YouTubeMusicLiveTests \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/logs/live.log
 
       - name: Upload logs
         if: always()
