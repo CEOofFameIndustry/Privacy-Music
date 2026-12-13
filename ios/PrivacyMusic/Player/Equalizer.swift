@@ -128,12 +128,12 @@ final class Equalizer: ObservableObject {
                 EqualizerAudioTap.storage(in: tap)?.takeUnretainedValue().process(
                     UnsafeMutableAudioBufferListPointer(buffers), frames: Int(framesOut.pointee), restart: restart)
             })
-        var tapOut: Unmanaged<MTAudioProcessingTap>?
+        var tapOut: MTAudioProcessingTap?
         let status = withExtendedLifetime(processor) {
             MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tapOut)
         }
         guard status == noErr else { return nil }
-        return tapOut?.takeRetainedValue()
+        return tapOut
     }
 }
 
