@@ -381,6 +381,11 @@ struct PhonePower: ViewModifier {
         }
         .environment(\.phoneLimited, limited || forced)
         .environment(\.phoneHot, hot)
+        .onReceive(NotificationCenter.default.publisher(for: PhoneResources.changed)) { _ in update() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in
+            CoverMemory.clear()
+            player.clearPreloading()
+        }
         .onChange(of: forced) { _, _ in update() }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in update() }
         .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in update() }

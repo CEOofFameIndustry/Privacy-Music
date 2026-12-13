@@ -7,7 +7,9 @@ struct CoverView: View {
     let size: CGFloat
     var palette = PhonePalette()
     @State private var picture: (String, UIImage)?
-    private var side: Int { size <= 50 ? 150 : size <= 110 ? 330 : 1080 }
+    @Environment(\.displayScale) private var scale
+    @Environment(\.scenePhase) private var phase
+    private var side: Int { CoverMemory.pixels(size, scale: scale) }
     private var imageID: String { (track?.thumbnail ?? track?.id ?? "") + "#square" + String(side) }
 
     var body: some View {
@@ -31,9 +33,10 @@ struct CoverView: View {
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: size * 0.12, style: .continuous))
         .accessibilityHidden(true)
-        .task(id: imageID) {
+        .task(id: phase == .background ? nil : imageID) {
             let key = imageID
-            guard let track else { return }
+            guard phase != .background, let track, picture?.0 != key else { return }
+            if let image = CoverMemory.hit(key) { picture = (key, image); return }
             var url = track.coverURL
             if url == nil, let thumbnail = track.thumbnail {
                 url = await ImageCache.shared.load(thumbnail)
@@ -62,6 +65,12 @@ enum CoverMemory {
         cache.countLimit = 240
         return cache
     }()
+
+    static func pixels(_ size: CGFloat, scale: CGFloat) -> Int {
+        guard size.isFinite, scale.isFinite, size > 0, scale > 0 else { return 1 }
+        // Bucket nearby widths to avoid another decode during layout changes.
+        return min(1080, Int(min(1080, ceil(size * scale / 12) * 12)))
+    }
 
     static func clear() { cache.removeAllObjects() }
     static func hit(_ key: String?) -> UIImage? {

@@ -14,6 +14,8 @@ struct RemoteImage: View {
     let url: String?
     var round = false
     var thumbnail = false
+    @Environment(\.scenePhase) private var phase
+    @AppStorage("phone.offline") private var offline = false
     private var imageKey: String? { url.map { thumbnail ? $0 + "#square150" : $0 } }
     @State private var picture: (String, UIImage)?
 
@@ -30,7 +32,8 @@ struct RemoteImage: View {
             }
         .contentShape(Rectangle())
         .clipShape(round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous)))
-        .task(id: imageKey) {
+        .task(id: phase == .background ? nil : imageKey.map { $0 + (offline ? "#disk" : "") }) {
+            guard phase != .background else { return }
             guard let url, let key = imageKey, picture?.0 != key else { return }
             if let image = CoverMemory.hit(key) { picture = (key, image); return }
             guard let file = await ImageCache.shared.load(url), !Task.isCancelled,
@@ -544,7 +547,7 @@ struct SearchView: View {
             UserPlaylistView(id: list.id).phoneSurface().phoneBack()
         } label: {
             HStack(spacing: 12) {
-                Image(systemName: "music.note.list").frame(width: 48, height: 48).phoneGlass(radius: 12)
+                Image(systemName: "music.note.list").frame(width: 44, height: 44).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
                 VStack(alignment: .leading) {
                     Text(list.name).font(.headline)
                     Text(T("Медіатека")).font(.subheadline).foregroundStyle(.secondary)

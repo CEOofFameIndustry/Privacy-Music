@@ -66,6 +66,18 @@ struct TasteArtist: Codable, Identifiable, Hashable {
         return Self(name: header.title).id == id
     }
 
+    /// A search credit often contains only the channel. Use that channel's own
+    /// header for the photo, never the cover of the track where it was credited.
+    func portrait(from header: PageHeader?) -> Self? {
+        guard accepts(header), let thumbnail = header?.thumbnail, !thumbnail.isEmpty else { return nil }
+        return Self(name: name, browseID: browseID, thumbnail: thumbnail)
+    }
+
+    func enriched(with result: Self) -> Self {
+        guard result.id == id, matches(result) else { return self }
+        return Self(name: name, browseID: browseID ?? result.browseID, thumbnail: result.thumbnail ?? thumbnail)
+    }
+
     func confirmedPage() async throws -> (Self, Page) {
         let first = await resolved()
         if let channel = first.browseID {
@@ -95,6 +107,60 @@ struct TasteArtist: Codable, Identifiable, Hashable {
         if browseID != nil || PhonePolicy.offline || Task.isCancelled { return self }
         guard let result = try? await YTMusic.shared.search(name) else { return self }
         return Self.catalogue(result, includeCredits: true).first(where: { matches($0) }) ?? self
+    }
+}
+
+/// Only visible seed cells lacking art need catalogue metadata. Queue these
+/// separately from image downloads so typing or manual playback never waits.
+actor PortraitLookup {
+    static let shared = PortraitLookup()
+    private var recent: [String: TasteArtist] = [:]
+    private var active = 0
+    private var waiting: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
+    private var capacity: Int { PhonePolicy.energySaving ? 1 : 2 }
+
+    private func release() {
+        active -= 1
+        if active < capacity, !waiting.isEmpty {
+            active += 1
+            waiting.removeFirst().continuation.resume(returning: true)
+        }
+    }
+
+    private func cancel(_ id: UUID) {
+        guard let index = waiting.firstIndex(where: { $0.id == id }) else { return }
+        waiting.remove(at: index).continuation.resume(returning: false)
+    }
+
+    private func acquire() async -> Bool {
+        if active < capacity { active += 1; return true }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { waiting.append((id, $0)) }
+        } onCancel: {
+            Task { await self.cancel(id) }
+        }
+    }
+
+    func lookup(_ seed: TasteArtist) async -> TasteArtist? {
+        guard seed.thumbnail == nil, !Task.isCancelled else { return nil }
+        if let hit = recent[seed.id], seed.matches(hit) { return hit }
+        guard !PhonePolicy.offline, !PhonePolicy.deferExtras, await acquire() else { return nil }
+        defer { release() }
+        guard !Task.isCancelled, !PhonePolicy.offline, !PhonePolicy.deferExtras else { return nil }
+        if let hit = recent[seed.id], seed.matches(hit) { return hit }
+        var artist = seed.enriched(with: await seed.resolved())
+        guard !Task.isCancelled, let channel = artist.browseID else { return nil }
+        if artist.thumbnail == nil {
+            guard !PhonePolicy.offline, !PhonePolicy.deferExtras,
+                  let page = try? await YTMusic.shared.browse(channel),
+                  let verified = artist.portrait(from: page.header) else { return nil }
+            artist = verified
+        }
+        guard !Task.isCancelled else { return nil }
+        if recent.count >= 80, let first = recent.keys.first { recent[first] = nil }
+        recent[seed.id] = artist
+        return artist
     }
 }
 
@@ -187,7 +253,7 @@ struct TasteMix: Identifiable {
         var related: [TasteArtist] = []
         var songs: [Song] = []
         var radio: [Song] = []
-        if !Task.isCancelled, let (confirmed, page) = try? await choice.confirmedPage() {
+        if !Task.isCancelled, !PhonePolicy.deferExtras, let (confirmed, page) = try? await choice.confirmedPage() {
             artist = confirmed
             artist.thumbnail = artist.thumbnail ?? page.header?.thumbnail
             related = TasteArtist.catalogue(page.shelves)
@@ -198,7 +264,7 @@ struct TasteMix: Identifiable {
                 radio = (try? await YTMusic.shared.radio(seed.id)) ?? []
             }
         }
-        if songs.isEmpty && radio.isEmpty && !Task.isCancelled {
+        if songs.isEmpty && radio.isEmpty && !Task.isCancelled && !PhonePolicy.deferExtras {
             let matches = (try? await YTMusic.shared.search(artist.name)) ?? []
             songs = matches.flatMap(\.items).compactMap(\.song).filter { song in
                 song.artists.contains { artist.matches(TasteArtist(name: $0.name, browseID: $0.id)) }

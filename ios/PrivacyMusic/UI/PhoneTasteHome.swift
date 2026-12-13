@@ -9,12 +9,15 @@ struct PhoneTasteHome: View {
     @Environment(\.dynamicTypeSize) private var type
     @AppStorage("phone.offline") private var offline = false
     @AppStorage("phone.region") private var region = "global"
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.phoneHot) private var hot
     @State private var mixes: [TasteMix] = []
     @State private var selecting = false
     @State private var loading = false
     private struct Request: Equatable {
         let profile: String
         let offline: Bool
+        let paused: Bool
         let region: String
         let artists: [TasteArtist]
         let refresh: Int
@@ -30,7 +33,9 @@ struct PhoneTasteHome: View {
 
     var body: some View {
         let blocked = Set(taste.hidden.map(\.id))
-        let request = Request(profile: taste.profileID, offline: offline, region: region, artists: taste.artists, refresh: refresh + retry)
+        let request = Request(profile: taste.profileID, offline: offline,
+                              paused: phase == .background || hot,
+                              region: region, artists: taste.artists, refresh: refresh + retry)
         let recent = TasteMix.weave([history], excluding: blocked, limit: 12)
         let repeatSongs = TasteMix.weave([frequent], excluding: blocked, limit: 12)
         let liked = TasteMix.weave([music.liked], excluding: blocked, limit: 30)
@@ -41,40 +46,24 @@ struct PhoneTasteHome: View {
         let heard = Set(history.map(\.id) + music.liked.map(\.id) + taste.pins.map(\.id))
         let discoveries = TasteMix.weave(choices.map(\.discoveries), excluding: blocked.union(heard), limit: 12)
         let related = TasteArtist.unique(choices.flatMap(\.related)).filter { a in !taste.artists.contains { $0.matches(a) } }
-        VStack(alignment: .leading, spacing: palette.dense ? 20 : 28) {
+        let quickIDs = Set(picks.prefix(4).map(\.id))
+        let displayRecent = recent.filter { !quickIDs.contains($0.id) }
+        let displayLiked = liked.filter { !quickIDs.contains($0.id) }
+        LazyVStack(alignment: .leading, spacing: palette.dense ? 14 : 18) {
             if taste.artists.isEmpty {
                 Button { selecting = true } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: "person.2.fill").font(.title)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(T("Кого ви слухаєте?")).font(.headline)
-                            Text(T("Мікси для вас")).font(.subheadline).foregroundStyle(.secondary)
-                        }
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.2.fill").font(.headline)
+                        Text(T("Кого ви слухаєте?")).font(.subheadline.bold())
                         Spacer(minLength: 0)
                         Image(systemName: "plus.circle.fill").font(.title2).foregroundStyle(palette.tint)
-                    }.padding().phoneGlass(radius: 20)
+                    }.frame(minHeight: 44).padding(.horizontal, 14).padding(.vertical, 3).phoneGlass(radius: 22)
                 }.buttonStyle(.plain).padding(.horizontal)
             }
             if !taste.pins.isEmpty { songs(T("Закріплене"), taste.pins) }
             if !picks.isEmpty {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text(T("Мікси для вас")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
-                        Spacer()
-                        if loading { ProgressView() }
-                    }.padding(.horizontal)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        LazyHStack(alignment: .top, spacing: palette.dense ? 12 : 16) {
-                            mixCard(T("Для вас"), picks, mosaic: true)
-                            ForEach(choices) { mix in
-                                let tracks = mix.songs.filter { !blocked.contains($0.id) }
-                                if !tracks.isEmpty && tracks != picks { mixCard(mix.artist.name, tracks) }
-                            }
-                            if repeatSongs.count > 1 && repeatSongs != picks { mixCard(T("Часто слухаєте"), repeatSongs) }
-                        }.padding(.horizontal)
-                    }
-                }
-                quickPicks(picks)
+                featured(choices, picks: picks, repeats: repeatSongs, blocked: blocked)
+                if picks.count > 1 { quickPicks(picks) }
             } else if loading {
                 ProgressView().frame(maxWidth: .infinity)
             }
@@ -82,14 +71,14 @@ struct PhoneTasteHome: View {
                 artistRow(T("Ваші виконавці"), editable: true, taste.artists.map { artist in
                     choices.first(where: { $0.id == artist.id })?.artist ?? artist
                 })
-                if !offline && !loading && choices.allSatisfy({ $0.songs.isEmpty }) {
+                if !offline && !request.paused && !loading && choices.allSatisfy({ $0.songs.isEmpty }) {
                     Button(T("Спробувати ще раз")) { retry += 1 }.padding(.horizontal)
                 }
             }
             if !discoveries.isEmpty { songs(T("Схожі"), discoveries) }
             if !related.isEmpty { artistRow(T("Подібні виконавці"), Array(related.prefix(12))) }
-            if !recent.isEmpty { songs(T("Нещодавно слухали"), recent) }
-            if !liked.isEmpty { songs(T("Вподобані"), Array(liked.prefix(12))) }
+            if !displayRecent.isEmpty { songs(T("Нещодавно слухали"), displayRecent) }
+            if !displayLiked.isEmpty { songs(T("Вподобані"), Array(displayLiked.prefix(12))) }
             HomeTrackShelf(title: T("Нещодавно додані"), tracks: Array(library.tracks.reversed().prefix(8)))
         }
         .task(id: request) { await fetch(request) }
@@ -105,8 +94,63 @@ struct PhoneTasteHome: View {
         ShelfView(shelf: Shelf(title: title, items: tracks.map(Item.song), style: .carousel))
     }
 
+    @ViewBuilder private func featured(_ choices: [TasteMix], picks: [Song], repeats: [Song], blocked: Set<String>) -> some View {
+        let otherMixes = choices.compactMap { choice -> TasteMix? in
+            let songs = choice.songs.filter { !blocked.contains($0.id) }
+            guard !songs.isEmpty, songs != picks else { return nil }
+            return TasteMix(artist: choice.artist, songs: songs, related: [])
+        }
+        let showRepeats = repeats.count > 1 && repeats != picks
+        if otherMixes.isEmpty && !showRepeats {
+            singleMix(picks)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text(T("Мікси для вас")).font(.headline.bold()).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    if loading { ProgressView() }
+                }.padding(.horizontal)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        mixCard(T("Для вас"), picks, mosaic: true)
+                        ForEach(otherMixes) { mix in mixCard(mix.artist.name, mix.songs) }
+                        if showRepeats { mixCard(T("Часто слухаєте"), repeats) }
+                    }.padding(.horizontal)
+                }
+            }
+        }
+    }
+
+    // One mix fills the row instead of leaving half of a carousel blank.
+    private func singleMix(_ tracks: [Song]) -> some View {
+        HStack(spacing: 6) {
+            Button { player.playSongs(tracks, startAt: 0) } label: {
+                HStack(spacing: 12) {
+                    RemoteImage(url: YTParser.resize(tracks.first?.thumbnail, 240))
+                        .frame(width: 76, height: 76)
+                        .overlay(alignment: .bottomTrailing) {
+                            Image(systemName: "play.fill").font(.caption).foregroundStyle(.black)
+                                .frame(width: 25, height: 25).background(.white, in: Circle()).padding(5)
+                        }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(T("Для вас")).font(.caption.bold()).foregroundStyle(palette.tint)
+                        Text(tracks.first?.title ?? "").font(.headline).lineLimit(type.isAccessibilitySize ? nil : 2)
+                        Text(tracks.first?.artistText ?? "").font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityHint(T("Відтворити"))
+            if let song = tracks.first {
+                Menu { SongMenu(song: song) } label: {
+                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                }.accessibilityLabel(T("Більше") + ", " + song.title)
+            }
+        }
+        .padding(.horizontal)
+    }
+
     private func mixCard(_ title: String, _ tracks: [Song], mosaic: Bool = false) -> some View {
-        let width: CGFloat = type.isAccessibilitySize ? 240 : (palette.dense ? 145 : 176)
+        let width: CGFloat = type.isAccessibilitySize ? 184 : (palette.dense ? 122 : 144)
         return Button { player.playSongs(tracks, startAt: 0) } label: {
             VStack(alignment: .leading, spacing: 8) {
                 ZStack(alignment: .bottomLeading) {
@@ -145,7 +189,7 @@ struct PhoneTasteHome: View {
     private func quickPicks(_ tracks: [Song]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(T("Швидкий вибір")).font(.title3.bold())
+                Text(T("Швидкий вибір")).font(.headline.bold())
                 Spacer()
                 Button { player.playSongs(tracks, startAt: 0, shuffled: true) } label: {
                     Image(systemName: "shuffle").frame(width: 44, height: 44).phoneGlass(radius: 22)
@@ -154,7 +198,7 @@ struct PhoneTasteHome: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 18) {
                     ForEach(Array(stride(from: 0, to: min(16, tracks.count), by: 4)), id: \.self) { start in
-                        VStack(spacing: palette.dense ? 8 : 14) {
+                        VStack(spacing: palette.dense ? 6 : 10) {
                             ForEach(start..<min(start + 4, tracks.count), id: \.self) { index in
                                 let song = tracks[index]
                                 HStack(spacing: 4) {
@@ -176,7 +220,7 @@ struct PhoneTasteHome: View {
     private func artistRow(_ title: String, editable: Bool = false, _ artists: [TasteArtist]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text(title).font(.title3.bold()).accessibilityAddTraits(.isHeader)
+                Text(title).font(.headline.bold()).accessibilityAddTraits(.isHeader)
                 Spacer()
                 if editable {
                     Button { selecting = true } label: {
@@ -198,7 +242,7 @@ struct PhoneTasteHome: View {
         VStack {
             TastePortrait(artist: artist)
             Text(artist.name).font(.subheadline.bold()).lineLimit(2).multilineTextAlignment(.center)
-        }.frame(width: type.isAccessibilitySize ? 180 : (palette.dense ? 94 : 116))
+        }.frame(width: type.isAccessibilitySize ? 136 : (palette.dense ? 74 : 90))
             .contentShape(Rectangle())
     }
 
@@ -206,8 +250,11 @@ struct PhoneTasteHome: View {
         guard loaded != request else { return }
         let artists = request.artists
         loading = true
-        if loaded?.profile != request.profile || loaded?.artists != artists { mixes = [] }
-        guard !PhonePolicy.offline else { loading = false; return }
+        if loaded?.profile != request.profile || loaded?.artists != artists || request.offline {
+            mixes = []
+            loaded = nil
+        }
+        guard !request.paused, !PhonePolicy.offline, !PhonePolicy.deferExtras else { loading = false; return }
         let selection = artists
         var fetched: [TasteMix] = []
         await withTaskGroup(of: TasteMix.self) { tasks in
@@ -216,13 +263,14 @@ struct PhoneTasteHome: View {
                 if let artist = pending.next() { tasks.addTask { await TasteMix.fetch(artist) } }
             }
             for await mix in tasks {
-                guard !Task.isCancelled, artists == taste.artists else { tasks.cancelAll(); return }
+                guard !Task.isCancelled, !PhonePolicy.deferExtras, artists == taste.artists else { tasks.cancelAll(); return }
                 fetched.append(mix)
                 if fetched.count > mixes.count && (fetched.count == 1 || fetched.count % 4 == 0) { mixes = fetched }
                 if let artist = pending.next() { tasks.addTask { await TasteMix.fetch(artist) } }
             }
         }
         guard !Task.isCancelled, artists == taste.artists else { return }
+        guard !PhonePolicy.deferExtras else { loading = false; return }
         mixes = fetched
         let options = fetched.flatMap(\.songs).filter { !taste.isHidden($0.id) }
         if !options.isEmpty && PhonePolicy.canPrepare { player.preheat(options) }

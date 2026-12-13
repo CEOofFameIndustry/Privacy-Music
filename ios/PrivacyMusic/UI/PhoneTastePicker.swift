@@ -15,7 +15,20 @@ struct PhoneTastePicker: View {
     @State private var failed = false
     @State private var showHidden = false
     @State private var restoring = Set<String>()
-    @ScaledMetric private var cellWidth: CGFloat = 92
+    @Environment(\.scenePhase) private var phase
+    @Environment(\.phoneHot) private var hot
+    @AppStorage("phone.offline") private var offline = false
+    private var cellWidth: CGFloat {
+        if type >= .accessibility3 { return 190 }
+        if type.isAccessibilitySize { return 125 }
+        return palette.dense ? 76 : 86
+    }
+
+    private struct PortraitRequest: Equatable {
+        let artist: TasteArtist
+        let active: Bool
+        let offline: Bool
+    }
     var palette = PhonePalette()
 
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -26,7 +39,7 @@ struct PhoneTastePicker: View {
     }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 8) {
             HStack {
                 if !type.isAccessibilitySize { Label("Privacy Music", systemImage: "waveform").font(.headline) }
                 Spacer()
@@ -47,10 +60,10 @@ struct PhoneTastePicker: View {
             .phoneGlass(radius: 23).padding(.horizontal, 18)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
+                VStack(alignment: .leading, spacing: 14) {
                     if term.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(T("Кого ви слухаєте?")).font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
+                            Text(T("Кого ви слухаєте?")).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                             Text(T("Виберіть виконавців для своїх міксів. Торкніться портрета, щоб побачити схожих."))
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
@@ -63,7 +76,7 @@ struct PhoneTastePicker: View {
                             ContentUnavailableView.search(text: term)
                         }
                     }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: min(cellWidth, 225)), spacing: 12)], spacing: 20) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: cellWidth), spacing: 10)], spacing: 12) {
                         ForEach(displayed) { artist in
                             artistButton(artist)
                                 .transition(.scale(scale: 0.86).combined(with: .opacity))
@@ -91,7 +104,7 @@ struct PhoneTastePicker: View {
                         }
                         .padding().phoneGlass(radius: 16)
                     }
-                }.padding(.horizontal, 18).padding(.vertical, 8)
+                }.padding(.horizontal, 16).padding(.vertical, 6)
             }
             .scrollDismissesKeyboard(.interactively)
 
@@ -124,7 +137,7 @@ struct PhoneTastePicker: View {
                     .font(.headline).buttonStyle(.borderedProminent).buttonBorderShape(.capsule)
                     .controlSize(.large).disabled(choices.isEmpty && !complete)
             }
-            .padding(.horizontal, 18).padding(.vertical, 8)
+            .padding(.horizontal, 16).padding(.vertical, 6)
             .phoneGlass(radius: 28).padding(.horizontal, 12).padding(.bottom, 4)
         }
         .background {
@@ -136,13 +149,13 @@ struct PhoneTastePicker: View {
         .task(id: term) { await search(term) }
         .task(id: latest) {
             guard let choice = latest else { return }
-            guard !PhonePolicy.offline, !PhonePolicy.energySaving,
+            guard !PhonePolicy.offline, !PhonePolicy.deferExtras, !PhonePolicy.energySaving,
                   let (verified, page) = try? await choice.confirmedPage(), !Task.isCancelled else { return }
             var artist = verified
             artist.thumbnail = artist.thumbnail ?? page.header?.thumbnail
             update(artist)
             let similar = TasteArtist.catalogue(page.shelves)
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
                 insert(similar)
             }
         }
@@ -151,7 +164,7 @@ struct PhoneTastePicker: View {
     private func artistButton(_ artist: TasteArtist) -> some View {
         let picked = choices.contains { $0.matches(artist) }
         return Button {
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.16)) {
                 if picked {
                     choices.removeAll { $0.matches(artist) }
                     if latest?.matches(artist) == true { latest = nil }
@@ -166,8 +179,9 @@ struct PhoneTastePicker: View {
                 }
             }
         } label: {
-            VStack(spacing: 8) {
+            VStack(spacing: 5) {
                 TastePortrait(artist: artist)
+                    .frame(maxWidth: type.isAccessibilitySize ? 118 : 100)
                     .overlay { if picked { Circle().stroke(palette.tint, lineWidth: 3) } }
                     .overlay(alignment: .bottomTrailing) {
                         if picked {
@@ -177,7 +191,7 @@ struct PhoneTastePicker: View {
                         }
                     }
                     .padding(2)
-                Text(artist.name).font(.subheadline.bold()).lineLimit(2, reservesSpace: true)
+                Text(artist.name).font(.footnote.weight(.semibold)).lineLimit(type.isAccessibilitySize ? nil : 2)
                     .multilineTextAlignment(.center)
             }
         }
@@ -185,16 +199,12 @@ struct PhoneTastePicker: View {
         .contentShape(Rectangle())
         .accessibilityLabel(artist.name)
         .accessibilityAddTraits(picked ? .isSelected : [])
-        .task(id: artist.id) {
-            // Only visible seed cells need a lookup. Catalogue results already carry their own artwork.
-            guard !PhonePolicy.offline, !PhonePolicy.energySaving, artist.browseID == nil else { return }
-            if let index = offered.firstIndex(where: { $0.id == artist.id }) {
-                // Let the first visible row load before the rest, and avoid requests after a quick skip.
-                try? await Task.sleep(nanoseconds: UInt64(min(index / 3, 4) + 1) * 170_000_000)
-            }
-            guard !Task.isCancelled, latest?.id != artist.id else { return }
-            let resolved = await artist.resolved()
-            if !Task.isCancelled && resolved.browseID != nil { update(resolved) }
+        .task(id: PortraitRequest(artist: artist, active: phase != .background && !hot, offline: offline)) {
+            guard phase != .background, !hot, artist.thumbnail == nil else { return }
+            // Avoid starting a lookup during a fast flick through the grid.
+            do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+            guard let resolved = await PortraitLookup.shared.lookup(artist), !Task.isCancelled else { return }
+            update(resolved)
         }
     }
 
@@ -205,8 +215,9 @@ struct PhoneTastePicker: View {
     }
 
     private func update(_ artist: TasteArtist) {
-        if let i = offered.firstIndex(where: { $0.id == artist.id }) { offered[i] = artist }
-        if let i = choices.firstIndex(where: { $0.id == artist.id }) { choices[i] = artist }
+        if let i = offered.firstIndex(where: { $0.id == artist.id }) { offered[i] = offered[i].enriched(with: artist) }
+        if let i = choices.firstIndex(where: { $0.id == artist.id }) { choices[i] = choices[i].enriched(with: artist) }
+        if let i = results.firstIndex(where: { $0.id == artist.id }) { results[i] = results[i].enriched(with: artist) }
     }
 
     private func insert(_ artists: [TasteArtist]) {
@@ -247,7 +258,7 @@ struct TastePortrait: View {
         Circle().fill(LinearGradient(colors: [color, palette.ink], startPoint: .topLeading, endPoint: .bottomTrailing))
             .overlay {
                 Text(artist.name.split(separator: " ").prefix(2).map { String($0.prefix(1)) }.joined())
-                    .font(.title.bold()).foregroundStyle(.white)
+                    .font(.title3.bold()).foregroundStyle(.white)
                 if let thumbnail = artist.thumbnail {
                     RemoteImage(url: YTParser.resize(thumbnail, 280), round: true)
                 }
