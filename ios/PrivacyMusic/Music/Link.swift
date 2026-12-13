@@ -29,6 +29,7 @@ final class Link: ObservableObject {
     @Published var syncOn: Bool { didSet { UserDefaults.standard.set(syncOn, forKey: "link_sync"); if syncOn { syncNow() } } }
 
     private var ident: Ident
+    private var identityReadable = true
     private var session: Session?
     private var pairDecision: CheckedContinuation<Bool, Never>?
     private var lastSentVersion = -1
@@ -38,11 +39,16 @@ final class Link: ObservableObject {
     private var timers: [Task<Void, Never>] = []
 
     init() {
-        if let data = try? Data(contentsOf: Storage.linkFile), let i = try? JSONDecoder().decode(Ident.self, from: data) {
-            ident = i
-        } else {
-            ident = Ident(id: UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased(),
-                          key: P256.KeyAgreement.PrivateKey().rawRepresentation, peers: [])
+        do {
+            if let existing = try Storage.read(Ident.self, from: Storage.linkFile) {
+                ident = existing
+            } else {
+                ident = Ident(id: UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased(),
+                              key: P256.KeyAgreement.PrivateKey().rawRepresentation, peers: [])
+            }
+        } catch {
+            identityReadable = false
+            ident = Ident(id: "", key: Data(), peers: [])
         }
         peers = ident.peers
         enabled = UserDefaults.standard.bool(forKey: "link_on")
@@ -50,11 +56,16 @@ final class Link: ObservableObject {
         if enabled { connect() }
     }
 
-    private var privateKey: P256.KeyAgreement.PrivateKey { (try? P256.KeyAgreement.PrivateKey(rawRepresentation: ident.key)) ?? P256.KeyAgreement.PrivateKey() }
-
-    private func saveIdent() {
+    @discardableResult private func saveIdent() -> Bool {
+        guard identityReadable else { return false }
         ident.peers = peers
-        if let data = try? JSONEncoder().encode(ident) { try? Storage.write(data, to: Storage.linkFile) }
+        do {
+            try Storage.write(JSONEncoder().encode(ident), to: Storage.linkFile)
+            return true
+        } catch {
+            status = .failed(T("Не вдалося з'єднатися: {0}", error.localizedDescription))
+            return false
+        }
     }
 
     static var deviceName: String { "iPhone" }
@@ -64,7 +75,8 @@ final class Link: ObservableObject {
     /// Pairs with the computer at this address (shown on the computer in Devices nearby).
     func pair(host: String) {
         let host = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !host.isEmpty else { return }
+        guard identityReadable else { status = .failed(T("Не з'єднано")); return }
+        guard enabled, !host.isEmpty else { return }
         disconnect()
         status = .connecting
         reconnect?.cancel()
@@ -74,6 +86,7 @@ final class Link: ObservableObject {
     func confirmPairing(_ ok: Bool) { pairDecision?.resume(returning: ok); pairDecision = nil }
 
     func connect() {
+        guard identityReadable else { status = .failed(T("Не з'єднано")); return }
         guard enabled, let peer = peers.first, session == nil, status != .connecting else { return }
         status = .connecting
         reconnect?.cancel()
@@ -125,6 +138,15 @@ final class Link: ObservableObject {
     // MARK: - one session
 
     private func run(host: String, expect: Peer?) async {
+        guard enabled, identityReadable, !Task.isCancelled else { return }
+        let privateKey: P256.KeyAgreement.PrivateKey
+        do {
+            let data = try LinkKey.migrate(ident.key, account: ident.id)
+            privateKey = try P256.KeyAgreement.PrivateKey(rawRepresentation: data)
+        } catch {
+            status = .failed(T("Не вдалося з'єднатися: {0}", error.localizedDescription))
+            return
+        }
         do {
             let s = try await Session.connect(host: host, myID: ident.id, myName: Self.deviceName, key: privateKey,
                                               expect: expect.flatMap { Data(base64Encoded: $0.spk) })
@@ -139,16 +161,17 @@ final class Link: ObservableObject {
                 try Task.checkCancellation()
                 try await s.sendNow(["t": "pair", "ok": mine])
                 try Task.checkCancellation()
-                guard mine else { s.close(); status = .failed(T("Під'єднання скасовано")); return }
+                guard mine else { status = .failed(T("Під'єднання скасовано")); return }
                 var theirs: Bool?
                 while theirs == nil {
                     let m = try await s.receive()
                     try Task.checkCancellation()
                     if m.s("t") == "pair" { theirs = (m["ok"] as? Bool) ?? false }
                 }
-                guard theirs == true else { s.close(); status = .failed(T("Комп'ютер не підтвердив під'єднання")); return }
+                guard theirs == true else { status = .failed(T("Комп'ютер не підтвердив під'єднання")); return }
+                let previous = peers
                 peers = [Peer(id: s.peerID, name: T("Комп'ютер"), spk: s.peerSPK.base64EncodedString(), host: host)]
-                saveIdent()
+                guard saveIdent() else { peers = previous; return }
             } else if var p = peers.first, p.host != host {
                 p.host = host; peers = [p]; saveIdent()
             }

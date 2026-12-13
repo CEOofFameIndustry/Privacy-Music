@@ -4,6 +4,21 @@ import XCTest
 
 /// The pieces of the computer link that must match the phone and the computer bit for bit, and the shared playlist formats.
 final class LinkAndShareTests: XCTestCase {
+    func testLinkKeyReadbackAndConflicts() throws {
+        let original = P256.KeyAgreement.PrivateKey().rawRepresentation
+        var saved: Data?
+        var writes = 0
+        for _ in 0..<2 {
+            let key = try LinkKey.verify(original, read: { saved }, add: { saved = $0; writes += 1 })
+            XCTAssertEqual(key, original)
+        }
+        XCTAssertEqual(writes, 1)
+        XCTAssertThrowsError(try LinkKey.verify(original, read: { Data() }, add: { _ in XCTFail() }))
+        XCTAssertThrowsError(try LinkKey.verify(original, read: { throw LinkKey.Failure.unavailable }, add: { _ in XCTFail() }))
+        XCTAssertThrowsError(try LinkKey.verify(original, read: { nil }, add: { _ in }))
+        XCTAssertThrowsError(try LinkKey.verify(Data(), read: { nil }, add: { _ in XCTFail() }))
+    }
+
     private func hex(_ s: String) -> Data {
         var d = Data(); var i = s.startIndex
         while i < s.endIndex { let j = s.index(i, offsetBy: 2); d.append(UInt8(s[i..<j], radix: 16)!); i = j }
