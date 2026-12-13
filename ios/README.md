@@ -1,4 +1,4 @@
-# Privacy Music for iPhone and iPad (0.6.0)
+# Privacy Music for iPhone and iPad (0.7.0)
 
 ## iPhone update 0.6.0
 
@@ -84,7 +84,7 @@ entitlement, so pairing uses the computer's address), synced (time-coded) lyrics
 
 ## Getting the IPA
 
-**Users:** download [PrivacyMusic-iOS.ipa](https://github.com/CEOofFameIndustry/Privacy-Music/releases/latest/download/PrivacyMusic-iOS.ipa)
+**Latest release (may be older than `main`):** download [PrivacyMusic-iOS.ipa](https://github.com/CEOofFameIndustry/Privacy-Music/releases/latest/download/PrivacyMusic-iOS.ipa)
 from the latest release; its SHA-256 is in the release's `SHA256SUMS`. A step-by-step guide in Ukrainian:
 [INSTALL.uk.md](INSTALL.uk.md).
 
