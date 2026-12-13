@@ -58,13 +58,18 @@ Your data stays where it is on every install and update: `~/.local/share/privacy
 
 ### 🍎 iPhone / iPad (preview)
 
-**[⬇ Download PrivacyMusic-iOS.ipa](https://github.com/CEOofFameIndustry/Privacy-Music/releases/latest/download/PrivacyMusic-iOS.ipa)** — iOS / iPadOS 17 or newer.
+**[⬇ Get the 0.7.0 test build](https://github.com/CEOofFameIndustry/Privacy-Music/actions/workflows/ios.yml?query=branch%3Amain)** — iOS / iPadOS 17 or newer. Sign in to GitHub,
+open the latest successful run on `main` and download `PrivacyMusic-ios-<number>` under **Artifacts** (a ZIP with the
+IPA inside, kept for 30 days). This build has not been tested on a physical device yet.
+
+The [IPA in the latest release](https://github.com/CEOofFameIndustry/Privacy-Music/releases/latest/download/PrivacyMusic-iOS.ipa) is an older version.
 
 Not in the App Store: install it from a Windows PC or a Mac with the free tool [Sideloadly](https://sideloadly.io) and
 your own Apple ID (a free Apple ID re-signs every 7 days; your data stays).
 Step-by-step guide: **[in Ukrainian](ios/INSTALL.uk.md)** · [in English](ios/README.md#installing-from-windows-with-sideloadly).
 
-This first version plays your own music files (added from the Files app) and restores a backup from the Android app. The YouTube Music catalogue, lock-screen controls, AirPlay and syncing with your computer come later.
+It has the YouTube Music catalogue, your own music files, offline downloads, lock-screen controls, AirPlay, sync with
+your computer and restoring a backup from the Android app.
 
 ---
 
