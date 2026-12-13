@@ -1,133 +1,61 @@
-# iOS foundation handoff (Privacy Music)
+# Privacy Music iOS foundation • 2026-12-13
 
-Status: **Block A: Partial** (code + tests written and committed; **not compiled, tests not run**: no macOS here).
-Block B and C: **not started** (waiting for the owner's go-ahead).
+Branch `codex/ios-foundation-v6` starts at `904200491e67df141664528d45c79f695b7779a9`. The five mail patches end at `8f429c2`. Removed session trailers before publishing and compared the resulting tree with the original series. No production merge or release. The original checkpoint is available with `git show 8f429c2:docs/IOS_FOUNDATION_HANDOFF.md`.
 
-## A. Repository state
+**Scope limitation.** This is main's 0.3.0 line. The separate iPhone branch at `02413d9` is 0.6.0. A local 0.7.0 checkout also exists. Those changes were left untouched. Same bundle identifier does not make a downgrade safe. Use a clean test installation or a backed-up device with a known earlier 0.3-compatible store and matching signing identity. Do not replace a working 0.6/0.7 installation with this build.
 
-- Baseline commit: `904200491e67df141664528d45c79f695b7779a9` (main, "IDE settings").
-- Working branch: `ios/foundation-block-a` (not merged into main, no release). Commits on top of the baseline:
-  1. `docs: start iOS foundation handoff…`
-  2. `iOS: typed resolver failures and identity-safe single-flight` (`Music/StreamResolver.swift`)
-  3. `iOS: one playback intent, load generations and seek generations in PlayerController` (`Player/PlayerController.swift`)
-  4. `iOS tests: Block A playback regressions…` (`PrivacyMusicTests/PlayerControllerTests.swift`, new)
-  5. this handoff update.
-- The branch could not be pushed from the working environment (no GitHub write access there); it was handed over
-  as a git bundle / patch series (see the project chat).
-- Uncommitted changes: none. Android (`app/`) and desktop (`desktop/`) untouched.
-- Toolchain where the work was done: Linux x86_64, no Swift, no Xcode, no simulator.
-  Verified there: `python3 ios/scripts/sync_i18n.py` passes (every `T("…")` used exists in the shared catalogue;
-  no new UI strings were added), `git diff --check` clean. **Nothing was compiled.**
+## Evidence by step
 
-## B. Architecture invariants (as the code now stands)
+Run IDs link to https://github.com/CEOofFameIndustry/Privacy-Music/actions/runs/ followed by the number. Tests below refer to files in ios/PrivacyMusicTests. Sources are relative to ios/PrivacyMusic unless otherwise indicated.
 
-- **Playback ownership**: `PlayerController` (MainActor) owns the queue, the single `AVPlayer` and every
-  playback operation. No AVQueuePlayer.
-- **User intent**: `isPlaying` = the user wants sound (Play … Pause), also while preparing. Only `play/resume/next/
-  previous/jump/finishedCurrent/skipFailed` set it true. `pause()`, failures, external transport pause clear it.
-- **Preparation**: `phase` ∈ idle, resolving, preparing, seeking, ready, failed. `isBuffering` =
-  `isPlaying && (phase ∈ resolving/preparing/seeking || AVPlayer waiting for data)`.
-- **Actual transport**: `player.timeControlStatus`/`rate`, re-read on the main actor in `transportChanged()`
-  (KVO values are not trusted after the hop). An external pause in `.ready` clears the intent.
-- **Operation identity**: `loadGeneration` bumped by every `loadCurrent` / `skipFailed` stop (`invalidateLoad()`).
-  Resolver results check `!Task.isCancelled && generation == loadGeneration` in the same main-actor step as the
-  side effect. Item callbacks (status, end, failure) check `isCurrent(ObjectIdentifier(item), generation)`.
-- **Queue identity**: index is valid or the queue is empty. `nextIndex` is the single advancement rule
-  (Repeat All wraps to 0). Editing non-current rows never touches the load. Radio answers carry `radioGeneration`.
-- **Seek semantics**: `seekGeneration` bumped by every seek and load; only the latest completion clears
-  `pendingSeek`. With a start position, sound starts only after the initial seek completes (`phase = .seeking`).
-  Seek before ready replaces the start position. Tolerance ±0.25 s (not zero). Start position ≥ item duration →
-  start from 0. Initial seek with `finished == false` (not superseded) → paused at the real position, no sound.
-- **Restore**: queue, index, position, paused intent only. No resolver, prefetch, audio session, EQ or item until
-  Play. Same for `enqueue` into an empty queue.
-- **Task ownership**: `loadTask` holds the resolver wait of the current load and is cancelled on replacement. The
-  shared resolver work itself is NOT cancelled (see backlog P1-2).
-- **Shared cancellation**: `SingleFlight` (in `StreamResolver.swift`): one operation per key; a cancelled waiter
-  still receives the result (unstructured `Task.value` ignores cancellation) and does not cancel others; entry
-  removed only by its creator (id check).
-- **Errors**: `StreamResolver.ErrorKind` (cancelled, offline, authenticationRequired, verificationRequired,
-  ageRestricted, rateLimited, unavailable, invalidResponse, transport, policyBlocked, unknown). Cancelled → no alert.
-  No automatic retry anywhere (Net, resolver, player). `ErrorKind.mayRetry` documents the only retryable kinds.
-- **Not yet established** (do not assume): DSP ownership per tap, network redirect checks, storage invariants,
-  Keychain for Link keys. See backlog.
+| Step | Status | Commit | Evidence, correction and remaining risk |
+|---|---|---|---|
+| 1 | Partial | 9042004, 8f429c2 | macOS 15, Xcode 16.4, XcodeGen 2.49.0. Base run 49132456918 passed 19 tests. Block A run 49132373577 compiled, 33 tests ran, one failed with three assertions in testRestoreDoesNotResolveAndPlayStartsAtSavedPosition (timeout, no rate, 0 instead of 2 s). No evidence that all physical restores failed. |
+| 1 | Partial | 7bdb3cb, 5ac7b4a | PlayerControllerTests explicitly wait for A, B, C and two ordered A requests. Per-test temp files, monotonic deadlines, teardown, no normal library reads. App/PrivacyMusicApp suppresses live services in hosted tests. ios.yml separates four external tests via manual live input. |
+| 2 | Partial | 3999682, 609633a | Player/PlayerController.startIfReady replaces three Play sites. Waits for readiness, requested seek and required EQ. Pausing a lookup invalidates it. A prepared item stays paused. Completion checks occurrence, phase and intent. KVO reports transport without clearing end intent. Lock screen rate uses advancing transport. Earlier periodic callbacks re-read current time. Tests cover duplicate completions, repeat, restore, failed load, pause and queue edits. Real interruptions and route changes remain device checks. |
+| 3 | Partial | 7bdb3cb, 12feccb | Music/StreamResolver.SingleFlight removes one waiter per cancellation and cancels last work. UUID prevents stale cleanup. Shared bootstrap, bounded 64-address memory cache, language and region keys and generation check on forget. No automatic retries. DNS/timeouts classified as transport. Unknown provider text stays out of alerts. SingleFlightTests and TransportPolicyTests cover joins, cancellation and cooldown. Synchronous JavaScript cannot be interrupted mid-call. |
+| 4 | Partial | 3999682, 5bc7467, 25b088c | Player/Equalizer.makeTap gives each tap its own retained EqDSP. Old interleaved processing ignored byte size. Validate all planes, float PCM, channels, alignment and capacity before writes. On contention bypass one block. Xcode 26.6 run 49133520206 rejected Unmanaged tap output. Use managed output on the new compiler. EqualizerSafetyTests cover actual mix creation and synthetic PCM. Listen for bypass transients and test teardown under load before approving parallel taps. |
+| 5 | Partial | 8f46f06, 42e25c2, 8f5f53a | Library/Storage.read treats only missing files as empty. LibraryStore.delete writes metadata first. MusicLibrary and queue refuse to overwrite failed reads. Music/Downloads checks bounds, total, MIME, range continuity and strong ETag when available. One active download and user cancellation. Test unreadable queue and invalid ranges. File move and metadata write are separate operations, crash recovery incomplete. |
+| 5 | Partial | ffa9043, 710570a | Music/Link.disconnect cancels attempts and reconnects. Check cancellation after suspension and before processing messages. LinkKey verifies readback and rejects conflicts. LinkAndShareTests exercise the migration with injected storage. Removal of the old key is blocked on device verification. |
+| 6 | Partial | 6a0bab9, 3999682 | Player/PlaybackTrace and StreamResolver.resolve emit monotonic local signposts for resolver, player response, explicit wait, preparation, EQ, seek, session, Play, playback state and first observed time advance. Separate resolver and load IDs. Do not sum overlapping spans. No change to audio bitrate or AVPlayer buffering defaults. |
+| 7 | Partial | 7bdb3cb, 609633a | PlayerController.prepareNext owns at most one next URL consumer. Paused edits do not request audio. Reevaluate on move, insert, delete, repeat, radio and policy changes. Skip downloaded items and Repeat One. Tests cover changed next entry. No prepared audio, second decoder, automatic queue, crossfade or gapless guarantee. |
+| 8 | Partial | 8264d87, 31bd338, 5ac7b4a, 609633a | PlayerViews.PlaybackSlider owns progress observation. CoverView and MusicViews use ImageCache.image with ImageIO downsampling, cancellation and NSCache. LiveActivity and NowPlaying retry missing artwork. Delta-based listening records use song and timestamp. EQ writes coalesced with scene flush. Low Power, constrained path and serious/critical thermal states suppress optional prefetch. No measured energy claim. |
+| 9 | Partial | 44f2bcd, 8264d87 | Xcode 26.6, Swift 6.3.3 compiler in Swift 5 language mode, SDK 26.5, target 17. RootView.navigation uses tabViewBottomAccessory on 26, conditional overload on 26.1+, safeAreaInset on older systems. PlayerViews keeps Pause visible and scrolls on small screens. Runtime layout and accessibility need visual inspection. |
+| 10 | Blocked | 6a0bab9 | No physical iPhone or matched cold/warm sample series. See measurements below. |
+| 11 | Partial | 25b088c | See build ledger. Upgrade, real signing, physical playback and backups require a device. |
 
-## C. Confirmed findings (Block A)
+## Measurements
 
-| # | Problem | Where | Evidence (baseline code) | Fix | Test | Status |
-|---|---|---|---|---|---|---|
-| 1 | Restore started online resolution, prefetch and EQ attach on app launch | `PlayerController.restoreState → loadCurrent(autoplay:false)` | remote branch always called `StreamResolver.url` | `prepare: false` path | `testRestoreDoesNotResolveAndPlayStartsAtSavedPosition` | Fixed, unverified |
-| 2 | Restored position played from 0 first | `attach` called `player.play()` immediately; seek only on `.readyToPlay` | code order | sound gated on initial seek completion | same | Fixed, unverified |
-| 3 | Old seek completion cleared newer `pendingSeek` | `itemStatusChanged` completion set `pendingSeek = nil` unconditionally | code | `seekGeneration` | `testOldSeekCompletionDoesNotClearNewerSeek` | Fixed, unverified |
-| 4 | `current == nil` left the old load alive | `loadCurrent` nil branch did not clear `loadToken` | code: resolved song could attach after queue cleared | `invalidateLoad()` | `testClearingQueueDuringResolveDropsResult` | Fixed, unverified |
-| 5 | Stale end/failure/status callbacks acted on the new item | observers removed, but already-queued `Task { finishedCurrent() }` ran; status checked only `track.id` (A→A) | code | item identity + generation | `testStaleEndOfItemDoesNotAdvance`, `testRepeatedLoadOfSameSongIgnoresOlderResult` | Fixed, unverified |
-| 6 | `skipFailed()` ran past the end with Repeat All | `index += 1` when `hasNext` was true via wrap | code: index == count → current nil | uses `nextIndex` | `testRepeatAllWrapsWithinQueue` | Fixed, unverified |
-| 7 | LOGIN_REQUIRED always shown as age limit | `StreamResolver.resolve` | code | `classify(_:)` | `testLoginRequiredIsNotAssumedToBeAgeRestriction` | Fixed, unverified |
-| 8 | `isPlaying` mixed intent, preparation and transport | `observePlayer` | code | intent + phase + re-read transport | pause/restore tests | Fixed, unverified |
-| 9 | Cancelled/URLError.cancelled shown as an error alert | `loadCurrent` catch | code | `kind == .cancelled` → silent | `testCancellationIsNotShownAsError` | Fixed, unverified |
-| 10 | Late radio answer could extend a newer queue for the same song | `playRadio` | checked only `videoId` and count | `radioGeneration` | none (needs YTMusic seam) | Fixed, unverified |
+| Metric | Baseline | Candidate | Difference | Sample count | Method |
+|---|---|---|---|---|---|
+| Resolver elapsed | 6.105 s on main | pending | unavailable | 1 baseline | Live test on one known song, wall clock. Block A separately recorded 6.359 s once. These are different runner sessions. |
+| Tap to first progressing time, stalls, inter-track silence, energy | unavailable | unavailable | unavailable | 0 | Instruments and physical output capture required |
 
-Behaviour change to review: pausing during resolving no longer throws the lookup away; the song is attached paused
-so the next Play is fast. Enqueue into an empty queue no longer prepares the song until Play.
+The source wait in Music/StreamResolver.resolve is computed after the player response. If positive, it sleeps the remaining provider interval plus 0.6 s. It occurs before AVPlayerItem creation. Its contribution to the particular five-second complaint has not been measured. No waiting policy or source access controls were removed. Capture cache hit, joined work and cold resolution separately. Measure actual output with known continuous adjacent audio, excluding silence encoded into the source.
 
-## D. Remaining backlog
+## Privacy and data boundaries
 
-- **P0-candidate-1 — EQ tap memory safety** (`Player/Equalizer.swift`: `EqDSP.process`, tap `prepare`).
-  Interleaved path writes `frames * mNumberChannels` floats without checking `mDataByteSize`; Float32 is assumed
-  (`assumingMemoryBound(to: Float.self)`) without checking the ASBD format flags. Not proven to crash; needs
-  verification. Fix: in `prepare`, accept only Float32 (packed, native-endian) and record it; in `process`, bound
-  every loop by `mDataByteSize / (4 * channels)`; unsupported format → bypass and report EQ unavailable.
-  Avoid: lock-free rewrites, coefficient changes. Test: unit test of `process` with short/odd buffers. Device: yes.
-- **P1-1 — Shared mutable DSP** (`EqDSP.shared`, `@unchecked Sendable`, `NSLock` in the render callback).
-  Filter history is shared by every tap, so preparing the next item resets the current one's state. Fix: per-tap
-  `EqDSP` instance stored in the tap `storage` (create in `init`, release in `finalize`); shared settings read via
-  a snapshot. Until then do not prepare taps for a second item in parallel. Device: yes.
-- **P1-2 — EQ attaches after sound starts** (`attach` → `Task.detached { Equalizer.attach }`). The first
-  fraction of a second may play without the user's EQ. Fix: attach the audio mix before `replaceCurrentItem`, or
-  gate `becomeReady` on it; measure first. Device: yes.
-- **P1-3 — Resolver work is not cancellable** (`StreamResolver.resolve`, `Task.sleep` ad wait inside the shared
-  task). Cancelled loads keep the lookup running to the end (correctness is safe via generations). Fix only with
-  subscriber counting in `SingleFlight` (cancel the task when the last waiter leaves); avoid ad-hoc continuations.
-- **P1-4 — `forget(_:)` during a running lookup**: the running result is cached afterwards. Fix: generation per
-  key in the cache. Small.
-- **P1-5 — Network redirects unchecked** (`Net.session` has no delegate; `Downloads` uses `Net.session.data`
-  directly). Fix: one `URLSessionTaskDelegate` on `Net.session` that rejects redirects failing `Net.allowed`
-  (scheme/host) and strips headers cross-origin; route Downloads through `Net`. Tests: allowed host, look-alike
-  host, https→http redirect, cross-origin header strip.
-- **P1-6 — 429 Retry-After ignored**: there is no retry at all, so it is not violated today; if retry is added,
-  parse `Retry-After` in `Net.data` into `HTTPError`.
-- **P2-1 — Link private key storage, Link reconnect cancellation, storage overwrite on failed reads**: not audited
-  in Block A (Block B).
-- **P2-2 — Toolchain**: CI pins Xcode 16.4 (`.github/workflows/ios.yml`). Move separately, after Block A is green.
+| Boundary | Guarantee | Test | Remaining limitation |
+|---|---|---|---|
+| URLSession | Net.response scopes HTTPS hosts by purpose, restricts ports and credentials, uses ephemeral configuration, no credential store, cookie jar or disk URL cache. Redirects rebuild GET with Range only. POST redirects rejected. | TransportPolicyTests | Size checked after receipt. Redirect policy tests are pure function tests. Provider sees IP, searches and requests. |
+| AVFoundation | Only initial resolved media address is checked by Net. | Static call-site review | Internal redirects, nested resources, cookies and caching are outside this delegate. |
+| Link | Direct user-selected peer. Keychain add and readback, device-only after first unlock, no key rotation on read failure. | Injected LinkKey.verify tests | Legacy link.json still holds a key. Check real access groups, locked state, re-sign, restart and identity continuity before considering removal. No automatic migration rollback or deletion of old backups. |
+| Storage | Music and Downloads directories excluded from backup by existing prepare. Caches hold artwork and player scripts. JSON writes use atomic replacement and protection until first authentication. | Storage.read tests and static review | No new exclusion for library metadata, playlists, likes, searches, stats, queue or legacy pairing file. Verify actual flags after replacement and on restore. Stats recording and sync directions are separate controls. Live Activity privacy does not hide system Now Playing. |
+| Diagnostics | Signposts carry static names and elapsed milliseconds only. | Source review | No analytics or upload code added. No assurance about external OS diagnostics. |
 
-## E. Next sequence for Codex
+## Remaining work
 
-1. **Compile and run tests** on macOS (commands in F). Fix compile errors only in the touched files; do not weaken
-   tests. Most likely spots: Swift concurrency diagnostics in `Dependencies` closures and the test helpers.
-2. Device checks (F, device list). 3. Block B: P0-candidate-1, then P1-1/P1-2, P1-5.
-4. Measure the critical path (Play → resolver → ad wait → item ready → seek → first advancing time) with signposts
-   before touching buffering. 5–12 as planned (gapless research, SwiftUI, toolchain bump, Liquid Glass, energy, IPA).
+| Priority | Defect | Location | Dependency | Minimal solution | Acceptance test |
+|---|---|---|---|---|---|
+| P0 before upgrade | Divergent newer iPhone line | project.yml and stores | disposable device and prior builds | port fixes forward without replacing newer schemas | compare library, files, playlists, likes, queue, EQ, searches, settings, history and peer identity before/after |
+| P1 | Legacy key still present | LinkKey, Link | same signing identity and verified Keychain | confirm readback across lock, relaunch and update before retiring old copy | pair once, reconnect after each event, deny access and verify no replacement |
+| P1 | Possible orphan after move | Downloads.fetch | interruption fixture | reconcile metadata and finalized files | interrupt after final move, relaunch, ensure no partial entry |
+| P1 | Render continuity under contention | EqDSP.process | Instruments and device | measure bypass artifacts and seek/format reset | impulses, stereo, AirPods and repeated slider changes, no clicks or history bleed |
+| P1 | No measured gap or startup distribution | PlaybackTrace, PlayerController | controlled media and device | stratified cold, warm, local and downloaded runs | report p50/p95, stalls, waveforms and energy with sample counts |
+| P2 | Transport body already allocated before size check | Net.response | bounded streaming transport | enforce limits while receiving | oversized chunked and truncated responses rejected without excess memory |
+| P2 | Full queue serialization and system artwork decoding | saveState, NowPlaying, LiveActivity | profile large queues | change only measured hot paths | compare CPU, writes and scrolling hitches |
+| P2 | Native layout and system control coverage | RootView, PlayerViews | iOS 17 and 26 phone/iPad | inspect inline, expanded, keyboard, Dynamic Type, VoiceOver and Reduce Motion | single accessory, visible Pause, no clipping |
 
-## F. Reproducibility
+## Build ledger
 
-```sh
-cd ios
-python3 scripts/sync_i18n.py          # verified on Linux
-xcodegen generate --spec project.yml  # not run here
-xcodebuild test -project PrivacyMusic.xcodeproj -scheme PrivacyMusic \
-  -destination "platform=iOS Simulator,name=<an installed iPhone>" CODE_SIGNING_ALLOWED=NO \
-  -only-testing:PrivacyMusicTests/PlayerControllerTests -only-testing:PrivacyMusicTests/SingleFlightTests
-```
-CI (`ios.yml`) runs the full unit tests on pull requests that touch `ios/**`; opening a PR from this branch runs it.
-`YouTubeMusicLiveTests` uses the live network; it is not part of Block A.
-
-Device-only checks: restored song starts at the saved second with no blip from 0; Pause during "buffering" never
-starts sound later; lock screen shows nothing after the queue is emptied; headphones unplug still pauses.
-
-## G. Known risks
-
-- Confirmed internal defects still open: backlog P1-1…P1-5; P0-candidate-1 unverified.
-- External source limits: guest-only access; ad-length wait before the address opens (kept, not bypassed);
-  bot verification and age gates cannot be fixed by the app.
-- Unverified: compilation, all new tests, AVFoundation timing assumptions (`rate` set synchronously by `play()`).
-- Deferred experiments: AVQueuePlayer, crossfade, prefetch beyond next song, buffering policy, Liquid Glass.
-- Risky migrations: Keychain for Link key (non-destructive migration only, device test required).
+- [49133747151](https://github.com/CEOofFameIndustry/Privacy-Music/actions/runs/49133747151) • intermediate 5bc7467, 37/37 offline tests passed, including the original failing restore case. Unsigned 0.3.0 build 31, Xcode 26.6 (17F113), SDK 26.5, XcodeGen 2.49.0. Verified archive integrity, app and widget Info.plist and executable intent symbols, 10 language files, EJS, WAV and SHA-256. Later commits add serial downloads, Keychain staging, policy changes and tests.
