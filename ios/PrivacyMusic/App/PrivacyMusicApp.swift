@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Privacy Music for iPhone and iPad: YouTube Music (home, search, albums, artists, playlists, streaming) as a guest,
 /// plus music files from the device and the phone-backup import. No analytics, no Google SDKs, no accounts,
-/// no local-network access; network requests only to YouTube's own hosts (Music/Net.swift).
+/// optional direct local pairing and purpose-specific network rules (Music/Net.swift).
 @main
 struct PrivacyMusicApp: App {
     @StateObject private var library: LibraryStore
@@ -42,14 +42,14 @@ struct PrivacyMusicApp: App {
     }
 
     private var appContent: some View {
-            RootView()
-                .environmentObject(library)
-                .environmentObject(player)
-                .environmentObject(profiles.library)
-                .environmentObject(downloads)
-                .environmentObject(link)
-                // T() reads the language directly, so rebuilding the tree on change re-translates every screen.
-                .id(language + profiles.active)
+        RootView()
+            .environmentObject(library)
+            .environmentObject(player)
+            .environmentObject(profiles.library)
+            .environmentObject(downloads)
+            .environmentObject(link)
+            // T() reads the language directly, so rebuilding the tree on change re-translates every screen.
+            .id(language + profiles.active)
         .onChange(of: scenePhase) { _, phase in
             if UIDevice.current.userInterfaceIdiom == .phone {
                 PhoneResources.shared.update(background: phase == .background)
