@@ -142,8 +142,8 @@ private struct PlaybackFailureAlert: ViewModifier {
                 Button(T("Інша версія")) { alternative = failure.track }
                 Button("YouTube") { openURL(url) }
             }
-            if !failure.needsLogin { Button(T("Спробувати ще раз")) { if player.failure?.id == failure.id { player.resume() } } }
-            Button(T("Пропустити")) { if player.failure?.id == failure.id { player.skipFailed() } }
+            if !failure.needsLogin { Button(T("Спробувати ще раз")) { if player.loadGeneration == failure.id { player.resume() } } }
+            Button(T("Пропустити")) { if player.loadGeneration == failure.id { player.skipFailed() } }
             Button(T("Закрити"), role: .cancel) {}
         } message: { failure in
             Text(verbatim: failure.track.displayTitle + "\n" + (failure.needsLogin ?

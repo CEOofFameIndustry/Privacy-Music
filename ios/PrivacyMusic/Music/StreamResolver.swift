@@ -70,7 +70,7 @@ actor StreamResolver {
     func stream(for videoId: String) async throws -> Resolved {
         guard !PhonePolicy.offline else { throw URLError(.notConnectedToInternet) }
         let quality = UserDefaults.standard.string(forKey: "phone.quality") ?? "auto"
-        let key = YTMusic.region + ":" + quality + ":" + videoId
+        let key = YTMusic.language + ":" + YTMusic.region + ":" + quality + ":" + videoId
         try Task.checkCancellation()
         if let hit = cache[key], hit.expires > Date().addingTimeInterval(120) { return hit }
         let joined = running[key] != nil

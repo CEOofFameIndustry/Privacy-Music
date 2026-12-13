@@ -4,7 +4,14 @@ import Foundation
 /// Imported audio lives in Application Support/Music (the app's storage, never purged by the system), separate from
 /// Caches. Audio is excluded from iCloud device backups: it can be large and the user still has the originals.
 enum Storage {
-    static let root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    static let root: URL = {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            return FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        }
+        #endif
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    }()
     static let music = root.appendingPathComponent("Music", isDirectory: true)
     static let covers = root.appendingPathComponent("Covers", isDirectory: true)
     static let restored = root.appendingPathComponent("Restored", isDirectory: true)
