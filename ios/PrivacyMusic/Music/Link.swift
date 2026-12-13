@@ -32,6 +32,9 @@ final class Link: ObservableObject {
     private var session: Session?
     private var pairDecision: CheckedContinuation<Bool, Never>?
     private var lastSentVersion = -1
+    private var attempt: Task<Void, Never>?
+    private var reconnect: Task<Void, Never>?
+    private var pendingSession: Session?
     private var timers: [Task<Void, Never>] = []
 
     init() {
@@ -64,7 +67,8 @@ final class Link: ObservableObject {
         guard !host.isEmpty else { return }
         disconnect()
         status = .connecting
-        Task { await run(host: host, expect: nil) }
+        reconnect?.cancel()
+        attempt = Task { await run(host: host, expect: nil) }
     }
 
     func confirmPairing(_ ok: Bool) { pairDecision?.resume(returning: ok); pairDecision = nil }
@@ -72,10 +76,19 @@ final class Link: ObservableObject {
     func connect() {
         guard enabled, let peer = peers.first, session == nil, status != .connecting else { return }
         status = .connecting
-        Task { await run(host: peer.host, expect: peer) }
+        reconnect?.cancel()
+        attempt = Task { await run(host: peer.host, expect: peer) }
     }
 
     func disconnect() {
+        reconnect?.cancel()
+        reconnect = nil
+        attempt?.cancel()
+        attempt = nil
+        pendingSession?.close()
+        pendingSession = nil
+        remoteSong = nil
+        remotePlaying = false
         session?.close(); session = nil
         for t in timers { t.cancel() }
         timers = []
@@ -115,14 +128,22 @@ final class Link: ObservableObject {
         do {
             let s = try await Session.connect(host: host, myID: ident.id, myName: Self.deviceName, key: privateKey,
                                               expect: expect.flatMap { Data(base64Encoded: $0.spk) })
+            guard !Task.isCancelled else { s.close(); return }
+            pendingSession = s
+            defer {
+                if pendingSession === s { pendingSession = nil; s.close() }
+            }
             if let code = s.code {
                 status = .pairing(code: code)
                 let mine = await withCheckedContinuation { pairDecision = $0 }
+                try Task.checkCancellation()
                 try await s.sendNow(["t": "pair", "ok": mine])
+                try Task.checkCancellation()
                 guard mine else { s.close(); status = .failed(T("Під'єднання скасовано")); return }
                 var theirs: Bool?
                 while theirs == nil {
                     let m = try await s.receive()
+                    try Task.checkCancellation()
                     if m.s("t") == "pair" { theirs = (m["ok"] as? Bool) ?? false }
                 }
                 guard theirs == true else { s.close(); status = .failed(T("Комп'ютер не підтвердив під'єднання")); return }
@@ -131,6 +152,7 @@ final class Link: ObservableObject {
             } else if var p = peers.first, p.host != host {
                 p.host = host; peers = [p]; saveIdent()
             }
+            pendingSession = nil
             session = s
             status = .connected
             s.send(["t": "info", "name": Self.deviceName])
@@ -138,12 +160,12 @@ final class Link: ObservableObject {
             s.send(SyncDirsIOS.message())
             if syncOn { syncNow() }
             timers = [
-                Task { [weak self] in while !Task.isCancelled { try? await Task.sleep(nanoseconds: 15_000_000_000); self?.session?.send(["t": "ping"]) } },
+                Task { [weak self] in while !Task.isCancelled { try? await Task.sleep(nanoseconds: 15_000_000_000); if !Task.isCancelled { self?.session?.send(["t": "ping"]) } } },
                 Task { [weak self] in
                     var last = ""
                     while !Task.isCancelled {
                         try? await Task.sleep(nanoseconds: 2_000_000_000)
-                        guard let self, let s = self.session else { continue }
+                        guard !Task.isCancelled, let self, let s = self.session else { continue }
                         let msg = self.stateMessage()
                         let key = "\(msg["song"].map { "\($0)" } ?? "")|\(msg["playing"] ?? "")|\(msg["idx"] ?? "")"
                         if key != last { last = key; s.send(msg) }
@@ -151,8 +173,13 @@ final class Link: ObservableObject {
                     }
                 },
             ]
-            while true { handle(try await s.receive()) }
+            while !Task.isCancelled {
+                let message = try await s.receive()
+                guard !Task.isCancelled, session === s else { return }
+                handle(message)
+            }
         } catch {
+            guard !Task.isCancelled else { return }
             session?.close(); session = nil
             for t in timers { t.cancel() }
             timers = []
@@ -160,7 +187,11 @@ final class Link: ObservableObject {
                 status = .failed(T("Не вдалося з'єднатися: {0}", error.localizedDescription))
                 // Try again later while the link is on (the computer may be asleep or on another network).
                 if expect != nil, enabled {
-                    Task { [weak self] in try? await Task.sleep(nanoseconds: 20_000_000_000); self?.connect() }
+                    reconnect = Task { [weak self] in
+                        do { try await Task.sleep(for: .seconds(20)) } catch { return }
+                        guard !Task.isCancelled else { return }
+                        self?.connect()
+                    }
                 }
             }
         }
