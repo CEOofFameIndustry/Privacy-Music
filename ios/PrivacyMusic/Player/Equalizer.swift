@@ -111,10 +111,16 @@ final class Equalizer: ObservableObject {
                 }
                 EqDSP.context(tap).process(UnsafeMutableAudioBufferListPointer(buffers), frames: Int(framesOut.pointee))
             })
+        #if compiler(>=6.2)
+        var tapOut: MTAudioProcessingTap?
+        guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tapOut) == noErr else { return nil }
+        return tapOut
+        #else
         var tapOut: Unmanaged<MTAudioProcessingTap>?
         guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tapOut) == noErr,
               let tap = tapOut?.takeRetainedValue() else { return nil }
         return tap
+        #endif
     }
 }
 
