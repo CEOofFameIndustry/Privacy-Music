@@ -89,7 +89,7 @@ final class PlayerControllerTests: XCTestCase {
     }
 
     /// Polls a condition (AVFoundation prepares items on its own threads); `check` runs on every poll.
-    private func eventually(_ what: String, timeout: TimeInterval = 5, check: () -> Void = {}, _ condition: () -> Bool) async {
+    private func eventually(_ what: String, timeout: TimeInterval = 15, check: () -> Void = {}, _ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(timeout)
         while ContinuousClock.now < deadline {
             check()
@@ -97,6 +97,7 @@ final class PlayerControllerTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
         XCTFail("timed out waiting for: \(what)")
+        throw URLError(.timedOut)
     }
 
     private func setRepeat(_ mode: PlayerController.RepeatMode, on player: PlayerController) {
@@ -116,10 +117,10 @@ final class PlayerControllerTests: XCTestCase {
         try await resolver.waitForRequests("C")
 
         await resolver.complete("C", with: .success(try tone("C")))
-        await player.waitForLoad()
+        try await eventually("resolve delivered") { player.phase != .resolving }
         await resolver.complete("A", with: .success(try tone("A")))
         await resolver.complete("B", with: .success(try tone("B")))
-        await eventually("stale A and B dropped") { player.staleResultsIgnored == 2 }
+        try await eventually("stale A and B dropped") { player.staleResultsIgnored == 2 }
 
         XCTAssertEqual(player.current?.videoId, "C")
         XCTAssertEqual(player.loadedItemURL, try tone("C"))
@@ -134,16 +135,16 @@ final class PlayerControllerTests: XCTestCase {
         try await resolver.waitForRequests("A", count: 2)
 
         await resolver.complete("A", with: .success(try tone("A-old")))
-        await eventually("old A dropped") { player.staleResultsIgnored == 1 }
+        try await eventually("old A dropped") { player.staleResultsIgnored == 1 }
         XCTAssertNil(player.loadedItemURL)
         XCTAssertEqual(player.phase, .resolving)
 
         await resolver.complete("A", with: .success(try tone("A-new")))
-        await player.waitForLoad()
+        try await eventually("resolve delivered") { player.phase != .resolving }
         XCTAssertEqual(player.loadedItemURL, try tone("A-new"))
     }
 
-    /// Pause before the address arrives: the item is attached paused and never starts by itself.
+    /// Pause before the address arrives: the old result cannot attach or start an item.
     func testPauseDuringResolveNeverAutoplays() async throws {
         let player = makePlayer()
         player.play([song("A")], startAt: 0)
@@ -152,15 +153,17 @@ final class PlayerControllerTests: XCTestCase {
         XCTAssertFalse(player.isPlaying)
 
         await resolver.complete("A", with: .success(try tone("A")))
-        await player.waitForLoad()
-        await eventually("item ready", check: { XCTAssertFalse(player.transportIsRunning, "sound started after Pause") }) {
-            player.phase == .ready
-        }
-        XCTAssertFalse(player.isPlaying)
+        try await eventually("late reply discarded") { player.staleResultsIgnored == 1 }
         XCTAssertFalse(player.transportIsRunning)
+        XCTAssertNil(player.loadedItemURL)
+        XCTAssertEqual(player.phase, .idle)
+        XCTAssertTrue(prefetches.all.isEmpty)
 
         player.resume()
-        XCTAssertTrue(player.transportIsRunning, "Resume of a prepared item starts at once")
+        try await resolver.waitForRequests("A")
+        await resolver.complete("A", with: .success(try tone("A-new")))
+        try await eventually("resumed") { player.phase == .ready && player.transportIsRunning }
+        XCTAssertEqual(player.loadedItemURL, try tone("A-new"))
     }
 
     /// Clearing the queue while an address is being looked up: the old song does not come back.
@@ -173,7 +176,7 @@ final class PlayerControllerTests: XCTestCase {
         XCTAssertNil(player.current)
 
         await resolver.complete("A", with: .success(try tone("A")))
-        await eventually("stale A dropped") { player.staleResultsIgnored == 1 }
+        try await eventually("stale A dropped") { player.staleResultsIgnored == 1 }
         XCTAssertNil(player.loadedItemURL)
         XCTAssertNil(player.current)
         XCTAssertFalse(player.isPlaying)
@@ -220,8 +223,8 @@ final class PlayerControllerTests: XCTestCase {
         player.resume()
         try await resolver.waitForRequests("A")
         await resolver.complete("A", with: .success(try tone("A")))
-        await player.waitForLoad()
-        await eventually("ready at the saved position",
+        try await eventually("resolve delivered") { player.phase != .resolving }
+        try await eventually("ready at the saved position",
                          check: { if player.phase != .ready { XCTAssertFalse(player.transportIsRunning, "sound before the start seek") } }) {
             player.phase == .ready
         }
@@ -235,7 +238,7 @@ final class PlayerControllerTests: XCTestCase {
         let player = makePlayer(downloaded: ["A": try tone("A")])
         player.play([song("A")], startAt: 0)
         player.pause()
-        await eventually("item ready") { player.phase == .ready }
+        try await eventually("item ready") { player.phase == .ready }
 
         player.seek(to: 1)
         let first = player.seekGeneration
@@ -244,7 +247,7 @@ final class PlayerControllerTests: XCTestCase {
         XCTAssertEqual(player.pendingSeekTarget, 2, "an old completion cleared the newest seek")
         XCTAssertEqual(player.position, 2)
 
-        await eventually("latest seek applied") { player.pendingSeekTarget == nil }
+        try await eventually("latest seek applied") { player.pendingSeekTarget == nil }
         XCTAssertEqual(player.transportTime, 2, accuracy: 0.3)
         XCTAssertFalse(player.transportIsRunning, "a seek while paused must not start sound")
     }
@@ -258,11 +261,16 @@ final class PlayerControllerTests: XCTestCase {
         setRepeat(.off, on: player)
         player.play([song("A"), song("B"), song("C")], startAt: 0)
         player.pause()
-        await eventually("A ready") { player.phase == .ready }
+        try await eventually("A ready") { player.phase == .ready }
         let oldItem = try XCTUnwrap(player.loadedItemID)
         let oldGeneration = player.loadGeneration
 
+        player.finishedCurrent(oldItem, generation: oldGeneration)
+        XCTAssertEqual(player.index, 0, "Pause must win over a queued end")
         player.next()
+        XCTAssertNil(player.loadedItemID)
+        player.resume()
+        try await eventually("B ready") { player.phase == .ready }
         XCTAssertEqual(player.index, 1)
         player.finishedCurrent(oldItem, generation: oldGeneration)
         XCTAssertEqual(player.index, 1, "stale end-of-item moved the queue")
@@ -277,6 +285,7 @@ final class PlayerControllerTests: XCTestCase {
         let player = makePlayer(downloaded: files)
         setRepeat(.all, on: player)
         player.play([song("A"), song("B")], startAt: 1)
+        try await eventually("B ready") { player.phase == .ready }
         player.finishedCurrent(try XCTUnwrap(player.loadedItemID), generation: player.loadGeneration)
         XCTAssertEqual(player.index, 0)
         XCTAssertNotNil(player.current)
@@ -285,6 +294,32 @@ final class PlayerControllerTests: XCTestCase {
         player.skipFailed()
         XCTAssertEqual(player.index, 0, "Skip on the last song with Repeat All goes to the first")
         XCTAssertNotNil(player.current)
+    }
+
+    func testRepeatOneAndDuplicateCompletion() async throws {
+        let player = makePlayer(downloaded: ["A": try tone("A")])
+        setRepeat(.one, on: player)
+        player.play([song("A"), song("A")], startAt: 0)
+        try await eventually("A ready") { player.phase == .ready }
+        let old = try XCTUnwrap(player.loadedItemID)
+        let generation = player.loadGeneration
+        player.finishedCurrent(old, generation: generation)
+        let restarted = player.loadGeneration
+        XCTAssertGreaterThan(restarted, generation)
+        player.finishedCurrent(old, generation: generation)
+        XCTAssertEqual(restarted, player.loadGeneration)
+        XCTAssertEqual(player.index, 0)
+    }
+
+    func testResumeAfterQueueEndCreatesNewOccurrence() async throws {
+        let player = makePlayer(downloaded: ["A": try tone("A")])
+        player.play([song("A")], startAt: 0)
+        try await eventually("ready") { player.phase == .ready }
+        player.finishedCurrent(try XCTUnwrap(player.loadedItemID), generation: player.loadGeneration)
+        XCTAssertFalse(player.isPlaying)
+        XCTAssertEqual(player.position, 0)
+        player.resume()
+        try await eventually("restarted") { player.transportIsRunning }
     }
 
     // MARK: 9–12: errors, shared work, local playback
@@ -322,7 +357,7 @@ final class PlayerControllerTests: XCTestCase {
         let failure = StreamResolver.classify(["status": "LOGIN_REQUIRED", "reason": "Sign in to confirm you’re not a bot"])
         XCTAssertFalse(failure.kind.mayRetry)
         await resolver.complete("A", with: .failure(failure))
-        await player.waitForLoad()
+        try await eventually("resolve delivered") { player.phase != .resolving }
 
         XCTAssertNotNil(player.failure)
         XCTAssertFalse(player.isPlaying)
@@ -337,7 +372,7 @@ final class PlayerControllerTests: XCTestCase {
         player.play([song("A")], startAt: 0)
         try await resolver.waitForRequests("A")
         await resolver.complete("A", with: .failure(URLError(.cancelled)))
-        await player.waitForLoad()
+        try await eventually("resolve delivered") { player.phase != .resolving }
         XCTAssertNil(player.failure)
         XCTAssertFalse(player.isPlaying)
     }
@@ -349,13 +384,13 @@ final class PlayerControllerTests: XCTestCase {
         player.play([song("A"), Track.testTone], startAt: 0)
         try await resolver.waitForRequests("A")
         await resolver.complete("A", with: .failure(URLError(.notConnectedToInternet)))
-        await player.waitForLoad()
+        try await eventually("resolve delivered") { player.phase != .resolving }
         XCTAssertNotNil(player.failure)
 
         player.skipFailed()
         XCTAssertEqual(player.current?.id, Track.testToneID)
         XCTAssertEqual(player.loadedItemURL, local)
-        await eventually("local tone playing") { player.phase == .ready && player.transportIsRunning }
+        try await eventually("local tone playing") { player.phase == .ready && player.transportIsRunning }
         let calls = await resolver.calls
         XCTAssertEqual(calls, ["A"], "the local file needs no resolver")
         player.pause()

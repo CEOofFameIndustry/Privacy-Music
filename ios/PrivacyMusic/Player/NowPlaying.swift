@@ -36,7 +36,7 @@ final class NowPlaying {
     }
 
     private func artwork(for track: Track) -> MPMediaItemArtwork? {
-        if let cached = artwork, cached.trackID == track.id { return cached.image }
+        if let cached = artwork, cached.trackID == track.id, let image = cached.image { return image }
         var image: MPMediaItemArtwork?
         if let url = track.coverURL, let cover = UIImage(contentsOfFile: url.path) {
             image = Self.makeArtwork(cover)

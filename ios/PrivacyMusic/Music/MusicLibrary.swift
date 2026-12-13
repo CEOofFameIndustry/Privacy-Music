@@ -133,16 +133,16 @@ final class MusicLibrary: ObservableObject {
     // MARK: history and statistics (Spotify's rules: a play counts after 30 s)
 
     /// Starts a listening record; returns its index for updates.
-    func startPlay(_ song: Song) -> Int? {
+    func startPlay(_ song: Song) -> PlayRecord? {
         guard statsOn else { return nil }
         songs[song.id] = song
         plays.append(PlayRecord(song: song.id, at: Self.now(), ms: 0))
         if plays.count > 20_000 { plays.removeFirst(plays.count - 20_000) }
-        return plays.count - 1
+        return plays.last
     }
 
-    func updatePlay(_ index: Int, ms: Int64, final: Bool) {
-        guard plays.indices.contains(index) else { return }
+    func updatePlay(_ record: PlayRecord, ms: Int64, final: Bool) {
+        guard statsOn, let index = plays.lastIndex(where: { $0.at == record.at && $0.song == record.song }) else { return }
         plays[index].ms = ms
         if final { save() }
     }

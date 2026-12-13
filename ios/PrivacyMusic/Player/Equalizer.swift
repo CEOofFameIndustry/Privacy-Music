@@ -8,8 +8,8 @@ import MediaToolbox
 @MainActor
 final class Equalizer: ObservableObject {
     static let shared = Equalizer()
-    static let freqs: [Float] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
-    static let flat = [Float](repeating: 0, count: 10)
+    nonisolated static let freqs: [Float] = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+    nonisolated static let flat = [Float](repeating: 0, count: 10)
     /// Built-in presets; names are Ukrainian source strings shown through T(). Same values as the other apps.
     static let presets: [(String, [Float])] = [
         ("Рівно", flat),
@@ -48,11 +48,20 @@ final class Equalizer: ObservableObject {
         MusicLibrary.shared.touch()
     }
 
-    func forSong(_ id: String?) { songID = id; apply() }
+    private weak var currentDSP: EqDSP?
+    var needsPreparation: Bool { effectiveGains != nil }
+    func forSong(_ id: String?) {
+        currentDSP = nil
+        songID = id
+    }
+
+    private var effectiveGains: [Float]? {
+        let g = songID.flatMap { state.songs[$0] } ?? (state.on ? state.gains : nil)
+        return g.flatMap { $0.count == 10 && $0.contains { abs($0) > 0.05 } ? $0 : nil }
+    }
 
     private func apply() {
-        let g = songID.flatMap { state.songs[$0] } ?? (state.on ? state.gains : nil)
-        EqDSP.shared.set(g.flatMap { $0.contains { abs($0) > 0.05 } ? $0 : nil })
+        currentDSP?.set(effectiveGains)
     }
 
     func setOn(_ on: Bool) { update { $0.on = on } }
@@ -73,37 +82,51 @@ final class Equalizer: ObservableObject {
     // MARK: the audio tap
 
     /// An audio mix that runs the equalizer on this item's sound.
-    nonisolated static func attach(to item: AVPlayerItem) async {
-        guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first else { return }
-        var callbacks = MTAudioProcessingTapCallbacks(
-            version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: nil,
-            init: { _, _, storage in storage.pointee = nil },
-            finalize: { _ in },
-            prepare: { _, _, format in EqDSP.shared.prepare(rate: format.pointee.mSampleRate, channels: Int(format.pointee.mChannelsPerFrame),
-                                                               interleaved: format.pointee.mFormatFlags & kAudioFormatFlagIsNonInterleaved == 0) },
-            unprepare: { _ in },
-            process: { tap, frames, _, buffers, framesOut, flagsOut in
-                guard MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flagsOut, nil, framesOut) == noErr else { return }
-                EqDSP.shared.process(UnsafeMutableAudioBufferListPointer(buffers), frames: Int(framesOut.pointee))
-            })
-        var tapOut: Unmanaged<MTAudioProcessingTap>?
-        guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tapOut) == noErr,
-              let tap = tapOut?.takeRetainedValue() else { return }
+    func attach(to item: AVPlayerItem) async {
+        guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first,
+              !Task.isCancelled else { return }
+        guard let tap = Self.makeTap() else { return }
         let params = AVMutableAudioMixInputParameters(track: track)
         params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
         mix.inputParameters = [params]
-        await MainActor.run { item.audioMix = mix }
+        currentDSP = EqDSP.context(tap)
+        apply()
+        item.audioMix = mix
+    }
+
+    private nonisolated static func makeTap() -> MTAudioProcessingTap? {
+        // Each tap owns exactly one retain from init until finalize. No shared filter history.
+        var callbacks = MTAudioProcessingTapCallbacks(
+            version: kMTAudioProcessingTapCallbacksVersion_0, clientInfo: nil,
+            init: { _, _, storage in storage.pointee = Unmanaged.passRetained(EqDSP()).toOpaque() },
+            finalize: { tap in Unmanaged<EqDSP>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).release() },
+            prepare: { tap, _, format in EqDSP.context(tap).prepare(format.pointee) },
+            unprepare: { tap in EqDSP.context(tap).unprepare() },
+            process: { tap, frames, _, buffers, framesOut, flagsOut in
+                guard MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flagsOut, nil, framesOut) == noErr,
+                      framesOut.pointee > 0, framesOut.pointee <= frames else {
+                    framesOut.pointee = 0
+                    return
+                }
+                EqDSP.context(tap).process(UnsafeMutableAudioBufferListPointer(buffers), frames: Int(framesOut.pointee))
+            })
+        var tapOut: Unmanaged<MTAudioProcessingTap>?
+        guard MTAudioProcessingTapCreate(kCFAllocatorDefault, &callbacks, kMTAudioProcessingTapCreationFlag_PostEffects, &tapOut) == noErr,
+              let tap = tapOut?.takeRetainedValue() else { return nil }
+        return tap
     }
 }
 
-/// The filters themselves (RBJ peaking, Q 1.1, headroom so boosts never clip), used from the audio thread.
-final class EqDSP: @unchecked Sendable {
-    static let shared = EqDSP()
+/// The filters themselves (RBJ peaking, Q 1.1, peak-band headroom), used from the audio thread.
+final class EqDSP {
+    static func context(_ tap: MTAudioProcessingTap) -> EqDSP {
+        Unmanaged<EqDSP>.fromOpaque(MTAudioProcessingTapGetStorage(tap)).takeUnretainedValue()
+    }
     private let lock = NSLock()
     private var gains: [Float]?
     private var rate = 44100.0
-    private var channels = 2
+    private var channels = 0
     private var interleaved = false
     // Flat arrays: 5 coefficients per band; 2 state values per band per channel (up to 8 channels).
     private var coef = [Double](repeating: 0, count: 50)
@@ -113,16 +136,37 @@ final class EqDSP: @unchecked Sendable {
 
     func set(_ g: [Float]?) { lock.lock(); gains = g; recompute(); lock.unlock() }
 
-    func prepare(rate: Double, channels: Int, interleaved: Bool) {
+    func unprepare() {
         lock.lock()
-        self.rate = rate > 0 ? rate : 44100; self.channels = max(1, min(channels, 8)); self.interleaved = interleaved
-        for i in z.indices { z[i] = 0 }
-        recompute()
+        channels = 0
         lock.unlock()
     }
 
+    func prepare(_ format: AudioStreamBasicDescription) {
+        lock.lock()
+        defer { lock.unlock() }
+        channels = 0
+        let flags = format.mFormatFlags
+        let count = Int(format.mChannelsPerFrame)
+        let planar = flags & kAudioFormatFlagIsNonInterleaved != 0
+        guard format.mFormatID == kAudioFormatLinearPCM,
+              flags & kAudioFormatFlagIsFloat != 0, flags & kAudioFormatFlagIsBigEndian == 0,
+              format.mBitsPerChannel == 32, (1...8).contains(count),
+              Int(format.mBytesPerFrame) == (planar ? 1 : count) * MemoryLayout<Float>.stride,
+              format.mSampleRate.isFinite, format.mSampleRate > 0 else { return }
+        rate = format.mSampleRate
+        channels = count
+        interleaved = !planar
+        for i in z.indices { z[i] = 0 }
+        recompute()
+    }
+
     private func recompute() {
-        guard let g = gains, g.count == 10 else { on = false; return }
+        guard let g = gains, g.count == 10, g.allSatisfy(\.isFinite) else {
+            on = false
+            for i in z.indices { z[i] = 0 }
+            return
+        }
         for i in 0..<10 {
             let a = pow(10.0, Double(max(-12, min(12, g[i]))) / 40)
             let w0 = 2 * Double.pi * min(Double(Equalizer.freqs[i]) / rate, 0.49)
@@ -148,18 +192,25 @@ final class EqDSP: @unchecked Sendable {
     }
 
     func process(_ list: UnsafeMutableAudioBufferListPointer, frames: Int) {
-        lock.lock(); defer { lock.unlock() }
-        guard on else { return }
-        if interleaved, let buf = list.first, let data = buf.mData {
-            let p = data.assumingMemoryBound(to: Float.self)
-            let ch = Int(buf.mNumberChannels)
-            for f in 0..<frames { for c in 0..<min(ch, 8) { p[f * ch + c] = Float(run(Double(p[f * ch + c]), c)) } }
-        } else {
-            for (c, buf) in list.enumerated() where c < 8 {
-                guard let data = buf.mData else { continue }
-                let p = data.assumingMemoryBound(to: Float.self)
-                let n = min(frames, Int(buf.mDataByteSize) / MemoryLayout<Float>.size)
-                for i in 0..<n { p[i] = Float(run(Double(p[i]), c)) }
+        // Never block the render callback behind a slider update. Bypass this entire block on contention.
+        guard lock.try() else { return }
+        defer { lock.unlock() }
+        guard on, channels > 0, frames > 0, list.count == (interleaved ? 1 : channels) else { return }
+        let stride = interleaved ? channels : 1
+        // Validate every plane before touching any sample. Divide first to avoid overflow.
+        for buffer in list {
+            guard Int(buffer.mNumberChannels) == stride, let data = buffer.mData,
+                  Int(bitPattern: data) % MemoryLayout<Float>.alignment == 0,
+                  frames <= Int(buffer.mDataByteSize) / MemoryLayout<Float>.stride / stride else { return }
+        }
+        for (plane, buffer) in list.enumerated() {
+            guard let data = buffer.mData else { return }
+            let samples = data.assumingMemoryBound(to: Float.self)
+            for frame in 0..<frames {
+                for channel in 0..<stride {
+                    let index = frame * stride + channel
+                    samples[index] = Float(run(Double(samples[index]), plane + channel))
+                }
             }
         }
     }

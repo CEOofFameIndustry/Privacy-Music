@@ -33,8 +33,8 @@ struct RootView: View {
                 showNowPlaying = true
             }
         }
-        .alert(T("Не вдалося відтворити"), isPresented: failureShown, presenting: player.failure) { _ in
-            Button(T("Пропустити")) { player.skipFailed() }
+        .alert(T("Не вдалося відтворити"), isPresented: failureShown, presenting: player.failure) { shown in
+            Button(T("Пропустити")) { if player.failure?.id == shown.id { player.skipFailed() } }
             Button(T("Закрити"), role: .cancel) {}
         } message: { failure in
             Text(verbatim: failure.track.displayTitle + "\n" + failure.message)
