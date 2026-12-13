@@ -1,10 +1,14 @@
-# Privacy Music for iPhone and iPad (0.5.0)
+# Privacy Music for iPhone and iPad (0.6.0)
 
-The iOS/iPadOS app. Stage 2 brings **YouTube Music** to the iPhone: home, search, albums, artists, playlists and
-streaming, as a guest (no account, no cookies). It also plays music files you add, shows the playing song on the
-lock screen, in Control Center and in the Dynamic Island, and imports the encrypted backup from the Android app.
-Same privacy rules as the other apps: no Google SDKs, no analytics, no accounts. Network requests go only to
-YouTube's own hosts (`Music/Net.swift` is the allowlist); the app never asks for local-network access.
+## iPhone update 0.6.0
+
+- Native playback uses AVPlayer with local files or the existing guest stream resolver. Guest availability, startup time and account checks depend on YouTube. Settings → Sound also offers a visible [YouTube IFrame Player](https://developers.google.com/youtube/iframe_api_reference) for online songs. This mode needs the player window open. The WebKit view uses a nonpersistent data store and makes its own requests to YouTube outside the native network client. If YouTube requires verification, open the original video there.
+- Low Power Mode, the manual energy setting and elevated thermal state suspend automatic preloading, transition analysis and decorative effects. Clock updates stay local to playback controls. The equalizer attaches an audio tap only for an active non-flat curve. System artwork is center-cropped to a square up to 1080 pixels per side. The mini player uses a smaller copy.
+- Smart transitions are optional and limited to compatible local audio with a quiet ending. They respect album order, AirPlay and energy limits. The analysis uses rhythmic peaks and amplitude, with no vocal separation or time stretching.
+- Home, queue, Favorites, album and artist pages adapt to text size. Personalize the theme, glass, region and profile. Lyrics can use imported LRC timestamps. Listening cards include the last day and three days. Musical age is a game based on available release years.
+- Private mode limits playback to on-device media and suspends new searches, listening records and queue saves. Existing files, downloads and explicit library edits remain. Optional trip audio lives in evictable storage. Collection backups cover likes and playlists. Keep copies of the music files and photos separately.
+
+For device QA, compare the same playlist, network, screen brightness and playback route on both builds. Record time to first audible sound, thermal state, battery use and scrolling hitches during playback and with the screen locked. Check the artwork in Control Center, the lock screen and AirPlay. Simulator results alone cannot establish physical energy consumption or frame rate.
 
 New on iPhone in 0.5.0
 

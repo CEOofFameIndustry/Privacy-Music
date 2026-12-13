@@ -101,7 +101,7 @@ struct PlaylistArtPicker: View {
                                 Label(phoneText("Колаж", "Collage"), systemImage: "square.grid.2x2")
                                 Spacer()
                                 ForEach(songs.prefix(4), id: \.thumbnail) { song in
-                                    RemoteImage(url: YTParser.resize(song.thumbnail, 544)).frame(width: 30, height: 30)
+                                    RemoteImage(url: YTParser.resize(song.thumbnail, 120), thumbnail: true).frame(width: 30, height: 30)
                                 }
                             }
                         }
@@ -116,7 +116,7 @@ struct PlaylistArtPicker: View {
                         ForEach(songs, id: \.thumbnail) { song in
                             Button { choose([song]) } label: {
                                 HStack {
-                                    RemoteImage(url: YTParser.resize(song.thumbnail, 544)).frame(width: 56, height: 56)
+                                    RemoteImage(url: YTParser.resize(song.thumbnail, 180), thumbnail: true).frame(width: 56, height: 56)
                                     VStack(alignment: .leading) {
                                         Text(song.title)
                                         Text(song.artistText).font(.caption).foregroundStyle(.secondary)

@@ -169,6 +169,8 @@ struct PlaybackOptions: View {
                     .onChange(of: preheat) { _, enabled in if !enabled { player.clearPreloading() } }
                     .disabled(official || eco)
                 Toggle("Енергозбереження", isOn: $eco)
+                Text("Коли iPhone починає нагріватися або економить заряд, застосунок автоматично вимикає підготовку пісень і спрощує ефекти.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
             Section {
                 Toggle(T("Скорочувати тишу в кінці файлів"), isOn: $trimTail)

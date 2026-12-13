@@ -189,7 +189,7 @@ struct PhonePlayerInfo: View {
                 VStack(alignment: .leading, spacing: 12) {
                     field(T("Виконавець"), artist)
                     if let album = track.album ?? credits?.album?.name { field(T("Альбом"), album) }
-                    if let albumYear { field(phoneText("Рік виходу альбому", "Album release year"), albumYear) }
+                    if let albumYear = albumYear ?? track.year.map({ String($0) }) { field(phoneText("Рік виходу альбому", "Album release year"), albumYear) }
                     if let id = track.videoId {
                         if music.statsOn && !music.statsUnavailable {
                             let duration = (track.duration ?? player.duration) * 1000
@@ -218,7 +218,7 @@ struct PhonePlayerInfo: View {
                 guard !Task.isCancelled else { return }
                 credits = matches?.first
             }
-            if let albumID = track.albumID ?? credits?.album?.id,
+            if track.year == nil, let albumID = track.albumID ?? credits?.album?.id,
                let album = try? await YTMusic.shared.browse(albumID), !Task.isCancelled,
                let header = album.header {
                 albumYear = PhoneTrackDetails.year(in: header.subtitle)

@@ -362,7 +362,7 @@ struct PhonePower: ViewModifier {
 
     private func update() {
         limited = PhonePolicy.energySaving
-        if limited { player.clearPreloading() }
+        player.powerChanged()
     }
 
     func body(content: Content) -> some View {

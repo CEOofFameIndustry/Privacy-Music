@@ -36,9 +36,10 @@ struct ProfilesView: View {
     }
 
     private var profileHeader: some View {
-        VStack(spacing: 12) {
+        let portrait = avatar(store.active, size: 108)
+        return VStack(spacing: 12) {
             PhotosPicker(selection: $photo, matching: .images) {
-                avatar(store.active, size: 108)
+                portrait
                     .overlay(alignment: .bottomTrailing) {
                         Image(systemName: "camera.fill").padding(9).background(.regularMaterial, in: Circle())
                     }

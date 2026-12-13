@@ -3,8 +3,8 @@ import Foundation
 import MediaToolbox
 
 /// The 10-band equalizer — the same bands, presets and rules as on the phone and the computer: one setting for all
-/// songs, its own setting for single songs, and presets of one's own. It runs inside the player (an audio tap on
-/// every song), so changes are heard at once, for streamed and downloaded songs and files alike.
+/// songs, its own setting for single songs, and presets of one's own. It runs inside the player (an audio tap only
+/// for non-flat curves), so changes are heard at once, for streamed and downloaded songs and files alike.
 @MainActor
 final class Equalizer: ObservableObject {
     static let shared = Equalizer()
@@ -50,9 +50,31 @@ final class Equalizer: ObservableObject {
 
     func forSong(_ id: String?) { songID = id; apply() }
 
+    private weak var boundItem: AVPlayerItem?
+    private var install: Task<Void, Never>?
+
+    func bind(_ item: AVPlayerItem) {
+        install?.cancel()
+        install = nil
+        boundItem = item
+        apply()
+    }
+
     private func apply() {
         let g = songID.flatMap { state.songs[$0] } ?? (state.on ? state.gains : nil)
         EqualizerTaps.shared.set(g)
+        guard let item = boundItem else { return }
+        guard let g, g.contains(where: { abs($0) > 0.05 }) else {
+            install?.cancel()
+            install = nil
+            if item.audioMix != nil { item.audioMix = nil }
+            return
+        }
+        guard item.audioMix == nil, install == nil else { return }
+        install = Task { [weak self] in
+            await Self.attach(to: item)
+            if !Task.isCancelled { self?.install = nil }
+        }
     }
 
     func setOn(_ on: Bool) { update { $0.on = on } }
@@ -75,7 +97,7 @@ final class Equalizer: ObservableObject {
     /// An audio mix that runs the equalizer on this item's sound.
     static func attach(to item: AVPlayerItem) async {
         guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first else { return }
-        guard let tap = makeTap() else { return }
+        guard !Task.isCancelled, let tap = makeTap() else { return }
         let params = AVMutableAudioMixInputParameters(track: track)
         params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()

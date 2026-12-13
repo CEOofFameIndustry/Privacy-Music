@@ -40,6 +40,7 @@ final class PlayerController: ObservableObject {
     private var fade: Task<Void, Never>?
     private var outgoing: AVPlayer?
     private var mixTask: Task<Void, Never>?
+    private var privateQueue = PhonePolicy.offline
     private var queueDirty = true
     private let writer = DispatchQueue(label: "music.queue", qos: .utility)
     @Published private(set) var duration: Double = 0
@@ -142,8 +143,10 @@ final class PlayerController: ObservableObject {
 
     // MARK: Observing AVPlayer
 
+    private var limitedPower = false
     private func observePlayer() {
-        let interval = CMTime(seconds: PhonePolicy.energySaving ? 0.5 : 0.2, preferredTimescale: 600)
+        limitedPower = PhonePolicy.energySaving
+        let interval = CMTime(seconds: limitedPower ? 0.75 : 0.25, preferredTimescale: 600)
         timeObserver = player.addPeriodicTimeObserver(forInterval: interval, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self, let item = self.player.currentItem else { return }
@@ -262,6 +265,10 @@ final class PlayerController: ObservableObject {
             publishState()
             return
         }
+        if autoplay {
+            preheatTask?.cancel()
+            if suggestion?.id != track.videoId { suggestion = nil }
+        }
         if let videoId = track.videoId, let file = Downloads.localFile(videoId) ?? TripCache.local(videoId) {
             // Offline metadata may predate precise stream lengths. Treat it as a hint only.
             let saved = Downloads.shared.songs.first { $0.id == videoId }?.duration
@@ -291,18 +298,16 @@ final class PlayerController: ObservableObject {
             monitorProgress()
             let token = UUID()
             loadToken = token
-            if let thumb = track.thumbnail {
-                Task { [weak self] in
-                    _ = await ImageCache.shared.load(thumb)
-                    if self?.loadToken == token { self?.publishState() }
-                }
-            }
             Task { [weak self] in
                 do {
                     if retry { await StreamResolver.shared.forget(videoId) }
                     let source = try await StreamResolver.shared.stream(for: videoId)
                     guard let self, self.loadToken == token else { return }
                     self.resolving = false
+                    if track.artist?.isEmpty != false, let artist = source.artist, !artist.isEmpty,
+                       self.current?.id == track.id {
+                        self.queue[self.index].artist = artist
+                    }
                     self.sourceDuration = source.duration
                     if let duration = source.duration { self.duration = duration }
                     self.attach(source.url, track: track, autoplay: self.isPlaying, startAt: self.position)
@@ -357,7 +362,7 @@ final class PlayerController: ObservableObject {
         #endif
         item.preferredForwardBufferDuration = 1.5
         Equalizer.shared.forSong(track.videoId ?? track.id)
-        Task { await Equalizer.attach(to: item) }
+        Equalizer.shared.bind(item)
         pendingSeek = startAt > 0 ? startAt : nil
         statusObservation = item.observe(\.status, options: promoted ? [.initial, .new] : [.new]) { [weak self] item, _ in
             Task { @MainActor in
@@ -391,11 +396,12 @@ final class PlayerController: ObservableObject {
         prepareNext()
     }
 
-    private var fastStart: Bool { PhonePolicy.canPrepare && !UserDefaults.standard.bool(forKey: "phone.official") }
+    private var fastStart: Bool { PhonePolicy.canPrepare }
 
     func changePrivacy(_ enabled: Bool) {
         clearPreloading()
         if enabled {
+            privateQueue = true
             officialTrack = nil
             Link.shared.syncOn = false
             Link.shared.enabled = false
@@ -408,6 +414,7 @@ final class PlayerController: ObservableObject {
         } else {
             // Do not publish private playback into the restored queue.
             leaveProfile()
+            privateQueue = false
             enterProfile()
         }
         publishState()
@@ -415,6 +422,20 @@ final class PlayerController: ObservableObject {
 
     private var externalRoute: Bool {
         player.isExternalPlaybackActive || AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .airPlay }
+    }
+
+    func powerChanged() {
+        guard limitedPower != PhonePolicy.energySaving else { return }
+        if PhonePolicy.energySaving {
+            clearPreloading()
+            cancelTransition()
+            stopFade()
+            tailTask?.cancel()
+            CoverMemory.clear()
+        }
+        if let timeObserver { player.removeTimeObserver(timeObserver) }
+        controlObservation = nil
+        observePlayer()
     }
 
     func clearPreloading() {
@@ -445,20 +466,21 @@ final class PlayerController: ObservableObject {
         let slot = Standby(id: id, url: url, player: silent)
         if queued { upcoming = slot } else { suggestion = slot }
         // Preparation never calls play or activates the audio session.
-        for _ in 0..<150 {
+        for _ in 0..<45 {
             guard !Task.isCancelled, silent === upcoming?.player || silent === suggestion?.player else { return }
             if item.status == .failed || silent.status == .failed { return }
             if item.status == .readyToPlay && silent.status == .readyToPlay {
                 silent.preroll(atRate: 1) { _ in }
                 return
             }
-            do { try await Task.sleep(nanoseconds: 100_000_000) } catch { return }
+            do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
         }
     }
 
     func preheat(_ songs: [Song]) {
         preheatTask?.cancel()
         guard fastStart, !resolving, !isPlaying else { return }
+        if suggestion?.id != songs.first(where: { !$0.isVideo })?.id { suggestion = nil }
         preheatTask = Task { [weak self] in
             guard let song = songs.first(where: { !$0.isVideo }), !Task.isCancelled else { return }
             do { try await Task.sleep(nanoseconds: 220_000_000) } catch { return }
@@ -474,8 +496,9 @@ final class PlayerController: ObservableObject {
         let next = repeatMode == .one ? current : (index + 1 < queue.count ? queue[index + 1] : (repeatMode == .all ? queue.first : nil))
         guard let next, fastStart else { upcoming = nil; return }
         if upcoming?.id != next.videoId { upcoming = nil }
+        let delay = duration.isFinite && duration > 0 ? max(0, min(3600, duration - position - 24)) : 2
         prepareTask = Task { [weak self] in
-            do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+            do { try await Task.sleep(nanoseconds: UInt64(delay * 1e9)) } catch { return }
             guard let self, self.isPlaying, !self.resolving else { return }
             await self.warm(next, queued: true)
         }
@@ -544,7 +567,7 @@ final class PlayerController: ObservableObject {
     }
 
     private func checkTail(_ item: AVPlayerItem, track: Track) {
-        guard UIDevice.current.userInterfaceIdiom == .phone, hasNext, repeatMode != .one,
+        guard !PhonePolicy.energySaving, UIDevice.current.userInterfaceIdiom == .phone, hasNext, repeatMode != .one,
               UserDefaults.standard.object(forKey: "phone.trimTail") as? Bool != false,
               let url = (item.asset as? AVURLAsset)?.url, url.isFileURL, !track.isBundled else { return }
         let next = queue[index + 1 < queue.count ? index + 1 : 0]
@@ -581,7 +604,7 @@ final class PlayerController: ObservableObject {
             }
             publishState()
             checkTail(item, track: track)
-            if transitionPoint == nil && mixTask == nil { planTransition(item) }
+            if isPlaying { prepareNext() }
             // Some containers continue long after their only audio track. Don't truncate
             // genuine extended versions based on catalogue estimates or another track's clock.
             Task { [weak self] in
@@ -736,7 +759,7 @@ final class PlayerController: ObservableObject {
                 Task { @MainActor in
                     guard let self, self.seekToken == token, self.player.currentItem === item else { return }
                     self.pendingSeek = nil
-                    if completed && self.isPlaying { self.player.play() }
+                    if completed && self.isPlaying { self.player.play(); self.prepareNext() }
                     self.refreshClock()
                     self.publishState()
                 }
@@ -806,6 +829,7 @@ final class PlayerController: ObservableObject {
         resetShuffle()
         setSleepTimer(0)
         loadToken = nil
+        officialTrack = nil
         seekToken = UUID()
         player.replaceCurrentItem(with: nil)
         queue = []
@@ -930,7 +954,7 @@ final class PlayerController: ObservableObject {
 
     func saveState() {
         lastSaved = Date()
-        guard !PhonePolicy.offline else { return }
+        guard !privateQueue, !PhonePolicy.offline else { return }
         let file = Storage.playerStateFile
         let changed = queueDirty
         queueDirty = false
