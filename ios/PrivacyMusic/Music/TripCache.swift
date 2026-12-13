@@ -68,8 +68,8 @@ final class TripCache: ObservableObject {
             guard !PhonePolicy.offline else { throw CancellationError() }
             var request = URLRequest(url: url)
             request.setValue("bytes=\(offset)-\(offset + 999999)", forHTTPHeaderField: "Range")
-            let (data, response) = try await Net.session.data(for: request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 206, !data.isEmpty,
+            let (data, http) = try await Net.response(request, for: .media)
+            guard http.statusCode == 206, !data.isEmpty,
                   let range = http.value(forHTTPHeaderField: "Content-Range"),
                   range.hasPrefix("bytes \(offset)-\(offset + data.count - 1)/"),
                   let value = range.split(separator: "/").last.flatMap({ Int($0) }),

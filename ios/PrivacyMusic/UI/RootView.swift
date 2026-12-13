@@ -34,6 +34,9 @@ struct RootView: View {
         .alert(T("Завантаження"), isPresented: Binding(get: { downloads.lastError != nil }, set: { if !$0 { downloads.lastError = nil } })) {
             Button(T("Закрити"), role: .cancel) {}
         } message: { Text(downloads.lastError ?? "") }
+        .alert(T("Медіатека"), isPresented: Binding(get: { music.storageError != nil }, set: { if !$0 { music.storageError = nil } })) {
+            Button(T("Закрити"), role: .cancel) {}
+        } message: { Text(music.storageError ?? "") }
         .onOpenURL { url in
             if url.scheme == PlayerActivityAttributes.openURL.scheme, url.host == "player", player.current != nil {
                 showNowPlaying = true
@@ -139,8 +142,8 @@ private struct PlaybackFailureAlert: ViewModifier {
                 Button(T("Інша версія")) { alternative = failure.track }
                 Button("YouTube") { openURL(url) }
             }
-            if !failure.needsLogin { Button(T("Спробувати ще раз")) { player.resume() } }
-            Button(T("Пропустити")) { player.skipFailed() }
+            if !failure.needsLogin { Button(T("Спробувати ще раз")) { if player.failure?.id == failure.id { player.resume() } } }
+            Button(T("Пропустити")) { if player.failure?.id == failure.id { player.skipFailed() } }
             Button(T("Закрити"), role: .cancel) {}
         } message: { failure in
             Text(verbatim: failure.track.displayTitle + "\n" + (failure.needsLogin ?

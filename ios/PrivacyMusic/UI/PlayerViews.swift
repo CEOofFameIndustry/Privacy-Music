@@ -96,11 +96,12 @@ struct PlayPauseButton: View {
     var body: some View {
         Button { player.togglePlayPause() } label: {
             ZStack {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.system(size: size))
                 if player.isBuffering {
-                    ProgressView()
-                } else {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: size))
+                    ProgressView().controlSize(.mini)
+                        .offset(x: size * 0.72, y: -size * 0.65)
+                        .accessibilityHidden(true)
                 }
             }
             .frame(width: size * 2, height: size * 2)

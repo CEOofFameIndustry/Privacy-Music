@@ -53,10 +53,11 @@ final class MusicLibrary: ObservableObject {
     @Published private(set) var plays: [PlayRecord] = []
     @Published private(set) var searches: [String] = []
     @Published private(set) var statsUnavailable = false
+    @Published var storageError: String?
     @Published var statsOn = true {
         didSet {
             if !statsOn { activePlay = nil }
-            if initialized { try? writeLibrary() }
+            if initialized { persistLibrary() }
         }
     }
     private(set) var likedAt: [String: Int64] = [:]
@@ -157,7 +158,12 @@ final class MusicLibrary: ObservableObject {
 
     func save() {
         version += 1
-        try? writeLibrary()
+        persistLibrary()
+    }
+
+    private func persistLibrary() {
+        do { try writeLibrary() }
+        catch { storageError = T("Не вдалося зберегти медіатеку: {0}", error.localizedDescription) }
     }
 
     private func writeLibrary() throws {

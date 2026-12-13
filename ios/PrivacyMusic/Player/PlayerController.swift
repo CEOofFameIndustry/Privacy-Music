@@ -110,9 +110,54 @@ final class PlayerController: ObservableObject {
     @Published private(set) var sleepMinutes = 0
     private var lastSaved = Date.distantPast
 
-    init(library: LibraryStore) {
+    struct Dependencies {
+        let resolve: @Sendable (String) async throws -> URL
+        let prefetch: @Sendable (String) -> Void
+        let downloadedFile: (String) -> URL?
+        let stateFile: URL?
+        let systemIntegration: Bool
+    }
+    private let dependencies: Dependencies?
+    private var integrated: Bool { dependencies?.systemIntegration ?? true }
+    private var stateFile: URL? { if let dependencies { return dependencies.stateFile }; return Storage.playerStateFile }
+    private var stateWritable = true
+    private var waitingForEQ = false
+    private var started = false
+    private var radioTask: Task<Void, Never>?
+    private(set) var loadGeneration = UUID()
+    private(set) var staleResultsIgnored = 0
+    var seekGeneration: UUID { seekToken }
+    var loadedItemID: ObjectIdentifier? { player.currentItem.map { ObjectIdentifier($0) } }
+    #if DEBUG
+    enum Phase { case idle, resolving, preparing, ready, failed }
+    var phase: Phase {
+        if failure != nil { return .failed }
+        if resolving { return .resolving }
+        guard let item = player.currentItem else { return .idle }
+        return item.status == .readyToPlay && !waitingForEQ && pendingSeek == nil ? .ready : .preparing
+    }
+    var loadedItemURL: URL? { (player.currentItem?.asset as? AVURLAsset)?.url }
+    var transportTime: Double { player.currentTime().seconds }
+    var transportIsRunning: Bool { player.rate > 0 }
+    var pendingSeekTarget: Double? { pendingSeek }
+    func shutdown() {
+        pause()
+        tailTask?.cancel()
+        sleepTask?.cancel()
+        statusObservation = nil
+        controlObservation = nil
+        if let timeObserver { player.removeTimeObserver(timeObserver); self.timeObserver = nil }
+        for observer in itemObservers + sessionObservers { NotificationCenter.default.removeObserver(observer) }
+        player.replaceCurrentItem(with: nil)
+        writer.sync {}
+    }
+    #endif
+
+    init(library: LibraryStore, dependencies: Dependencies? = nil) {
+        self.dependencies = dependencies
         self.library = library
         player.allowsExternalPlayback = true
+        if !integrated { repeatMode = .off; restoreState(); return }
         configureSession()
         observePlayer()
         restoreState()
@@ -144,8 +189,17 @@ final class PlayerController: ObservableObject {
         })
     }
 
-    private func activateSession() {
-        try? AVAudioSession.sharedInstance().setActive(true)
+    private func startIfReady() {
+        guard !started, isPlaying, !resolving, !waitingForEQ, pendingSeek == nil, failure == nil,
+              let track = current, player.currentItem?.status == .readyToPlay else { return }
+        if integrated {
+            do { try AVAudioSession.sharedInstance().setActive(true) }
+            catch { report(track, T("Не вдалося відтворити")); return }
+        }
+        started = true
+        player.playImmediately(atRate: 1)
+        monitorProgress()
+        prepareNext()
     }
 
     // MARK: Observing AVPlayer
@@ -181,7 +235,7 @@ final class PlayerController: ObservableObject {
     private func monitorProgress() {
         monitor?.cancel()
         timing.reset(now: ProcessInfo.processInfo.systemUptime, position: position)
-        guard isPlaying, streaming else { return }
+        guard integrated, isPlaying, streaming else { return }
         monitor = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
@@ -202,7 +256,8 @@ final class PlayerController: ObservableObject {
         }
     }
 
-    private func streamFailure(_ track: Track, allowRetry: Bool = true) {
+    private func streamFailure(_ track: Track, allowRetry: Bool = false) {
+        guard isPlaying, failure == nil else { return }
         if streaming && isPlaying && !retried && allowRetry {
             loadCurrent(autoplay: true, startAt: position, retry: true)
         } else {
@@ -257,6 +312,13 @@ final class PlayerController: ObservableObject {
     // MARK: Loading items
 
     private func loadCurrent(autoplay: Bool, startAt: Double = 0, retry: Bool = false) {
+        loadGeneration = UUID()
+        started = false
+        waitingForEQ = false
+        player.pause()
+        if integrated { _ = Equalizer.shared.bind(nil, song: nil) }
+        radioTask?.cancel()
+        radioRequest = UUID()
         monitor?.cancel()
         startup?.cancel()
         startup = nil
@@ -283,17 +345,21 @@ final class PlayerController: ObservableObject {
         failure = nil
         position = startAt
         duration = current?.duration ?? 0
-        guard let track = current else {
+        guard autoplay, let track = current else {
             player.replaceCurrentItem(with: nil)
             saveState()
             publishState()
             return
         }
-        if autoplay, !retry, startAt == 0, !PhonePolicy.offline, PlaybackDiagnostics.shared.enabled {
+        if integrated, autoplay, !retry, startAt == 0, !PhonePolicy.offline, PlaybackDiagnostics.shared.enabled {
             startup = .shared
             startup?.begin()
         }
-        if let videoId = track.videoId, let file = Downloads.localFile(videoId) ?? TripCache.local(videoId) {
+        if let dependencies, let id = track.videoId, let file = dependencies.downloadedFile(id) {
+            attach(file, track: track, autoplay: autoplay, startAt: startAt)
+            return
+        }
+        if dependencies == nil, let videoId = track.videoId, let file = Downloads.localFile(videoId) ?? TripCache.local(videoId) {
             // Offline metadata may predate precise stream lengths. Treat it as a hint only.
             let saved = Downloads.shared.songs.first { $0.id == videoId }?.duration
             if let saved, saved > 0 { duration = Double(saved) }
@@ -324,12 +390,18 @@ final class PlayerController: ObservableObject {
             monitorProgress()
             let token = UUID()
             loadToken = token
-            loadTask = Task { [weak self] in
+            loadTask = Task { [weak self, dependencies] in
                 do {
                     try Task.checkCancellation()
                     if retry { await StreamResolver.shared.forget(videoId) }
-                    let source = try await StreamResolver.shared.stream(for: videoId)
-                    guard let self, self.loadToken == token else { return }
+                    let source: StreamResolver.Resolved
+                    if let dependencies {
+                        source = .init(url: try await dependencies.resolve(videoId), expires: .distantFuture, duration: nil)
+                    } else {
+                        source = try await StreamResolver.shared.stream(for: videoId)
+                    }
+                    guard let self else { return }
+                    guard self.loadToken == token else { self.staleResultsIgnored += 1; return }
                     self.resolving = false
                     self.startup?.resolved(source)
                     if track.artist?.isEmpty != false, let artist = source.artist, !artist.isEmpty,
@@ -340,8 +412,10 @@ final class PlayerController: ObservableObject {
                     if let duration = source.duration { self.duration = duration }
                     self.attach(source.url, track: track, autoplay: self.isPlaying, startAt: self.position)
                 } catch {
-                    guard let self, self.loadToken == token else { return }
+                    guard let self else { return }
+                    guard self.loadToken == token else { self.staleResultsIgnored += 1; return }
                     self.resolving = false
+                    if StreamResolver.kind(of: error) == .cancelled { self.pause(); return }
                     let login = (error as? StreamResolver.Failure)?.needsLogin == true
                     if login { self.clearPreloading() }
                     self.report(track, error.localizedDescription, login: login)
@@ -394,8 +468,16 @@ final class PlayerController: ObservableObject {
             if item.status == .readyToPlay { startup.ready() }
         }
         item.preferredForwardBufferDuration = 1.5
-        Equalizer.shared.forSong(track.videoId ?? track.id)
-        Equalizer.shared.bind(item)
+        let generation = loadGeneration
+        if integrated, let setup = Equalizer.shared.bind(item, song: track.videoId ?? track.id) {
+            waitingForEQ = true
+            Task { [weak self] in
+                await setup.value
+                guard let self, self.loadGeneration == generation, self.player.currentItem === item else { return }
+                self.waitingForEQ = false
+                self.startIfReady()
+            }
+        }
         pendingSeek = startAt > 0 ? startAt : nil
         statusObservation = item.observe(\.status, options: promoted ? [.initial, .new] : [.new]) { [weak self] item, _ in
             Task { @MainActor in
@@ -407,7 +489,7 @@ final class PlayerController: ObservableObject {
         itemObservers.append(center.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.player.currentItem === item, self.isPlaying else { return }
-                self.finishedCurrent()
+                self.finishedCurrent(ObjectIdentifier(item), generation: generation)
             }
         })
         itemObservers.append(center.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] _ in
@@ -418,15 +500,8 @@ final class PlayerController: ObservableObject {
         })
         if !promoted { player.replaceCurrentItem(with: item) }
         monitorProgress()
-        if autoplay {
-            activateSession()
-            if pendingSeek == nil { player.playImmediately(atRate: 1) }
-        } else {
-            player.pause()
-        }
         saveState()
         publishState()
-        prepareNext()
     }
 
     private var fastStart: Bool { PhonePolicy.canPrepare }
@@ -443,7 +518,7 @@ final class PlayerController: ObservableObject {
             Downloads.shared.cancelPending()
             if streaming { pause(); player.replaceCurrentItem(with: nil) }
             listen = nil
-            Net.session.getAllTasks { tasks in tasks.forEach { $0.cancel() } }
+            Net.cancelPending()
             Task { await StreamResolver.shared.clear(); await YTMusic.shared.resetVisitor() }
         } else {
             // Do not publish private playback into the restored queue.
@@ -540,7 +615,13 @@ final class PlayerController: ObservableObject {
 
     private func prepareNext() {
         cancelTransition()
-        guard isPlaying, !resolving else { return }
+        guard isPlaying, started, !resolving, repeatMode != .one else { clearPreloading(); return }
+        if let dependencies {
+            if index + 1 < queue.count, let id = queue[index + 1].videoId, dependencies.downloadedFile(id) == nil {
+                dependencies.prefetch(id)
+            }
+            return
+        }
         if let item = player.currentItem, item.status == .readyToPlay { planTransition(item) }
         let next = repeatMode == .one ? current : (index + 1 < queue.count ? queue[index + 1] : (repeatMode == .all ? queue.first : nil))
         guard let next else { clearPreloading(); return }
@@ -598,6 +679,12 @@ final class PlayerController: ObservableObject {
                     self.loadCurrent(autoplay: true)
                     self.outgoing = old
                     self.fade = Task { [weak self] in
+                        for _ in 0..<50 {
+                            guard !Task.isCancelled, self?.outgoing === old else { return }
+                            if self?.player.timeControlStatus == .playing { break }
+                            do { try await Task.sleep(nanoseconds: 20_000_000) } catch { return }
+                        }
+                        guard self?.player.timeControlStatus == .playing else { self?.stopFade(); return }
                         for step in 1...24 {
                             do { try await Task.sleep(nanoseconds: UInt64(seconds * 1e9 / 24)) } catch { return }
                             old.volume = 1 - Float(step) / 24
@@ -648,8 +735,9 @@ final class PlayerController: ObservableObject {
                 seek(to: duration > 0 && target >= duration ? 0 : target)
             }
             publishState()
+            startIfReady()
+            guard integrated else { return }
             checkTail(item, track: track)
-            if isPlaying { prepareNext() }
             // Some containers continue long after their only audio track. Don't truncate
             // genuine extended versions based on catalogue estimates or another track's clock.
             Task { [weak self] in
@@ -677,6 +765,12 @@ final class PlayerController: ObservableObject {
     }
 
     private func finishedCurrent() {
+        guard let id = loadedItemID else { return }
+        finishedCurrent(id, generation: loadGeneration)
+    }
+
+    func finishedCurrent(_ id: ObjectIdentifier, generation: UUID) {
+        guard generation == loadGeneration, loadedItemID == id, isPlaying, started, pendingSeek == nil else { return }
         if repeatMode == .one {
             loadCurrent(autoplay: true)
         } else if hasNext {
@@ -684,12 +778,7 @@ final class PlayerController: ObservableObject {
             loadCurrent(autoplay: true)
         } else {
             // End of the queue: stop at the start of the last track, and close the Live Activity.
-            pause()
-            finishListening()
-            player.seek(to: .zero)
-            position = 0
-            saveState()
-            publishState()
+            loadCurrent(autoplay: false)
             liveActivity.end()
         }
     }
@@ -710,7 +799,7 @@ final class PlayerController: ObservableObject {
         play([song.track], startAt: 0)
         let first = song.id
         let token = radioRequest
-        Task { [weak self] in
+        radioTask = Task { [weak self] in
             guard let more = try? await YTMusic.shared.radio(first) else { return }
             guard let self, self.radioRequest == token, self.current?.videoId == first, self.queue.count == 1 else { return }
             self.queue += more.filter { $0.id != first && !$0.isVideo && !PhoneTaste.shared.isHidden($0.id) }.prefix(40).map(\.track)
@@ -732,21 +821,22 @@ final class PlayerController: ObservableObject {
     }
 
     func resume() {
-        guard current != nil else { return }
+        guard current != nil, !isPlaying else { return }
         if player.currentItem == nil || failure != nil {
             loadCurrent(autoplay: true, startAt: position)
             return
         }
         isPlaying = true
         monitorProgress()
-        activateSession()
-        prepareNext()
-        if pendingSeek == nil { player.playImmediately(atRate: 1) }
+        startIfReady()
         refreshClock()
         publishState()
     }
 
     func pause() {
+        started = false
+        radioTask?.cancel()
+        radioRequest = UUID()
         stopFade()
         cancelTransition()
         clearPreloading()
@@ -779,7 +869,7 @@ final class PlayerController: ObservableObject {
     func cycleRepeat() {
         repeatMode = RepeatMode(rawValue: (repeatMode.rawValue + 1) % 3) ?? .off
         prepareNext()
-        UserDefaults.standard.set(repeatMode.rawValue, forKey: "repeatMode")
+        if integrated { UserDefaults.standard.set(repeatMode.rawValue, forKey: "repeatMode") }
         publishState()
     }
 
@@ -801,21 +891,33 @@ final class PlayerController: ObservableObject {
         let target = max(0, duration > 0 ? min(seconds, duration) : seconds)
         position = target
         pendingSeek = target
+        let generation = loadGeneration
         let token = UUID()
+        started = false
+        player.pause()
+        cancelTransition()
         seekToken = token
         if let item = player.currentItem, item.status == .readyToPlay {
             monitorProgress()
             player.seek(to: CMTime(seconds: target, preferredTimescale: 600),
                         toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] completed in
                 Task { @MainActor in
-                    guard let self, self.seekToken == token, self.player.currentItem === item else { return }
-                    self.pendingSeek = nil
-                    if completed && self.isPlaying { self.player.play(); self.prepareNext() }
-                    self.refreshClock()
-                    self.publishState()
+                    guard let self, self.player.currentItem === item else { return }
+                    self.seekFinished(completed, seek: token, generation: generation)
                 }
             }
         }
+        refreshClock()
+        saveState()
+        publishState()
+    }
+
+    func seekFinished(_ completed: Bool, seek: UUID, generation: UUID) {
+        guard generation == loadGeneration, seek == seekToken, pendingSeek != nil else { return }
+        pendingSeek = nil
+        if !completed { pause(); return }
+        if integrated, player.currentTime().seconds.isFinite { position = max(0, player.currentTime().seconds) }
+        startIfReady()
         refreshClock()
         saveState()
         publishState()
@@ -979,6 +1081,7 @@ final class PlayerController: ObservableObject {
     /// Tells the system Now Playing (lock screen, Control Center, AirPods, CarPlay) and the Live Activity what is
     /// playing. Called on track changes, play/pause, seeks and queue edits only, never per second.
     func publishState() {
+        guard integrated else { return }
         let advancing = isPlaying && !isBuffering && pendingSeek == nil && player.timeControlStatus == .playing
         nowPlaying.update(track: current, isPlaying: advancing, position: position, duration: duration,
                           index: index, count: queue.count, hasNext: hasNext)
@@ -1007,8 +1110,7 @@ final class PlayerController: ObservableObject {
 
     func saveState() {
         lastSaved = Date()
-        guard !privateQueue, !PhonePolicy.offline else { return }
-        let file = Storage.playerStateFile
+        guard stateWritable, !privateQueue, !PhonePolicy.offline, let file = stateFile else { return }
         let changed = queueDirty
         queueDirty = false
         if changed { revision = UUID() }
@@ -1029,11 +1131,18 @@ final class PlayerController: ObservableObject {
 
     /// Brings back the last queue and position, paused. Playback starts only when the user presses Play.
     private func restoreState() {
-        guard !PhonePolicy.offline else { return }
+        stateWritable = true
+        guard !PhonePolicy.offline, let file = stateFile else { return }
         writer.sync {}
-        guard let data = try? Data(contentsOf: Storage.playerStateFile),
-              var state = try? JSONDecoder().decode(SavedState.self, from: data) else { return }
-        if let data = try? Data(contentsOf: Storage.playerStateFile.appendingPathExtension("position")),
+        var state: SavedState
+        do {
+            guard let saved = try Storage.read(SavedState.self, from: file) else { return }
+            state = saved
+        } catch {
+            stateWritable = false
+            return
+        }
+        if let data = try? Data(contentsOf: file.appendingPathExtension("position")),
            let mark = try? JSONDecoder().decode(Bookmark.self, from: data), mark.revision == state.revision {
             state.index = mark.index
             state.position = mark.position
@@ -1050,6 +1159,7 @@ final class PlayerController: ObservableObject {
         let sameTrack = state.trackIDs.indices.contains(state.index) && restored[newIndex].id == state.trackIDs[state.index]
         queue = restored
         index = newIndex
-        loadCurrent(autoplay: false, startAt: sameTrack ? state.position : 0)
+        duration = current?.duration ?? 0
+        position = sameTrack ? max(0, state.position) : 0
     }
 }
