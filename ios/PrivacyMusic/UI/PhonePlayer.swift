@@ -4,10 +4,11 @@ import SwiftUI
 struct PhonePlayer: View {
     private enum Panel { case queue, lyrics, related, about }
     private enum Sheet: Identifiable {
-        case actions(Track), devices
+        case actions(Track), credit(PlayerCredit), devices
         var id: String {
             switch self {
             case .actions(let track): return track.id
+            case .credit(let target): return target.id
             case .devices: return "devices"
             }
         }
@@ -83,6 +84,7 @@ struct PhonePlayer: View {
         .sheet(item: $sheet) { destination in
             switch destination {
             case .actions(let track): PhonePlayerActions(track: track)
+            case .credit(let target): PlayerCreditPage(credit: target)
             case .devices:
                 NavigationStack {
                     DevicesView()
@@ -132,10 +134,10 @@ struct PhonePlayer: View {
     @ViewBuilder private var header: some View {
         if let track = player.current, panel != nil {
             HStack {
-                Button { show(nil) } label: { PhonePlayerHeading(track: track) }.accessibilityHint(T("Зараз грає"))
+                PhonePlayerHeading(track: track, showCover: { show(nil) }, open: { sheet = .credit($0) })
                 Button { dismiss() } label: { icon("chevron.down") }
                     .accessibilityLabel(T("Закрити"))
-            }.padding(.horizontal, 16).padding(.vertical, 10)
+            }.padding(.horizontal, 16).padding(.vertical, 6)
         } else {
             HStack(spacing: 0) {
                 Button { dismiss() } label: { icon("chevron.down") }.accessibilityLabel(T("Закрити"))
@@ -192,9 +194,9 @@ struct PhonePlayer: View {
 
     private func title(_ track: Track) -> some View {
         HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(track.displayTitle).font(.title2.bold()).lineLimit(textSize.isAccessibilitySize ? 1 : 2)
-                Text(track.displayArtist).font(.body).foregroundStyle(.secondary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(track.displayTitle).font(.title3.bold()).lineLimit(2)
+                PhonePlayerByline(track: track) { sheet = .credit($0) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if let song = MusicLibrary.song(from: track) {
@@ -208,7 +210,7 @@ struct PhonePlayer: View {
         case .queue: PhonePlayerQueue { show(.related) }
         case .lyrics: PhonePlayerLyrics(clock: player.clock, tenths: $lyricOffset, track: track).id(track.id)
         case .related: PhonePlayerRelated(track: track).id(track.id)
-        case .about: PhonePlayerInfo(track: track).id(track.id)
+        case .about: PhonePlayerInfo(track: track, open: { sheet = .credit($0) }).id(track.id)
         }
     }
 
@@ -247,8 +249,8 @@ struct PhonePlayer: View {
         let active = panel == target
         return Button { show(active ? nil : target) } label: {
             VStack(spacing: 3) {
-                if !dense && !textSize.isAccessibilitySize { Image(systemName: symbol) }
-                Text(label).font(.caption.weight(.semibold)).lineLimit(2)
+                if !dense && textSize < .xxLarge { Image(systemName: symbol).font(.subheadline) }
+                Text(label).font(.caption.weight(.semibold)).dynamicTypeSize(...DynamicTypeSize.xxLarge).lineLimit(2)
                     .minimumScaleFactor(0.8).multilineTextAlignment(.center)
             }
             .foregroundStyle(active ? palette.base : Color.primary)
@@ -298,18 +300,50 @@ struct PhonePlayer: View {
     }
 }
 
+private struct PhonePlayerByline: View {
+    let track: Track
+    let open: (PlayerCredit) -> Void
+
+    var body: some View {
+        if let target = PlayerCredit(.artist, track: track) {
+            Button { open(target) } label: {
+                HStack(spacing: 5) {
+                    Text(track.displayArtist).font(.subheadline.weight(.medium)).lineLimit(1)
+                    Image(systemName: "chevron.forward").font(.caption2.bold()).accessibilityHidden(true)
+                }
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(T("До виконавця: {0}", track.displayArtist))
+            .accessibilityIdentifier("player.artist")
+        } else {
+            Text(track.displayArtist).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+}
+
 struct PhonePlayerHeading: View {
     let track: Track
+    var showCover: (() -> Void)? = nil
+    let open: (PlayerCredit) -> Void
+
     var body: some View {
-        HStack(spacing: 12) {
-            CoverView(track: track, size: 48)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(track.displayTitle).font(.headline)
-                Text([track.displayArtist, track.album].compactMap { $0 }.joined(separator: " · "))
-                    .foregroundStyle(.secondary).font(.subheadline)
-            }.lineLimit(1)
+        HStack(spacing: 10) {
+            if let showCover {
+                Button(action: showCover) { CoverView(track: track, size: 44) }
+                    .accessibilityLabel(T("Зараз грає"))
+            } else { CoverView(track: track, size: 44) }
+            VStack(alignment: .leading, spacing: 0) {
+                if let showCover {
+                    Button(action: showCover) { Text(track.displayTitle).lineLimit(1) }
+                        .accessibilityHint(T("Зараз грає"))
+                } else { Text(track.displayTitle).lineLimit(1) }
+                PhonePlayerByline(track: track, open: open)
+            }.font(.subheadline.bold())
             Spacer(minLength: 0)
-        }.contentShape(Rectangle())
+        }
     }
 }
 
@@ -350,7 +384,7 @@ private struct PhonePlayerTimeline: View {
                 if player.isBuffering { Text(T("Буферизація…")).font(.caption).lineLimit(1) }
                 Spacer()
                 Text("−" + formatTime(duration - position))
-            }.font(.body.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.72)
+            }.font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.72)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(T("Позиція"))

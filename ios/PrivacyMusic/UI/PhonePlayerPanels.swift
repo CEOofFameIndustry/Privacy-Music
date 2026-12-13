@@ -160,8 +160,9 @@ struct PhonePlayerInfo: View {
     @State private var credits: Song?
     @State private var albumYear: String?
     private var artist: String {
+        if let name = track.artist, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return name }
         if let names = credits?.artistText, !names.isEmpty { return names }
-        return track.artist ?? details?.artist ?? track.displayArtist
+        return details?.artist ?? track.displayArtist
     }
     @State private var expanded = false
     @State private var comments: PhoneSongComments?
@@ -169,12 +170,14 @@ struct PhonePlayerInfo: View {
     @State private var failed = false
     @State private var attempt = 0
     let track: Track
+    let open: (PlayerCredit) -> Void
+    @Environment(\.dynamicTypeSize) private var type
     var palette = PhonePalette()
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 132))], spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: type.isAccessibilitySize ? 240 : 132))], spacing: 8) {
                     stat("clock", T("Тривалість"), formatTime(player.duration))
                     if let count = details?.views {
                         stat("eye", T("переглядів"), count.formatted(.number.notation(.compactName)))
@@ -186,9 +189,12 @@ struct PhonePlayerInfo: View {
                         stat("calendar", T("опубліковано"), date)
                     }
                 }
-                VStack(alignment: .leading, spacing: 12) {
-                    field(T("Виконавець"), artist)
-                    if let album = track.album ?? credits?.album?.name { field(T("Альбом"), album) }
+                VStack(alignment: .leading, spacing: 2) {
+                    field(T("Виконавець"), artist,
+                          link: PlayerCredit(.artist, track: track, credits: credits, fallbackArtist: details?.artist))
+                    if let album = track.album ?? credits?.album?.name {
+                        field(T("Альбом"), album, link: PlayerCredit(.album, track: track, credits: credits))
+                    }
                     if let albumYear = albumYear ?? track.year.map({ String($0) }) { field(phoneText("Рік виходу альбому", "Album release year"), albumYear) }
                     if let id = track.videoId {
                         if music.statsOn && !music.statsUnavailable {
@@ -205,7 +211,8 @@ struct PhonePlayerInfo: View {
                         Text(T("Файл: {0}", track.fileName)).font(.footnote)
                     }
                 }
-                .padding().phoneGlass(radius: 18)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
                 if let id = track.videoId, !PhonePolicy.offline {
                     remoteInfo(id)
                 }
@@ -234,10 +241,42 @@ struct PhonePlayerInfo: View {
         }
     }
 
-    private func field(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(label).font(.subheadline).foregroundStyle(.secondary)
-            Text(value).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+    @ViewBuilder private func field(_ label: String, _ value: String, link: PlayerCredit? = nil) -> some View {
+        if let link {
+            Button { open(link) } label: {
+                HStack(spacing: 6) {
+                    fieldText(label, value)
+                    Image(systemName: "chevron.forward").font(.caption.bold())
+                        .foregroundStyle(.secondary).accessibilityHidden(true)
+                }
+                .frame(minHeight: 44).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label + ", " + value)
+            .accessibilityIdentifier(link.kind == .artist ? "player.info.artist" : "player.info.album")
+        } else {
+            fieldText(label, value).textSelection(.enabled).padding(.vertical, 5)
+        }
+    }
+
+    private func fieldText(_ label: String, _ value: String) -> some View {
+        let stacked = VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.footnote).foregroundStyle(.secondary)
+            Text(value).font(.subheadline.weight(.medium))
+        }
+        .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+        return Group {
+            if type.isAccessibilitySize { stacked }
+            else {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        Text(label).font(.footnote).foregroundStyle(.secondary).fixedSize()
+                        Spacer(minLength: 0)
+                        Text(value).font(.subheadline.weight(.medium)).fixedSize()
+                    }
+                    stacked
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
@@ -245,19 +284,16 @@ struct PhonePlayerInfo: View {
 
     @ViewBuilder private func remoteInfo(_ id: String) -> some View {
         if let details {
-            if details.artist != nil || details.description != nil {
+            if let text = details.description, !text.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
-                    if let artist = details.artist { Text(artist).font(.headline) }
-                    if let text = details.description {
-                        Text(text).font(.subheadline).foregroundStyle(.secondary)
-                            .lineLimit(expanded ? nil : 5).textSelection(.enabled)
-                        if text.count > 120 || text.filter({ $0 == "\n" }).count > 4 {
-                            Button(expanded ? T("Сховати") : T("Більше")) { expanded.toggle() }
-                                .font(.subheadline.bold())
-                        }
+                    Text(text).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(expanded ? nil : 5).textSelection(.enabled)
+                    if text.count > 120 || text.filter({ $0 == "\n" }).count > 4 {
+                        Button(expanded ? T("Сховати") : T("Більше")) { expanded.toggle() }
+                            .font(.subheadline.bold())
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading).padding().phoneGlass(radius: 18)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(14).background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 16))
             }
         } else if failed {
             Button(T("Спробувати ще раз")) { attempt += 1 }
@@ -311,13 +347,14 @@ struct PhonePlayerInfo: View {
     }
 
     private func stat(_ icon: String, _ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Image(systemName: icon).foregroundStyle(palette.tint)
-            Text(value).font(.headline).lineLimit(1).minimumScaleFactor(0.68)
-            Text(label).foregroundStyle(.secondary).font(.caption).lineLimit(1)
+        VStack(alignment: .leading, spacing: 3) {
+            Label(value, systemImage: icon).font(.subheadline.bold())
+                .foregroundStyle(.primary, palette.tint)
+            Text(label).foregroundStyle(.secondary).font(.caption)
         }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(10)
-        .phoneGlass(radius: 15)
+        .frame(maxWidth: .infinity, alignment: .leading).padding(12)
+        .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 15))
+        .accessibilityElement(children: .combine)
     }
 }
 

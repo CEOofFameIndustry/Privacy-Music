@@ -22,6 +22,8 @@ actor StreamResolver {
         let expires: Date
         let duration: Double?
         var artist: String?
+        var stages: ResolverStages?
+        var joined = false
     }
 
     private static let userAgent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1"
@@ -33,7 +35,13 @@ actor StreamResolver {
 
     private var preparing: Task<(url: String, sts: Int, visitor: String?), Error>?
     private var cache: [String: Resolved] = [:]
-    private var running: [String: Task<Resolved, Error>] = [:]
+    // Each consumer can disappear independently while the others keep the shared request alive.
+    private struct Flight {
+        let task: Task<Resolved, Error>
+        var consumers: Set<UUID>
+    }
+    private var running: [String: Flight] = [:]
+    private var pendingCode: (url: String, text: String)?
     /// The TV player script (address, signature timestamp) and the guest visitor token, refreshed every few hours.
     private var player: (url: String, sts: Int, visitor: String?, fetched: Date)?
     private var preprocessed: (url: String, code: String)?
@@ -47,25 +55,42 @@ actor StreamResolver {
         guard !PhonePolicy.offline else { throw URLError(.notConnectedToInternet) }
         let quality = UserDefaults.standard.string(forKey: "phone.quality") ?? "auto"
         let key = YTMusic.region + ":" + quality + ":" + videoId
+        try Task.checkCancellation()
         if let hit = cache[key], hit.expires > Date().addingTimeInterval(120) { return hit }
-        if let task = running[key] { return try await task.value }
-        let task = Task { try await self.resolve(videoId, quality: quality) }
-        running[key] = task
-        defer { running[key] = nil }
-        let resolved = try await task.value
-        if cache.count >= 40 {
+        let consumer = UUID()
+        let task: Task<Resolved, Error>
+        let joined = running[key] != nil
+        if let current = running[key] {
+            task = current.task
+            running[key]?.consumers.insert(consumer)
+        } else {
+            task = Task { try await self.resolve(videoId, quality: quality) }
+            running[key] = Flight(task: task, consumers: [consumer])
+        }
+        defer { release(key, consumer) }
+        var resolved = try await withTaskCancellationHandler(operation: {
+            try await task.value
+        }, onCancel: {
+            Task { await self.release(key, consumer) }
+        })
+        try Task.checkCancellation()
+        guard running[key]?.consumers.contains(consumer) == true else { throw CancellationError() }
+        if cache[key] == nil, cache.count >= 40 {
             cache = cache.filter { $0.value.expires > Date().addingTimeInterval(120) }
             if cache.count >= 40, let oldest = cache.min(by: { $0.value.expires < $1.value.expires })?.key {
                 cache.removeValue(forKey: oldest)
             }
         }
         cache[key] = resolved
+        cache[key]?.stages = nil
+        resolved.joined = joined
         return resolved
     }
 
-    /// Starts resolving in the background (the next song while this one plays), so it starts without waiting.
-    nonisolated func prefetch(_ videoId: String) {
-        Task { _ = try? await self.url(for: videoId) }
+    private func release(_ key: String, _ consumer: UUID) {
+        guard running[key]?.consumers.remove(consumer) != nil,
+              running[key]?.consumers.isEmpty == true else { return }
+        running.removeValue(forKey: key)?.task.cancel()
     }
 
     func forget(_ videoId: String) { cache = cache.filter { !$0.key.hasSuffix(":" + videoId) } }
@@ -88,7 +113,9 @@ actor StreamResolver {
 
     func clear() {
         preparing?.cancel()
-        for job in running.values { job.cancel() }
+        for job in running.values { job.task.cancel() }
+        running.removeAll()
+        pendingCode = nil
         cache.removeAll()
         player = nil
         context = nil
@@ -99,13 +126,6 @@ actor StreamResolver {
         let normalized = message.lowercased()
         return ["confirm your age", "verify your age", "age-restricted", "age verification",
                 "свій вік", "ваш вік", "за віком", "підтвердження віку", "возраст"].contains { normalized.contains($0) }
-    }
-
-    func warmup() async {
-        guard PhonePolicy.canPrepare, let info = try? await playerInfo(),
-              preprocessed?.url != info.url, !Task.isCancelled,
-              let code = try? await playerCode(info.url), PhonePolicy.canPrepare else { return }
-        _ = try? solve(playerURL: info.url, code: code, n: nil, sig: nil)
     }
 
     // MARK: - steps
@@ -137,19 +157,23 @@ actor StreamResolver {
         let visitor = page.firstMatch(#""visitorData":"([^"]+)""#) ?? page.firstMatch(#""VISITOR_DATA":"([^"]+)""#)
         let url = js.hasPrefix("http") ? js : "https://www.youtube.com" + js
         let code = try await playerCode(url)
+        try Task.checkCancellation()
         guard let sts = code.firstMatch(#"(?:signatureTimestamp|sts)\s*:\s*(\d{5})"#).flatMap(Int.init) else {
             throw Failure(message: T("Не вдалося отримати дані програвача YouTube."))
         }
+        pendingCode = preprocessed?.url == url ? nil : (url, code)
         player = (url, sts, visitor, Date())
         return (url, sts, visitor)
     }
 
     /// The player script (a few MB): kept in the cache folder, it changes every few weeks.
     private func playerCode(_ url: String) async throws -> String {
+        if let pendingCode, pendingCode.url == url { return pendingCode.text }
         let file = ImageCache.file(for: url).deletingPathExtension().lastPathComponent
         let path = Storage.playerJSCache.appendingPathComponent(file + ".js")
         if let saved = try? String(contentsOf: path, encoding: .utf8), !saved.isEmpty { return saved }
         let code = String(decoding: try await Net.data(request(url)), as: UTF8.self)
+        try Task.checkCancellation()
         try? FileManager.default.removeItem(at: Storage.playerJSCache)
         try? FileManager.default.createDirectory(at: Storage.playerJSCache, withIntermediateDirectories: true)
         try? code.write(to: path, atomically: true, encoding: .utf8)
@@ -157,6 +181,7 @@ actor StreamResolver {
     }
 
     private func resolve(_ videoId: String, quality: String) async throws -> Resolved {
+        try Task.checkCancellation()
         let began = ProcessInfo.processInfo.systemUptime
         let info = try await playerInfo()
         try Task.checkCancellation()
@@ -169,6 +194,7 @@ actor StreamResolver {
         var headers = ["X-YouTube-Client-Name": "7", "X-YouTube-Client-Version": Self.clientVersion, "Origin": "https://www.youtube.com"]
         if let v = info.visitor { headers["X-Goog-Visitor-Id"] = v }
         let answer = try await Net.json(request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body: body, headers: headers))
+        try Task.checkCancellation()
         let received = ProcessInfo.processInfo.systemUptime
 
         do { try Self.validatePlayback(answer) }
@@ -199,7 +225,9 @@ actor StreamResolver {
         let n = URLComponents(string: address)?.queryItems?.first(where: { $0.name == "n" })?.value
         if n != nil || sig != nil {
             let code = preprocessed?.url == info.url ? "" : try await playerCode(info.url)
+            try Task.checkCancellation()
             let solved = try solve(playerURL: info.url, code: code, n: n, sig: sig?.value)
+            if preprocessed?.url == info.url { pendingCode = nil }
             guard var parts = URLComponents(string: address) else { throw Failure(message: T("YouTube не віддав цю пісню.")) }
             var items = parts.queryItems ?? []
             if n != nil, let value = solved.n { items = items.map { $0.name == "n" ? URLQueryItem(name: "n", value: value) : $0 } }
@@ -212,17 +240,10 @@ actor StreamResolver {
         try Task.checkCancellation()
         let solvedAt = ProcessInfo.processInfo.systemUptime
         let deadline = received + Self.adWait(answer)
-        // A placement in metadata is not proof that the media server is still waiting.
-        // Read one small range only for an already authorized, playable response.
-        if deadline - solvedAt > 0.35 {
-            var probe = URLRequest(url: url, timeoutInterval: min(1.5, deadline - solvedAt))
-            probe.setValue("bytes=0-1023", forHTTPHeaderField: "Range")
-            let response = try? await Net.session.data(for: probe)
-            let ready = (response?.1 as? HTTPURLResponse)?.statusCode == 206 && response?.0.count == 1024
-            let remaining = deadline - ProcessInfo.processInfo.systemUptime
-            if !ready && remaining > 0 {
-                try await Task.sleep(nanoseconds: UInt64((remaining + 0.1) * 1e9))
-            }
+        // Respect the provider window without an extra probe or repeated requests.
+        let remaining = deadline - ProcessInfo.processInfo.systemUptime
+        if remaining > 0 {
+            try await Task.sleep(nanoseconds: UInt64((remaining + 0.1) * 1e9))
         }
         try Task.checkCancellation()
         #if DEBUG
@@ -237,7 +258,9 @@ actor StreamResolver {
         let seconds = millis.map { $0 / 1000 } ?? answer.o("videoDetails")?.s("lengthSeconds").flatMap(Double.init)
         let duration = seconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         let artist = answer.o("videoDetails")?.s("author")?.replacingOccurrences(of: " - Topic", with: "")
-        return Resolved(url: url, expires: expire, duration: duration, artist: artist)
+        let stages = ResolverStages(setup: prepared - began, catalog: received - prepared,
+                                    processing: solvedAt - received, wait: ProcessInfo.processInfo.systemUptime - solvedAt)
+        return Resolved(url: url, expires: expire, duration: duration, artist: artist, stages: stages)
     }
 
     /// Seconds of the pre-roll ad (its skip point if it can be skipped), as yt-dlp reads them.

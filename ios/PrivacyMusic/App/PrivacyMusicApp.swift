@@ -35,6 +35,9 @@ struct PrivacyMusicApp: App {
                 .id(language + profiles.active)
         }
         .onChange(of: scenePhase) { _, phase in
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                PhoneResources.shared.update(background: phase == .background)
+            }
             if phase == .active {
                 // Starts the Live Activity if playback began while the app was in the background.
                 player.publishState()

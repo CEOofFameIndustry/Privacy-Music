@@ -24,7 +24,7 @@ struct RootView: View {
         .tint(phone ? palette.tint : nil)
         .preferredColorScheme(phone ? palette.mode : nil)
         .fullScreenCover(isPresented: Binding(get: { phone && !complete }, set: { _ in })) {
-            PhoneTastePicker().environment(\.dynamicTypeSize, type).interactiveDismissDisabled()
+            PhoneTastePicker().modifier(PhonePower()).environment(\.dynamicTypeSize, type).interactiveDismissDisabled()
         }
         .sheet(isPresented: $showNowPlaying) {
             NowPlayingView().environment(\.dynamicTypeSize, type).tint(phone ? palette.tint : nil).modifier(PhonePower())

@@ -114,6 +114,7 @@ struct PhonePlayerActions: View {
     @ObservedObject private var taste = PhoneTaste.shared
     @Environment(\.dismiss) private var dismiss
     @State private var equalizer = false
+    @State private var credit: PlayerCredit?
     let track: Track
     var palette = PhonePalette()
 
@@ -130,6 +131,16 @@ struct PhonePlayerActions: View {
                     }
                     action(T("Додати в чергу"), "text.append") { player.enqueue(track) }
                     if let song { songActions(song) }
+                    if let album = PlayerCredit(.album, track: track) {
+                        Button { credit = album } label: {
+                            PhoneActionRow(title: T("Перейти до альбому"), symbol: "opticaldisc")
+                        }
+                    }
+                    if let artist = PlayerCredit(.artist, track: track) {
+                        Button { credit = artist } label: {
+                            PhoneActionRow(title: T("До виконавця: {0}", track.displayArtist), symbol: "person.fill")
+                        }
+                    }
                     Divider()
                     Button { player.toggleShuffle() } label: {
                         PhoneActionRow(title: T("Перемішати"), symbol: player.shuffled ? "shuffle.circle.fill" : "shuffle")
@@ -152,7 +163,7 @@ struct PhonePlayerActions: View {
                 .buttonStyle(.plain)
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                PhonePlayerHeading(track: track)
+                PhonePlayerHeading(track: track, open: { credit = $0 })
                     .padding(.horizontal, 20)
                     .padding(.top, 22).padding(.bottom, 10)
                     .background(palette.base)
@@ -163,8 +174,12 @@ struct PhonePlayerActions: View {
         }
         .presentationDetents([.fraction(0.78), .large])
         .presentationDragIndicator(.visible)
+        .sheet(item: $credit) { PlayerCreditPage(credit: $0) }
         .sheet(isPresented: $equalizer) { EqualizerSheet() }
-        .sheet(item: $music.addToPlaylist) { pick in AddToPlaylistSheet(songs: pick.songs) }
+        .sheet(item: Binding(get: { credit == nil ? music.addToPlaylist : nil },
+                             set: { if credit == nil { music.addToPlaylist = $0 } })) { pick in
+            AddToPlaylistSheet(songs: pick.songs)
+        }
     }
 
     private var shortcuts: some View {
@@ -187,16 +202,6 @@ struct PhonePlayerActions: View {
         PhonePlayerRating(song: song, negative: false, asRow: true)
         PhonePlayerRating(song: song, negative: true, asRow: true)
         PhoneDownloadButton(song: song)
-        if let album = track.albumID {
-            NavigationLink(value: MusicRoute.album(album)) {
-                PhoneActionRow(title: T("Перейти до альбому"), symbol: "opticaldisc")
-            }
-        }
-        if let artist = track.artistID {
-            NavigationLink(value: MusicRoute.artist(artist)) {
-                PhoneActionRow(title: T("До виконавця: {0}", track.displayArtist), symbol: "person.fill")
-            }
-        }
         let pinned = taste.isPinned(song.id)
         Button { taste.togglePin(song) } label: {
             PhoneActionRow(title: pinned ? T("Відкріпити з головної") : T("Закріпити на головній"),
