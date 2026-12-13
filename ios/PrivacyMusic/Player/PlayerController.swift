@@ -55,7 +55,18 @@ final class PlayerController: ObservableObject {
     /// Whether sound actually comes out is `player.timeControlStatus`; nothing else may set this to true.
     @Published private(set) var isPlaying = false
     @Published private(set) var isBuffering = false
-    @Published private(set) var position: Double = 0
+    final class Progress: ObservableObject {
+        @Published fileprivate(set) var seconds: Double = 0
+    }
+    let progress = Progress()
+    private(set) var position: Double {
+        get { progress.seconds }
+        set { if newValue.isFinite && progress.seconds != newValue { progress.seconds = max(0, newValue) } }
+    }
+    var loadingLabel: String? {
+        guard isBuffering else { return nil }
+        return phase == .resolving || waitingForEQ ? T("Підготовка…") : T("Буферизація…")
+    }
     @Published private(set) var duration: Double = 0
     @Published var failure: Failure?
 
@@ -84,7 +95,7 @@ final class PlayerController: ObservableObject {
     private var controlObservation: NSKeyValueObservation?
     private var itemObservers: [NSObjectProtocol] = []
     private var sessionObservers: [NSObjectProtocol] = []
-    private(set) var phase: Phase = .idle
+    @Published private(set) var phase: Phase = .idle
     /// The position the next seek (or the start of the item being prepared) must reach. The latest seek wins.
     private var pendingSeek: Double?
     /// Bumped by every load and by clearing: a resolver result or item callback from an older load is ignored.
