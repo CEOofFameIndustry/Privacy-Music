@@ -20,19 +20,19 @@ permissions:
   contents: read
 
 concurrency:
-  group: ios-${{ github.ref }}
+  group: ios-26-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   # Pinned Xcode. To move to a newer one, change both lines together and check the runner image's list:
-  # https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md
-  XCODE_VERSION: "16.4"
-  DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+  # https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md
+  XCODE_VERSION: "26.6"
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
   BUILD_NUMBER: ${{ github.run_number }}
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     defaults:
       run:
@@ -49,6 +49,9 @@ jobs:
             echo "::error::Xcode $XCODE_VERSION is not on this runner. Installed:"; ls -d /Applications/Xcode*.app; exit 1
           fi
           xcodebuild -version | tee build/logs/xcode-version.txt
+          xcrun swift --version | tee -a build/logs/xcode-version.txt
+          xcrun --sdk iphoneos --show-sdk-version | tee -a build/logs/xcode-version.txt
+          xcrun simctl list runtimes | tee -a build/logs/xcode-version.txt
           sw_vers | tee -a build/logs/xcode-version.txt
 
       - name: Install XcodeGen
@@ -72,7 +75,7 @@ jobs:
           def version(runtime):
               m = re.search(r"iOS-(\d+)-(\d+)", runtime)
               return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
-          phones = [(version(rt), d["udid"]) for rt, ds in devices.items() if "iOS" in rt for d in ds if d["name"].startswith("iPhone")]
+          phones = [(version(rt), d["udid"]) for rt, ds in devices.items() if version(rt)[0] == 26 for d in ds if d["name"].startswith("iPhone")]
           print(max(phones)[1] if phones else "")')
           if [ -z "$UDID" ]; then echo "::error::No iPhone simulator available"; xcrun simctl list devices available; exit 1; fi
           xcrun simctl list devices available | grep "$UDID" | tee build/logs/simulator.txt
