@@ -28,7 +28,7 @@ Run IDs link to https://github.com/CEOofFameIndustry/Privacy-Music/actions/runs/
 
 | Metric | Baseline | Candidate | Difference | Sample count | Method |
 |---|---|---|---|---|---|
-| Resolver elapsed | 6.105 s on main | pending | unavailable | 1 baseline | Live test on one known song, wall clock. Block A separately recorded 6.359 s once. These are different runner sessions. |
+| Resolver elapsed | 6.105 s on main | 6.070 s | −0.035 s, inconclusive | 1 per build | Live test on one known song, wall clock. Block A separately recorded 6.359 s once. These are different runner sessions. |
 | Tap to first progressing time, stalls, inter-track silence, energy | unavailable | unavailable | unavailable | 0 | Instruments and physical output capture required |
 
 The source wait in Music/StreamResolver.resolve is computed after the player response. If positive, it sleeps the remaining provider interval plus 0.6 s. It occurs before AVPlayerItem creation. Its contribution to the particular five-second complaint has not been measured. No waiting policy or source access controls were removed. Capture cache hit, joined work and cold resolution separately. Measure actual output with known continuous adjacent audio, excluding silence encoded into the source.
@@ -58,4 +58,17 @@ The source wait in Music/StreamResolver.resolve is computed after the player res
 
 ## Build ledger
 
+**Final CI passed.** Run 49134580061 on iPhone 17 Pro Max simulator, Xcode 26.6, Swift 6.3.3, XcodeGen 2.49.0. 42 offline tests and 4 separate live provider tests passed without skips. Includes real tap attachment to TestTone, restore, seek, pause, prefetch replacement, Link key readback via mocks, redirect policy, Retry-After and HTTP range checks. Live tests exercised search, home, album/radio and two media ranges. A successful guest lookup from this runner does not establish universal access or solve verification challenges. No physical device results. Linux verified 205 localized keys in ten languages and git diff --check.
+
+
 - [49133747151](https://github.com/CEOofFameIndustry/Privacy-Music/actions/runs/49133747151) • intermediate 5bc7467, 37/37 offline tests passed, including the original failing restore case. Unsigned 0.3.0 build 31, Xcode 26.6 (17F113), SDK 26.5, XcodeGen 2.49.0. Verified archive integrity, app and widget Info.plist and executable intent symbols, 10 language files, EJS, WAV and SHA-256. Later commits add serial downloads, Keychain staging, policy changes and tests.
+- [49133437896](https://github.com/CEOofFameIndustry/Privacy-Music/actions/runs/49133437896) • earlier playback checkpoint 3999682 on Xcode 16.4. All 37 offline tests passed and the Release build succeeded. The new UI requires Xcode 26. This earlier run does not verify final UI fallback on iOS 17.
+- [49134580061](https://github.com/CEOofFameIndustry/Privacy-Music/actions/runs/49134580061) • unsigned Release candidate `PrivacyMusic-0.3.0-32-unsigned.ipa`, code `25b088cae5357e904d676230ca7f488c85fdb5f2`. SHA-256 `c4b2ec1147d9cdf1bbf6756411e724d3ec3221303b61492ea91c39b872c0bf92` matched both the manifest and checksum file. Local verification of 32 ZIP entries passed CRC, path and basic secret-pattern checks. No provisioning profile or signing folder. App `io.github.ceooffameindustry.privacymusic` and extension suffix `.widgets` both target 17.0. SDK 26.5, Xcode 26.6 (17F113). Background audio, local network explanation, Live Activities, WidgetKit extension, intent names in both executables, ten translations, test tone and EJS present. No tracking prompt, Bonjour services or arbitrary-load exception. Static checks do not prove runtime behavior or absence of every secret.
+
+### Device acceptance order
+
+1. Verify matching signing identity, exported data and a safe prior version. Compare before and after, including peer identity. Git checkout, downgrade and data recovery are independent operations.
+2. Restore a nonzero paused queue offline. Test Play, Pause during resolution, immediate Next, repeat, scrubbing and interruption during initial seek. Unplug headphones and check for unintended speaker output.
+3. Compare EQ on/off and per-song settings with local, downloaded and online sources. Record transitions and first audible sound separately from signposts.
+4. Check lock screen, widget buttons, Live Activity privacy, keyboard, iPad and small phone layouts. Disable Link during pairing and reconnect. Confirm no later transfer.
+5. Use matched volume, route, network, battery mode and ambient conditions. Profile stalls, launch, transitions, constrained network, scrolling, memory and energy. No physical checks were performed here.
