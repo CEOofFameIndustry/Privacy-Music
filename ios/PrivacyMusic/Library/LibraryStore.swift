@@ -20,6 +20,7 @@ final class LibraryStore: ObservableObject {
     // MARK: Import from the Files app
 
     func importFiles(_ urls: [URL]) async {
+        guard writable else { return }
         isImporting = true
         defer { isImporting = false }
         var errors: [String] = []
@@ -78,31 +79,33 @@ final class LibraryStore: ObservableObject {
     // MARK: Editing
 
     func delete(_ track: Track) {
-        guard !track.isBundled else { return }
+        guard writable, !track.isBundled, tracks.contains(track) else { return }
+        let old = tracks
         tracks.removeAll { $0.id == track.id }
+        guard save() else { tracks = old; return }
         if let url = track.fileURL { try? FileManager.default.removeItem(at: url) }
         if let cover = track.coverURL { try? FileManager.default.removeItem(at: cover) }
-        save()
     }
 
     // MARK: Persistence
 
+    private var writable = true
+
     private func load() {
-        guard let data = try? Data(contentsOf: Storage.libraryFile) else { return }
-        do {
-            tracks = try JSONDecoder().decode([Track].self, from: data)
-        } catch {
-            // Keep the unreadable file for inspection instead of overwriting it with an empty library.
-            try? FileManager.default.moveItem(at: Storage.libraryFile,
-                                              to: Storage.root.appendingPathComponent("library.broken-\(Int(Date().timeIntervalSince1970)).json"))
+        do { tracks = try Storage.read([Track].self, from: Storage.libraryFile) ?? [] }
+        catch {
+            writable = false
+            importErrors = [T("Не вдалося зберегти медіатеку: {0}", error.localizedDescription)]
         }
     }
 
-    private func save() {
+    @discardableResult private func save() -> Bool {
         do {
             try Storage.write(try JSONEncoder().encode(tracks), to: Storage.libraryFile)
+            return true
         } catch {
             importErrors = [T("Не вдалося зберегти медіатеку: {0}", error.localizedDescription)]
+            return false
         }
     }
 }

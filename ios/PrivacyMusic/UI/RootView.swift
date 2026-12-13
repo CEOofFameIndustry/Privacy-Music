@@ -21,6 +21,9 @@ struct RootView: View {
             NowPlayingView()
         }
         .sheet(item: $music.addToPlaylist) { pick in AddToPlaylistSheet(songs: pick.songs) }
+        .alert(T("Медіатека"), isPresented: Binding(get: { music.storageError != nil }, set: { if !$0 { music.storageError = nil } })) {
+            Button(T("Закрити"), role: .cancel) {}
+        } message: { Text(music.storageError ?? "") }
         .alert(T("Завантаження"), isPresented: Binding(get: { downloads.lastError != nil }, set: { if !$0 { downloads.lastError = nil } })) {
             Button(T("Закрити"), role: .cancel) {}
         } message: { Text(downloads.lastError ?? "") }

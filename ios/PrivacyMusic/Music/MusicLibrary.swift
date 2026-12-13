@@ -51,11 +51,19 @@ final class MusicLibrary: ObservableObject {
 
     nonisolated static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
+    @Published var storageError: String?
+    private var writable = true
+
     init() {
-        if let data = try? Data(contentsOf: Storage.musicFile), let s = try? JSONDecoder().decode(Stored.self, from: data) {
-            liked = s.liked; likedAt = s.likedAt; playlists = s.playlists; plays = s.plays; songs = s.songs; tombs = s.tombs; statsOn = s.statsOn
-        } else if let data = try? Data(contentsOf: Storage.likesFile), let list = try? JSONDecoder().decode([Song].self, from: data) {
-            liked = list // likes from 0.3.0
+        do {
+            if let s = try Storage.read(Stored.self, from: Storage.musicFile) {
+                liked = s.liked; likedAt = s.likedAt; playlists = s.playlists; plays = s.plays; songs = s.songs; tombs = s.tombs; statsOn = s.statsOn
+            } else if let list = try Storage.read([Song].self, from: Storage.likesFile) {
+                liked = list // likes from 0.3.0
+            }
+        } catch {
+            writable = false
+            storageError = T("Не вдалося зберегти медіатеку: {0}", error.localizedDescription)
         }
         if let data = try? Data(contentsOf: Storage.searchesFile), let list = try? JSONDecoder().decode([String].self, from: data) { searches = list }
     }
@@ -64,9 +72,11 @@ final class MusicLibrary: ObservableObject {
     func touch() { version += 1 }
 
     func save() {
+        guard writable else { return }
         version += 1
         let s = Stored(liked: liked, likedAt: likedAt, playlists: playlists, plays: plays, songs: songs, tombs: tombs, statsOn: statsOn)
-        if let data = try? JSONEncoder().encode(s) { try? Storage.write(data, to: Storage.musicFile) }
+        do { try Storage.write(JSONEncoder().encode(s), to: Storage.musicFile) }
+        catch { storageError = T("Не вдалося зберегти медіатеку: {0}", error.localizedDescription) }
     }
 
     // MARK: likes

@@ -37,6 +37,12 @@ enum Storage {
         try? downloadsURL.setResourceValues(excluded)
     }
 
+    /// Only a missing file means first launch. Locked, unreadable or corrupt stores must survive.
+    static func read<T: Decodable>(_ type: T.Type, from file: URL) throws -> T? {
+        do { return try JSONDecoder().decode(type, from: Data(contentsOf: file)) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+    }
+
     /// Writes atomically with the strongest file protection that still allows background playback to save state.
     static func write(_ data: Data, to url: URL) throws {
         try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])

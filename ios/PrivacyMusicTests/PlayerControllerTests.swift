@@ -182,6 +182,17 @@ final class PlayerControllerTests: XCTestCase {
 
     // MARK: 5–6: restore and seeks
 
+    func testUnreadableQueueSurvivesSave() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let original = Data("{incomplete".utf8)
+        try original.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let player = makePlayer(stateFile: file)
+        player.enqueue(song("A"))
+        player.saveState()
+        XCTAssertEqual(try Data(contentsOf: file), original)
+    }
+
     private struct SavedStateFixture: Codable {
         var trackIDs: [String]
         var index: Int

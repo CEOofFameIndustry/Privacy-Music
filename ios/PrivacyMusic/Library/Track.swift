@@ -35,12 +35,13 @@ struct Track: Identifiable, Codable, Hashable {
             let ext = (fileName as NSString).pathExtension
             return Bundle.main.url(forResource: name, withExtension: ext)
         }
+        guard !fileName.isEmpty, !fileName.contains("/"), fileName != ".", fileName != ".." else { return nil }
         return Storage.music.appendingPathComponent(fileName)
     }
 
     /// A local picture: the cover saved at import, or a YouTube Music cover once it is in the cache.
     var coverURL: URL? {
         if isRemote { return ImageCache.cached(thumbnail) }
-        return hasCover ? Storage.covers.appendingPathComponent("\(id).jpg") : nil
+        return hasCover && !id.contains("/") ? Storage.covers.appendingPathComponent("\(id).jpg") : nil
     }
 }

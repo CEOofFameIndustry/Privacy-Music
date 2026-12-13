@@ -688,8 +688,10 @@ final class PlayerController: ObservableObject {
         var remote: [Track]?
     }
 
+    private var stateWritable = true
+
     func saveState() {
-        guard let file = deps.stateFile else { return }
+        guard stateWritable, let file = deps.stateFile else { return }
         lastSaved = Date()
         let state = SavedState(trackIDs: queue.map(\.id), index: index, position: position, remote: queue.filter(\.isRemote))
         if let data = try? JSONEncoder().encode(state) {
@@ -700,8 +702,15 @@ final class PlayerController: ObservableObject {
     /// Brings back the last queue and position, paused. Playback starts only when the user presses Play.
     /// Nothing is prepared here: no address lookup, no prefetch, no audio session, no equalizer.
     private func restoreState() {
-        guard let file = deps.stateFile, let data = try? Data(contentsOf: file),
-              let state = try? JSONDecoder().decode(SavedState.self, from: data) else { return }
+        guard let file = deps.stateFile else { return }
+        let state: SavedState
+        do {
+            guard let saved = try Storage.read(SavedState.self, from: file) else { return }
+            state = saved
+        } catch {
+            stateWritable = false
+            return
+        }
         var restored: [Track] = []
         var newIndex = 0
         for (i, id) in state.trackIDs.enumerated() {
