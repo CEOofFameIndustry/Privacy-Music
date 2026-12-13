@@ -231,7 +231,13 @@ struct DownloadsView: View {
             if !downloads.progress.isEmpty {
                 Section(T("Завантажується")) {
                     ForEach(downloads.progress.sorted(by: { $0.key < $1.key }), id: \.key) { id, p in
-                        ProgressView(value: p) { Text(id).font(.caption.monospaced()) }
+                        HStack {
+                            ProgressView(value: p) { Text(id).font(.caption.monospaced()) }
+                            Button { downloads.cancel(id) } label: {
+                                Image(systemName: "xmark.circle").frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel(T("Скасувати завантаження"))
+                        }
                     }
                 }
             }
@@ -239,7 +245,7 @@ struct DownloadsView: View {
                 ForEach(Array(downloads.songs.enumerated()), id: \.element.id) { i, s in
                     Button { player.playSongs(downloads.songs, startAt: i) } label: { SongRow(song: s) }.buttonStyle(.plain)
                 }
-                .onDelete { idx in for i in idx { downloads.remove(downloads.songs[i].id) } }
+                .onDelete { idx in for id in idx.map({ downloads.songs[$0].id }) { downloads.remove(id) } }
             } footer: {
                 if !downloads.songs.isEmpty { Text(ByteCountFormatter.string(fromByteCount: downloads.bytesUsed, countStyle: .file)) }
             }
