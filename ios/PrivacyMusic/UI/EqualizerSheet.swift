@@ -11,7 +11,10 @@ struct EqualizerSheet: View {
 
     private var songID: String? { player.current.map { $0.videoId ?? $0.id } }
     private var songMode: Bool { perSong && songID != nil }
-    private var gains: [Float] { songMode ? (eq.state.songs[songID!] ?? eq.state.gains) : eq.state.gains }
+    private var gains: [Float] {
+        let values = songMode ? (eq.state.songs[songID!] ?? eq.state.gains) : eq.state.gains
+        return values.count == Equalizer.freqs.count ? values : Equalizer.flat
+    }
     private var on: Bool { songMode ? eq.state.songs[songID!] != nil : eq.state.on }
 
     private func store(_ g: [Float]) { if songMode, let id = songID { eq.setSong(id, g) } else { eq.setGains(g) } }

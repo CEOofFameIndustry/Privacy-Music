@@ -41,10 +41,24 @@ final class Equalizer: ObservableObject {
         apply()
     }
 
+    private var pendingSave: Task<Void, Never>?
+
     private func update(_ change: (inout State) -> Void) {
         change(&state)
-        if let data = try? JSONEncoder().encode(state) { UserDefaults.standard.set(data, forKey: Self.key) }
         apply()
+        pendingSave?.cancel()
+        pendingSave = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.flush()
+        }
+    }
+
+    func flush() {
+        guard pendingSave != nil, let data = try? JSONEncoder().encode(state) else { return }
+        pendingSave?.cancel()
+        pendingSave = nil
+        UserDefaults.standard.set(data, forKey: Self.key)
         MusicLibrary.shared.touch()
     }
 
