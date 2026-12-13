@@ -331,6 +331,10 @@ enum YTParser {
                 if s.thumbnail == nil { s.thumbnail = h.thumbnail }
                 if s.album == nil { s.album = NameRef(name: h.title, id: browseId) }
                 if s.artists.isEmpty { s.artists = artists }
+                if s.year == nil {
+                    let last = h.subtitle.components(separatedBy: "•").last?.trimmingCharacters(in: .whitespaces) ?? ""
+                    if let year = Int(last), (1900...2100).contains(year) { s.year = year }
+                }
                 return .song(s)
             }
         }

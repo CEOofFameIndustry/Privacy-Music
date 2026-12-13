@@ -20,6 +20,7 @@ struct PhonePlayer: View {
     @Environment(\.accessibilityReduceTransparency) private var solid
     @State private var panel: Panel?
     @State private var sheet: Sheet?
+    @Environment(\.phoneLimited) private var limited
     @State private var artworkImage: UIImage?
     private struct Preview: Identifiable {
         let id = UUID()
@@ -67,7 +68,9 @@ struct PhonePlayer: View {
             if path == nil, !PhonePolicy.offline, let thumbnail = track.thumbnail {
                 path = await ImageCache.shared.load(thumbnail)
             }
-            guard !Task.isCancelled, let path, let image = UIImage(contentsOfFile: path.path) else { return }
+            guard !Task.isCancelled, let path,
+                  let image = await CoverMemory.picture("art:" + path.path, local: path, side: 1080),
+                  !Task.isCancelled else { return }
             artworkImage = image
         }
         .onChange(of: player.current?.id) { _, _ in lyricOffset = 0 }
@@ -108,10 +111,13 @@ struct PhonePlayer: View {
         GeometryReader { proxy in
             ZStack {
                 palette.base
-                if palette.ambient && !solid {
+                if palette.ambient && !solid && !limited, let image = artworkImage {
                     let side = max(proxy.size.width, proxy.size.height)
-                    cover(side)
-                        .blur(radius: 52 + palette.blur)
+                    Image(uiImage: image).resizable().scaledToFill()
+                        .frame(width: 96, height: 96)
+                        .blur(radius: 7 + palette.blur / 8)
+                        .drawingGroup()
+                        .scaleEffect(side / 80)
                         .opacity(palette.dark ? 0.65 : 0.37)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
@@ -150,7 +156,7 @@ struct PhonePlayer: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .accessibilityHidden(true)
         } else {
-            CoverView(track: player.current, size: side)
+            CoverView(track: nil, size: side)
         }
     }
 

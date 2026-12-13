@@ -13,12 +13,14 @@ enum MusicRoute: Hashable {
 struct RemoteImage: View {
     let url: String?
     var round = false
+    var thumbnail = false
+    private var imageKey: String? { url.map { thumbnail ? $0 + "#square150" : $0 } }
     @State private var picture: (String, UIImage)?
 
     var body: some View {
         Rectangle().fill(.quaternary)
             .overlay {
-                if let image = picture?.0 == url ? picture?.1 : CoverMemory.hit(url) {
+                if let image = picture?.0 == imageKey ? picture?.1 : CoverMemory.hit(imageKey) {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
                     LinearGradient(colors: [.indigo.opacity(0.4), .pink.opacity(0.28), .purple.opacity(0.2)],
@@ -28,9 +30,13 @@ struct RemoteImage: View {
             }
         .contentShape(Rectangle())
         .clipShape(round ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous)))
-        .task(id: url) {
-            guard let url, let image = await CoverMemory.picture(url), !Task.isCancelled else { return }
-            picture = (url, image)
+        .task(id: imageKey) {
+            guard let url, let key = imageKey, picture?.0 != key else { return }
+            if let image = CoverMemory.hit(key) { picture = (key, image); return }
+            guard let file = await ImageCache.shared.load(url), !Task.isCancelled,
+                  let image = await CoverMemory.picture(key, local: file, side: thumbnail ? 150 : nil),
+                  !Task.isCancelled else { return }
+            picture = (key, image)
         }
         .accessibilityHidden(true)
     }
@@ -50,7 +56,7 @@ struct SongRow: View {
             if let index {
                 Text("\(index + 1)").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 26)
             } else {
-                RemoteImage(url: YTParser.resize(song.thumbnail, 120)).frame(width: 48, height: 48)
+                RemoteImage(url: YTParser.resize(song.thumbnail, 120), thumbnail: true).frame(width: 48, height: 48)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(song.title).lineLimit(type.isAccessibilitySize ? nil : 2)
@@ -151,7 +157,7 @@ struct ItemRow: View {
             SongRow(song: s)
         } else {
             HStack(spacing: 12) {
-                RemoteImage(url: YTParser.resize(item.thumbnail, 120), round: item.isArtist).frame(width: 48, height: 48)
+                RemoteImage(url: YTParser.resize(item.thumbnail, 120), round: item.isArtist, thumbnail: true).frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(item.title).lineLimit(1)
                     Text(item.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)

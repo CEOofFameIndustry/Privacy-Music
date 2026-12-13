@@ -218,7 +218,7 @@ struct PhoneTasteHome: View {
             for await mix in tasks {
                 guard !Task.isCancelled, artists == taste.artists else { tasks.cancelAll(); return }
                 fetched.append(mix)
-                if fetched.count > mixes.count { mixes = fetched }
+                if fetched.count > mixes.count && (fetched.count == 1 || fetched.count % 4 == 0) { mixes = fetched }
                 if let artist = pending.next() { tasks.addTask { await TasteMix.fetch(artist) } }
             }
         }

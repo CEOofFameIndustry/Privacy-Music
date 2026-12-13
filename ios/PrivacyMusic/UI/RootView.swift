@@ -169,9 +169,9 @@ private struct PlaybackFailureAlert: ViewModifier {
             Button(T("Пропустити")) { player.skipFailed() }
             Button(T("Закрити"), role: .cancel) {}
         } message: { failure in
-            Text(verbatim: failure.track.displayTitle + "\n" + failure.message + (failure.needsLogin ?
-                (StreamResolver.ageCheck(failure.message) ? "\nПідтвердьте вік у YouTube." :
-                 "\nГостьовий доступ обмежено. Фонові запити аудіо призупинено.") : ""))
+            Text(verbatim: failure.track.displayTitle + "\n" + (failure.needsLogin ?
+                (StreamResolver.ageCheck(failure.message) ? "YouTube просить підтвердити вік. Відкрийте пісню в YouTube." :
+                 "YouTube просить увійти. Спробуйте вбудований плеєр або відкрийте оригінал.") : failure.message))
         }
         .sheet(item: $embedded) { track in YouTubePlayback(track: track) }
         .sheet(item: Binding(get: { enabled ? player.officialTrack : nil }, set: { if enabled { player.officialTrack = $0 } })) { track in

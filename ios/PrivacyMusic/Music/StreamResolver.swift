@@ -5,8 +5,8 @@ import JavaScriptCore
 ///
 /// The same open method yt-dlp uses (the Android app uses NewPipe, the computer yt-dlp): YouTube's TV player answer,
 /// whose addresses carry two small puzzles from YouTube's player script. The puzzles are solved on the phone by
-/// yt-dlp's public-domain solver (Resources/ejs) running in Apple's JavaScriptCore. YouTube opens the address only
-/// after the length of the ad it would have shown (a few seconds); we wait that long instead of showing the ad.
+/// yt-dlp's public-domain solver (Resources/ejs) running in Apple's JavaScriptCore. The server may enforce
+/// an availability window. Requests that require verification are never treated as playable.
 /// Only guest requests: no account, no cookies.
 actor StreamResolver {
     static let shared = StreamResolver()
@@ -21,6 +21,7 @@ actor StreamResolver {
         let url: URL
         let expires: Date
         let duration: Double?
+        var artist: String?
     }
 
     private static let userAgent = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1"
@@ -235,7 +236,8 @@ actor StreamResolver {
         let millis = format.s("approxDurationMs").flatMap(Double.init) ?? (format["approxDurationMs"] as? NSNumber)?.doubleValue
         let seconds = millis.map { $0 / 1000 } ?? answer.o("videoDetails")?.s("lengthSeconds").flatMap(Double.init)
         let duration = seconds.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
-        return Resolved(url: url, expires: expire, duration: duration)
+        let artist = answer.o("videoDetails")?.s("author")?.replacingOccurrences(of: " - Topic", with: "")
+        return Resolved(url: url, expires: expire, duration: duration, artist: artist)
     }
 
     /// Seconds of the pre-roll ad (its skip point if it can be skipped), as yt-dlp reads them.

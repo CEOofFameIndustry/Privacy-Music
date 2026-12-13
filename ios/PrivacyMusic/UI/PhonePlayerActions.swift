@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct PhonePlayerRating: View {
+    var palette = PhonePalette()
     @EnvironmentObject private var music: MusicLibrary
     @ObservedObject private var taste = PhoneTaste.shared
     let song: Song
@@ -28,7 +29,7 @@ struct PhonePlayerRating: View {
                 PhoneActionRow(title: title, symbol: symbol)
             } else {
                 Image(systemName: symbol).font(.title2.weight(.medium)).frame(width: 44, height: 44)
-                    .foregroundStyle(active && !negative ? Color.accentColor : Color.primary)
+                    .foregroundStyle(active && !negative ? palette.tint : Color.primary)
             }
         }
         .accessibilityLabel(title)

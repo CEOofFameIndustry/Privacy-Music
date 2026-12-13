@@ -2,7 +2,7 @@
 
 /// The build runner uses an older SDK. Only the public UIKit factory is looked up at runtime.
 @protocol PMGlassFactory <NSObject>
-+ (UIVisualEffect *)effectWithStyle:(NSInteger)style;
++ (UIVisualEffect * _Nullable)effectWithStyle:(NSInteger)style;
 @end
 
 static inline UIVisualEffect * _Nullable PMRegularGlass(void) {
