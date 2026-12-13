@@ -296,6 +296,24 @@ final class PlayerControllerTests: XCTestCase {
         XCTAssertNotNil(player.current)
     }
 
+    func testQueueMutationRefreshesOnlyNextRemoteAddress() async throws {
+        let player = makePlayer(downloaded: ["A": try tone("A"), "D": try tone("D")])
+        player.play([song("A"), song("B")], startAt: 0)
+        try await eventually("B prefetched") { self.prefetches.all == ["B"] }
+        let generation = player.loadGeneration
+        player.playNext(song("C"))
+        try await eventually("C prefetched") { self.prefetches.all == ["B", "C"] }
+        player.playNext(song("D"))
+        player.pause()
+        player.playNext(song("E"))
+        XCTAssertEqual(player.loadGeneration, generation)
+        XCTAssertEqual(prefetches.all, ["B", "C"])
+        player.next()
+        XCTAssertEqual(player.current?.videoId, "E")
+        XCTAssertEqual(player.phase, .idle)
+        XCTAssertNil(player.loadedItemURL)
+    }
+
     func testRepeatOneAndDuplicateCompletion() async throws {
         let player = makePlayer(downloaded: ["A": try tone("A")])
         setRepeat(.one, on: player)

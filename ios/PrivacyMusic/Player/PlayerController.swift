@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Network
 import SwiftUI // IndexSet-based move/remove used by the queue list
 
 /// The one playback controller: an AVPlayer plus our own queue (so "previous" and restoring work simply).
@@ -104,8 +105,7 @@ final class PlayerController: ObservableObject {
     private(set) var seekGeneration = 0
     /// Bumped by every new queue: a late radio answer must not extend a queue it was not asked for.
     private var radioGeneration = 0
-    /// The resolver wait of the current load. Cancelled when the load is replaced (saves work; correctness comes
-    /// from `loadGeneration`, because the shared resolver task itself keeps running).
+    /// The EQ and resolver waits belong to this load only.
     private var eqTask: Task<Void, Never>?
     private var waitingForEQ = false
     private var loadTask: Task<Void, Never>?
@@ -132,9 +132,22 @@ final class PlayerController: ObservableObject {
     // MARK: Audio session
 
     private func configureSession() {
-        // Setting the category does not activate audio or ask for any permission; activation happens on Play.
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         let center = NotificationCenter.default
+        for name in [ProcessInfo.thermalStateDidChangeNotification, Notification.Name.NSProcessInfoPowerStateDidChange] {
+            sessionObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.prepareNext() }
+            })
+        }
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            let allowed = path.status == .satisfied && !path.isConstrained
+            Task { @MainActor in
+                self?.networkAllowsPrefetch = allowed
+                self?.prepareNext()
+            }
+        }
+        monitor.start(queue: .main)
+        networkMonitor = monitor
         sessionObservers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] note in
             guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                   AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable else { return }
@@ -151,6 +164,9 @@ final class PlayerController: ObservableObject {
         })
     }
 
+    private var networkMonitor: NWPathMonitor?
+    private var networkAllowsPrefetch = false
+    private var sessionConfigured = false
     private var interrupted = false
     private var trace = PlaybackTrace()
     private var firstTime: Double?
@@ -164,7 +180,14 @@ final class PlayerController: ObservableObject {
               player.rate == 0 else { return }
         if deps.systemIntegration {
             trace.mark("Activate session")
-            do { try AVAudioSession.sharedInstance().setActive(true) }
+            do {
+                let session = AVAudioSession.sharedInstance()
+                if !sessionConfigured {
+                    try session.setCategory(.playback, mode: .default)
+                    sessionConfigured = true
+                }
+                try session.setActive(true)
+            }
             catch {
                 isPlaying = false
                 if let current { failure = Failure(track: current, message: error.localizedDescription) }
@@ -193,6 +216,7 @@ final class PlayerController: ObservableObject {
     private func transportChanged() {
         // A natural end can publish .paused before the end notification. KVO does not own intent.
         if player.timeControlStatus == .playing { trace.mark("Transport playing") }
+        prepareNext()
         if player.timeControlStatus != .playing { lastMediaTime = nil }
         refreshBuffering()
         publishState()
@@ -275,6 +299,7 @@ final class PlayerController: ObservableObject {
     /// `prepare: false` (restoring, enqueueing into an empty queue) only shows the entry: no network, no item,
     /// no audio session, no equalizer; Play prepares it from `position`.
     private func loadCurrent(autoplay: Bool, startAt: Double = 0, prepare: Bool = true) {
+        restoredOnly = false
         invalidateLoad()
         trace = PlaybackTrace()
         trace.mark("Load accepted")
@@ -295,7 +320,7 @@ final class PlayerController: ObservableObject {
             publishState()
             return
         }
-        guard prepare else {
+        guard prepare, !interrupted else {
             player.pause()
             player.replaceCurrentItem(with: nil)
             phase = .idle
@@ -424,14 +449,20 @@ final class PlayerController: ObservableObject {
 
     /// Address only. Never opens a second AVPlayerItem.
     private func prepareNext() {
-        guard isPlaying, phase == .ready, repeatMode != .one,
+        if deps.systemIntegration {
+            let process = ProcessInfo.processInfo
+            guard networkAllowsPrefetch, !process.isLowPowerModeEnabled,
+                  process.thermalState != .serious, process.thermalState != .critical,
+                  player.timeControlStatus == .playing else { cancelPrefetch(); return }
+        }
+        guard isPlaying, phase == .ready, !waitingForEQ, repeatMode != .one,
               let next = nextIndex, next != index, let id = queue[next].videoId,
               deps.downloadedFile(id) == nil else { cancelPrefetch(); return }
         guard prefetchID != id else { return }
         cancelPrefetch()
         prefetchID = id
         let prefetch = deps.prefetch
-        prefetchTask = Task { await prefetch(id) }
+        prefetchTask = Task { if !Task.isCancelled { await prefetch(id) } }
     }
 
     private func itemStatusChanged(_ itemID: ObjectIdentifier, generation: Int, track: Track) {
@@ -573,6 +604,7 @@ final class PlayerController: ObservableObject {
 
     func resume() {
         guard current != nil, !interrupted else { return }
+        failure = nil
         switch phase {
         case .idle, .failed:
             // Nothing prepared (restored, enqueued, failed): prepare now, from the shown position.
@@ -637,6 +669,7 @@ final class PlayerController: ObservableObject {
     func seek(to seconds: Double) {
         guard current != nil, seconds.isFinite else { return }
         let target = max(0, duration > 0 ? min(seconds, duration) : seconds)
+        restoredOnly = false
         position = target
         switch phase {
         case .ready, .seeking:
@@ -679,6 +712,7 @@ final class PlayerController: ObservableObject {
 
     func playNext(_ track: Track) {
         if queue.isEmpty { play([track], startAt: 0); return }
+        restoredOnly = false
         queue.insert(track, at: index + 1)
         prepareNext()
         saveState()
@@ -687,6 +721,7 @@ final class PlayerController: ObservableObject {
 
     func enqueue(_ track: Track) {
         if queue.isEmpty { queue = [track]; index = 0; loadCurrent(autoplay: false, prepare: false); return }
+        restoredOnly = false
         queue.append(track)
         prepareNext()
         saveState()
@@ -698,6 +733,7 @@ final class PlayerController: ObservableObject {
     func remove(at offsets: IndexSet) {
         let removable = offsets.filter { $0 != index && queue.indices.contains($0) }
         let before = removable.filter { $0 < index }.count
+        restoredOnly = false
         queue.remove(atOffsets: IndexSet(removable))
         index -= before
         prepareNext()
@@ -711,6 +747,7 @@ final class PlayerController: ObservableObject {
         var order = Array(queue.indices)
         order.move(fromOffsets: offsets, toOffset: destination)
         let old = queue
+        restoredOnly = false
         queue = order.map { old[$0] }
         index = order.firstIndex(of: currentIndex) ?? 0
         assert(current?.id == currentID)
@@ -723,6 +760,7 @@ final class PlayerController: ObservableObject {
     func forget(_ track: Track) {
         let wasCurrent = current?.id == track.id
         let before = queue[..<min(index, queue.count)].filter { $0.id == track.id }.count
+        restoredOnly = false
         queue.removeAll { $0.id == track.id }
         index = max(0, index - before)
         if index >= queue.count { index = max(0, queue.count - 1) }
@@ -759,13 +797,17 @@ final class PlayerController: ObservableObject {
     }
 
     private var stateWritable = true
+    private var restoredOnly = false
 
     func saveState() {
-        guard stateWritable, let file = deps.stateFile else { return }
+        guard stateWritable, !restoredOnly, let file = deps.stateFile else { return }
         lastSaved = Date()
         let state = SavedState(trackIDs: queue.map(\.id), index: index, position: position, remote: queue.filter(\.isRemote))
-        if let data = try? JSONEncoder().encode(state) {
-            try? Storage.write(data, to: file)
+        do { try Storage.write(JSONEncoder().encode(state), to: file) }
+        catch {
+            if deps.systemIntegration {
+                MusicLibrary.shared.storageError = T("Не вдалося зберегти медіатеку: {0}", error.localizedDescription)
+            }
         }
     }
 
@@ -788,6 +830,7 @@ final class PlayerController: ObservableObject {
             if i == state.index { selected = restored.count }
             restored.append(track)
         }
+        restoredOnly = true
         guard !restored.isEmpty else { return }
         queue = restored
         index = selected ?? 0
@@ -796,6 +839,8 @@ final class PlayerController: ObservableObject {
     }
 
     func shutdown() {
+        networkMonitor?.cancel()
+        networkMonitor = nil
         invalidateLoad()
         player.pause()
         if let timeObserver { player.removeTimeObserver(timeObserver) }
