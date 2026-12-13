@@ -134,7 +134,7 @@ final class PlayerController: ObservableObject {
         if failure != nil { return .failed }
         if resolving { return .resolving }
         guard let item = player.currentItem else { return .idle }
-        return item.status == .readyToPlay && !waitingForEQ && pendingSeek == nil ? .ready : .preparing
+        return item.status == .readyToPlay && (!isPlaying || started) && !waitingForEQ && pendingSeek == nil ? .ready : .preparing
     }
     var loadedItemURL: URL? { (player.currentItem?.asset as? AVURLAsset)?.url }
     var transportTime: Double { player.currentTime().seconds }
@@ -260,7 +260,7 @@ final class PlayerController: ObservableObject {
 
     private func streamFailure(_ track: Track, allowRetry: Bool = false) {
         guard isPlaying, failure == nil else { return }
-        if streaming && isPlaying && !retried && allowRetry {
+        if streaming && !retried && allowRetry && !PhonePolicy.offline {
             loadCurrent(autoplay: true, startAt: position, retry: true)
         } else {
             report(track, streaming ? T("Зв'язок із YouTube перервався.") : T("Файл пошкоджено або цей формат не підтримується."))
@@ -318,7 +318,7 @@ final class PlayerController: ObservableObject {
         started = false
         waitingForEQ = false
         player.pause()
-        if integrated { _ = Equalizer.shared.bind(nil, song: nil) }
+        if integrated { Equalizer.shared.bind(nil, song: nil) }
         radioTask?.cancel()
         radioRequest = UUID()
         monitor?.cancel()
@@ -980,6 +980,8 @@ final class PlayerController: ObservableObject {
 
     func leaveProfile() {
         PlaybackDiagnostics.shared.enabled = false
+        Equalizer.shared.flush()
+        Equalizer.shared.bind(nil, song: nil)
         pause()
         finishListening()
         radioRequest = UUID()
@@ -987,6 +989,9 @@ final class PlayerController: ObservableObject {
         resetShuffle()
         setSleepTimer(0)
         loadToken = nil
+        loadGeneration = UUID()
+        pendingSeek = nil
+        waitingForEQ = false
         officialTrack = nil
         seekToken = UUID()
         player.replaceCurrentItem(with: nil)

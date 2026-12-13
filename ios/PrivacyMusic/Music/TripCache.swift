@@ -69,11 +69,13 @@ final class TripCache: ObservableObject {
             var request = URLRequest(url: url)
             request.setValue("bytes=\(offset)-\(offset + 999999)", forHTTPHeaderField: "Range")
             let (data, http) = try await Net.response(request, for: .media)
-            guard http.statusCode == 206, !data.isEmpty,
-                  let range = http.value(forHTTPHeaderField: "Content-Range"),
-                  range.hasPrefix("bytes \(offset)-\(offset + data.count - 1)/"),
-                  let value = range.split(separator: "/").last.flatMap({ Int($0) }),
-                  value >= offset + data.count, total == 0 || total == value else { throw URLError(.badServerResponse) }
+            guard http.statusCode == 206, data.count <= 1_000_000,
+                  ["audio/mp4", "video/mp4", "application/octet-stream"].contains(http.mimeType ?? "") else {
+                throw URLError(.badServerResponse)
+            }
+            let value = try Downloads.checkedTotal(status: http.statusCode,
+                range: http.value(forHTTPHeaderField: "Content-Range"), count: data.count,
+                offset: offset, previous: total == 0 ? nil : total)
             guard value <= room else { throw CocoaError(.fileWriteOutOfSpace) }
             total = value
             try handle.write(contentsOf: data)

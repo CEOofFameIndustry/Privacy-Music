@@ -323,7 +323,7 @@ final class PlayerControllerTests: XCTestCase {
         let generation = player.loadGeneration
         player.finishedCurrent(old, generation: generation)
         let restarted = player.loadGeneration
-        XCTAssertGreaterThan(restarted, generation)
+        XCTAssertNotEqual(restarted, generation, "A repeat must create a new occurrence")
         player.finishedCurrent(old, generation: generation)
         XCTAssertEqual(restarted, player.loadGeneration)
         XCTAssertEqual(player.index, 0)
