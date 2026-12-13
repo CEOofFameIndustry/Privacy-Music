@@ -48,6 +48,35 @@ enum Net {
         }
     }
 
+    // A server cooldown applies to new operations for that origin only. Never sleep and retry.
+    actor Cooldowns {
+        private var deadlines: [String: Date] = [:]
+
+        func check(_ host: String, now: Date = Date()) throws {
+            guard let deadline = deadlines[host] else { return }
+            if deadline > now { throw HTTPError(code: 429) }
+            deadlines[host] = nil
+        }
+
+        func record(_ host: String, header: String?, now: Date = Date()) {
+            let value = header?.trimmingCharacters(in: .whitespaces) ?? ""
+            let until: Date
+            if let seconds = Int(value), seconds >= 0 {
+                until = now.addingTimeInterval(Double(seconds))
+            } else {
+                let formatter = DateFormatter()
+                formatter.locale = Locale(identifier: "en_US_POSIX")
+                formatter.timeZone = TimeZone(secondsFromGMT: 0)
+                formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss zzz"
+                until = formatter.date(from: value) ?? now.addingTimeInterval(30)
+            }
+            deadlines = deadlines.filter { $0.value > now }
+            deadlines[host] = max(until, deadlines[host] ?? now)
+        }
+    }
+
+    private static let cooldowns = Cooldowns()
+
     private static let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieAcceptPolicy = .never
@@ -64,9 +93,14 @@ enum Net {
         guard let url = request.url, allowed(url, for: purpose),
               request.httpMethod == "GET" || (request.httpMethod == "POST" && (purpose == .catalogue || purpose == .player))
         else { throw Blocked(host: "?") }
+        try await cooldowns.check(url.host?.lowercased() ?? "")
+        try Task.checkCancellation()
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse, let final = http.url, allowed(final, for: purpose)
         else { throw Blocked(host: "?") }
+        if http.statusCode == 429 {
+            await cooldowns.record(final.host?.lowercased() ?? "", header: http.value(forHTTPHeaderField: "Retry-After"))
+        }
         guard http.statusCode == 200 || (purpose == .media && http.statusCode == 206) else { throw HTTPError(code: http.statusCode) }
         guard data.count <= (purpose == .media ? 2_000_000 : 16_777_216) else { throw URLError(.dataLengthExceedsMaximum) }
         return (data, http)

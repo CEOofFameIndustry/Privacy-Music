@@ -49,6 +49,7 @@ actor StreamResolver {
     private var generations: [String: UUID] = [:]
     private var consumers: [String: Int] = [:]
     /// The TV player script (address, signature timestamp) and the guest visitor token, refreshed every few hours.
+    private let initialization = SingleFlight<(url: String, sts: Int, visitor: String?)>()
     private var player: (url: String, sts: Int, visitor: String?, fetched: Date)?
     private var preprocessed: (url: String, code: String)?
     private var context: JSContext?
@@ -100,6 +101,10 @@ actor StreamResolver {
 
     private func playerInfo() async throws -> (url: String, sts: Int, visitor: String?) {
         if let p = player, Date().timeIntervalSince(p.fetched) < 4 * 3600 { return (p.url, p.sts, p.visitor) }
+        return try await initialization.run("player") { try await self.fetchPlayerInfo() }
+    }
+
+    private func fetchPlayerInfo() async throws -> (url: String, sts: Int, visitor: String?) {
         let page = String(decoding: try await Net.data(request("https://www.youtube.com/tv"), for: .player), as: UTF8.self)
         guard let js = page.firstMatch(#""jsUrl":"([^"]+)""#) else { throw Failure(message: T("Не вдалося отримати дані програвача YouTube.")) }
         let visitor = page.firstMatch(#""visitorData":"([^"]+)""#) ?? page.firstMatch(#""VISITOR_DATA":"([^"]+)""#)
@@ -109,6 +114,7 @@ actor StreamResolver {
         guard let sts = code.firstMatch(#"(?:signatureTimestamp|sts)\s*:\s*(\d{5})"#).flatMap(Int.init) else {
             throw Failure(message: T("Не вдалося отримати дані програвача YouTube."))
         }
+        try Task.checkCancellation()
         player = (url, sts, visitor, Date())
         return (url, sts, visitor)
     }
@@ -138,6 +144,7 @@ actor StreamResolver {
         if let v = info.visitor { headers["X-Goog-Visitor-Id"] = v }
         trace.mark("Player request")
         let answer = try await Net.json(request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body: body, headers: headers), for: .player)
+        try Task.checkCancellation()
         let started = ContinuousClock.now
         trace.mark("Player response")
 
@@ -167,7 +174,7 @@ actor StreamResolver {
             let solved = try solve(playerURL: info.url, code: try await playerCode(info.url), n: n, sig: sig?.value)
             guard var parts = URLComponents(string: address) else { throw Failure(message: T("YouTube не віддав цю пісню.")) }
             var items = parts.queryItems ?? []
-            if let n, let value = solved.n { items = items.map { $0.name == "n" ? URLQueryItem(name: "n", value: value) : $0 } }
+            if n != nil, let value = solved.n { items = items.map { $0.name == "n" ? URLQueryItem(name: "n", value: value) : $0 } }
             if let sig, let value = solved.sig { items.append(URLQueryItem(name: sig.param, value: value)) }
             parts.percentEncodedQuery = items.map { "\($0.name)=\(Self.encode($0.value ?? ""))" }.joined(separator: "&")
             address = parts.string ?? address
@@ -182,6 +189,7 @@ actor StreamResolver {
         if left > 0 { try await Task.sleep(nanoseconds: UInt64((left + 0.6) * 1_000_000_000)) }
 
         trace.mark("Explicit wait end")
+        try Task.checkCancellation()
         let expire = address.firstMatch(#"[?&]expire=(\d+)"#).flatMap(Double.init).map { Date(timeIntervalSince1970: $0) } ?? Date().addingTimeInterval(5 * 3600)
         return Resolved(url: url, expires: expire)
     }

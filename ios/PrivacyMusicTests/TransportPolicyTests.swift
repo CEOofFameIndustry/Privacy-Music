@@ -2,6 +2,19 @@ import XCTest
 @testable import PrivacyMusic
 
 final class TransportPolicyTests: XCTestCase {
+    func testRetryAfterIsPerOriginAndDoesNotShrink() async throws {
+        let now = Date(timeIntervalSince1970: 0)
+        let limits = Net.Cooldowns()
+        await limits.record("test", header: "Thu, 01 Jan 1970 00:01:00 GMT", now: now)
+        await limits.record("test", header: "5", now: now)
+        try await limits.check("other", now: now)
+        do {
+            try await limits.check("test", now: now.addingTimeInterval(59))
+            XCTFail("cooldown ignored")
+        } catch let error as Net.HTTPError { XCTAssertEqual(error.code, 429) }
+        try await limits.check("test", now: now.addingTimeInterval(60))
+    }
+
     func testRedirectRebuildsGETAndRejectsPost() throws {
         var original = URLRequest(url: URL(string: "https://a.googlevideo.com/file")!)
         original.setValue("test", forHTTPHeaderField: "Authorization")
