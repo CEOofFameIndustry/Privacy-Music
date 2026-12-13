@@ -25,6 +25,23 @@ struct PrivacyMusicApp: App {
 
     var body: some Scene {
         WindowGroup {
+            if hostingTests {
+                Color.clear
+            } else {
+                appContent
+            }
+        }
+    }
+
+    private var hostingTests: Bool {
+        #if DEBUG
+        return ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        #else
+        return false
+        #endif
+    }
+
+    private var appContent: some View {
             RootView()
                 .environmentObject(library)
                 .environmentObject(player)
@@ -33,7 +50,6 @@ struct PrivacyMusicApp: App {
                 .environmentObject(link)
                 // T() reads the language directly, so rebuilding the tree on change re-translates every screen.
                 .id(language + profiles.active)
-        }
         .onChange(of: scenePhase) { _, phase in
             if UIDevice.current.userInterfaceIdiom == .phone {
                 PhoneResources.shared.update(background: phase == .background)

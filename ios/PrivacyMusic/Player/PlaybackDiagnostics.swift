@@ -70,6 +70,11 @@ final class PlaybackDiagnostics: ObservableObject {
         os_signpost(.event, log: log, name: "Attach")
     }
 
+    func event(_ name: StaticString) {
+        guard start != nil else { return }
+        os_signpost(.event, log: log, name: name)
+    }
+
     func ready() {
         guard let start, readyAt == nil else { return }
         readyAt = now - start

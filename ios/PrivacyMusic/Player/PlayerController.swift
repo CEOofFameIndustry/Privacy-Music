@@ -16,7 +16,7 @@ final class PlaybackClock: ObservableObject {
 @MainActor
 final class PlayerController: ObservableObject {
     struct Failure: Identifiable {
-        let id = UUID()
+        let id: UUID
         let track: Track
         let message: String
         var needsLogin = false
@@ -193,9 +193,11 @@ final class PlayerController: ObservableObject {
         guard !started, isPlaying, !resolving, !waitingForEQ, pendingSeek == nil, failure == nil,
               let track = current, player.currentItem?.status == .readyToPlay else { return }
         if integrated {
+            startup?.event("Session activation")
             do { try AVAudioSession.sharedInstance().setActive(true) }
             catch { report(track, T("Не вдалося відтворити")); return }
         }
+        startup?.event("Play requested")
         started = true
         player.playImmediately(atRate: 1)
         monitorProgress()
@@ -470,10 +472,12 @@ final class PlayerController: ObservableObject {
         item.preferredForwardBufferDuration = 1.5
         let generation = loadGeneration
         if integrated, let setup = Equalizer.shared.bind(item, song: track.videoId ?? track.id) {
+            startup?.event("EQ installation")
             waitingForEQ = true
             Task { [weak self] in
                 await setup.value
                 guard let self, self.loadGeneration == generation, self.player.currentItem === item else { return }
+                self.startup?.event("EQ installation finished")
                 self.waitingForEQ = false
                 self.startIfReady()
             }
@@ -761,7 +765,7 @@ final class PlayerController: ObservableObject {
         pause()
         player.replaceCurrentItem(with: nil)
         pendingSeek = nil
-        failure = Failure(track: track, message: message, needsLogin: login)
+        failure = Failure(id: loadGeneration, track: track, message: message, needsLogin: login)
     }
 
     private func finishedCurrent() {
@@ -822,7 +826,7 @@ final class PlayerController: ObservableObject {
 
     func resume() {
         guard current != nil, !isPlaying else { return }
-        if player.currentItem == nil || failure != nil {
+        if player.currentItem == nil || player.currentItem?.status == .failed || failure != nil {
             loadCurrent(autoplay: true, startAt: position)
             return
         }
@@ -916,7 +920,7 @@ final class PlayerController: ObservableObject {
         guard generation == loadGeneration, seek == seekToken, pendingSeek != nil else { return }
         pendingSeek = nil
         if !completed { pause(); return }
-        if integrated, player.currentTime().seconds.isFinite { position = max(0, player.currentTime().seconds) }
+        if player.currentTime().seconds.isFinite { position = max(0, player.currentTime().seconds) }
         startIfReady()
         refreshClock()
         saveState()
