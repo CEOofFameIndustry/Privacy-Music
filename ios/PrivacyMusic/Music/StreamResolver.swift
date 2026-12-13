@@ -82,10 +82,11 @@ actor StreamResolver {
 
     private func playerInfo() async throws -> (url: String, sts: Int, visitor: String?) {
         if let p = player, Date().timeIntervalSince(p.fetched) < 4 * 3600 { return (p.url, p.sts, p.visitor) }
-        let page = String(decoding: try await Net.data(request("https://www.youtube.com/tv")), as: UTF8.self)
+        let page = String(decoding: try await Net.data(request("https://www.youtube.com/tv"), for: .player), as: UTF8.self)
         guard let js = page.firstMatch(#""jsUrl":"([^"]+)""#) else { throw Failure(message: T("Не вдалося отримати дані програвача YouTube.")) }
         let visitor = page.firstMatch(#""visitorData":"([^"]+)""#) ?? page.firstMatch(#""VISITOR_DATA":"([^"]+)""#)
         let url = js.hasPrefix("http") ? js : "https://www.youtube.com" + js
+        guard let script = URL(string: url), Net.allowed(script, for: .player) else { throw Net.Blocked(host: "?") }
         let code = try await playerCode(url)
         guard let sts = code.firstMatch(#"(?:signatureTimestamp|sts)\s*:\s*(\d{5})"#).flatMap(Int.init) else {
             throw Failure(message: T("Не вдалося отримати дані програвача YouTube."))
@@ -99,7 +100,7 @@ actor StreamResolver {
         let file = ImageCache.file(for: url).deletingPathExtension().lastPathComponent
         let path = Storage.playerJSCache.appendingPathComponent(file + ".js")
         if let saved = try? String(contentsOf: path, encoding: .utf8), !saved.isEmpty { return saved }
-        let code = String(decoding: try await Net.data(request(url)), as: UTF8.self)
+        let code = String(decoding: try await Net.data(request(url), for: .player), as: UTF8.self)
         try? FileManager.default.removeItem(at: Storage.playerJSCache)
         try? FileManager.default.createDirectory(at: Storage.playerJSCache, withIntermediateDirectories: true)
         try? code.write(to: path, atomically: true, encoding: .utf8)
@@ -115,7 +116,7 @@ actor StreamResolver {
                              "playbackContext": ["contentPlaybackContext": ["html5Preference": "HTML5_PREF_WANTS", "signatureTimestamp": info.sts]]]
         var headers = ["X-YouTube-Client-Name": "7", "X-YouTube-Client-Version": Self.clientVersion, "Origin": "https://www.youtube.com"]
         if let v = info.visitor { headers["X-Goog-Visitor-Id"] = v }
-        let answer = try await Net.json(request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body: body, headers: headers))
+        let answer = try await Net.json(request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body: body, headers: headers), for: .player)
         let started = Date()
 
         let playability = answer.o("playabilityStatus") ?? [:]
@@ -149,7 +150,7 @@ actor StreamResolver {
             parts.percentEncodedQuery = items.map { "\($0.name)=\(Self.encode($0.value ?? ""))" }.joined(separator: "&")
             address = parts.string ?? address
         }
-        guard let url = URL(string: address), Net.allowed(url) else { throw Failure(message: T("YouTube не віддав цю пісню.")) }
+        guard let url = URL(string: address), Net.allowed(url, for: .media) else { throw Failure(message: T("YouTube не віддав цю пісню.")) }
 
         // YouTube opens the address only after the ad it wanted to show would have finished.
         let wait = Self.adWait(answer)

@@ -49,8 +49,8 @@ final class YouTubeMusicLiveTests: XCTestCase {
             var r = URLRequest(url: url)
             r.setValue("AppleCoreMedia/1.0.0.21E236 (iPhone; U; CPU OS 17_4 like Mac OS X; en_us)", forHTTPHeaderField: "User-Agent")
             r.setValue(range, forHTTPHeaderField: "Range")
-            let (data, response) = try await Net.session.data(for: r)
-            XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 206, range)
+            let (data, response) = try await Net.response(r, for: .media)
+            XCTAssertEqual(response.statusCode, 206, range)
             XCTAssertEqual(data.count, 100_000, range)
         }
         // A second call is answered from the cache at once.

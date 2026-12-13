@@ -11,16 +11,33 @@ final class Downloads: ObservableObject {
     @Published private(set) var progress: [String: Double] = [:]
     @Published var lastError: String?
 
+    nonisolated static func validID(_ id: String) -> Bool {
+        id.utf8.count == 11 && id.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95 }
+    }
+
+    nonisolated static func checkedTotal(status: Int, range: String?, count: Int, offset: Int, previous: Int?) throws -> Int {
+        let invalid = URLError(.badServerResponse)
+        guard count > 0, count <= 2_000_000 else { throw invalid }
+        if status == 200, offset == 0, previous == nil, range == nil { return count }
+        guard status == 206, let range, range.hasPrefix("bytes ") else { throw invalid }
+        let fields = range.dropFirst(6).split(separator: "/", omittingEmptySubsequences: false)
+        guard fields.count == 2, let total = Int(fields[1]), total > 0, total <= 1_073_741_824,
+              previous == nil || total == previous, offset >= 0, offset <= total - count,
+              fields[0] == "\(offset)-\(offset + count - 1)" else { throw invalid }
+        return total
+    }
+
     init() {
         if let data = try? Data(contentsOf: Storage.downloadsFile), let list = try? JSONDecoder().decode([Song].self, from: data) {
-            songs = list.filter { FileManager.default.fileExists(atPath: Self.file(for: $0.id).path) }
+            songs = list.filter { Self.validID($0.id) && FileManager.default.fileExists(atPath: Self.file(for: $0.id).path) }
         }
     }
 
-    nonisolated static func file(for id: String) -> URL { Storage.downloads.appendingPathComponent(id + ".m4a") }
+    nonisolated private static func file(for id: String) -> URL { Storage.downloads.appendingPathComponent(id + ".m4a") }
 
     /// The local copy of a song, if it is downloaded.
     nonisolated static func localFile(_ id: String) -> URL? {
+        guard validID(id) else { return nil }
         let f = file(for: id)
         return FileManager.default.fileExists(atPath: f.path) ? f : nil
     }
@@ -32,7 +49,7 @@ final class Downloads: ObservableObject {
     }
 
     func download(_ list: [Song]) {
-        for s in list where !isDownloaded(s.id) && progress[s.id] == nil && !s.isVideo {
+        for s in list where Self.validID(s.id) && !isDownloaded(s.id) && progress[s.id] == nil && !s.isVideo {
             progress[s.id] = 0
             Task { await self.fetch(s) }
         }
@@ -52,23 +69,23 @@ final class Downloads: ObservableObject {
             while total == nil || offset < total! {
                 var r = URLRequest(url: url)
                 r.setValue("bytes=\(offset)-\(offset + chunk - 1)", forHTTPHeaderField: "Range")
-                let (data, response) = try await Net.session.data(for: r)
-                guard let http = response as? HTTPURLResponse, http.statusCode == 206 || http.statusCode == 200 else {
-                    throw Net.HTTPError(code: (response as? HTTPURLResponse)?.statusCode ?? -1)
-                }
-                if total == nil {
-                    let range = http.value(forHTTPHeaderField: "Content-Range") ?? ""
-                    total = range.split(separator: "/").last.flatMap { Int($0) } ?? (http.statusCode == 200 ? data.count : nil)
-                }
-                if data.isEmpty { break }
+                let (data, http) = try await Net.response(r, for: .media)
+                try Task.checkCancellation()
+                total = try Self.checkedTotal(status: http.statusCode, range: http.value(forHTTPHeaderField: "Content-Range"),
+                                              count: data.count, offset: offset, previous: total)
                 try handle.write(contentsOf: data)
                 offset += data.count
                 if let t = total, t > 0 { progress[song.id] = Double(offset) / Double(t) }
                 if http.statusCode == 200 { break }
             }
             try handle.close()
-            try? FileManager.default.removeItem(at: Self.file(for: song.id))
-            try FileManager.default.moveItem(at: tmp, to: Self.file(for: song.id))
+            guard total == offset else { throw URLError(.badServerResponse) }
+            let destination = Self.file(for: song.id)
+            if FileManager.default.fileExists(atPath: destination.path) {
+                _ = try FileManager.default.replaceItemAt(destination, withItemAt: tmp)
+            } else {
+                try FileManager.default.moveItem(at: tmp, to: destination)
+            }
             if let thumb = song.thumbnail { _ = await ImageCache.shared.load(YTParser.resize(thumb, 544) ?? thumb) }
             songs.insert(song, at: 0)
             save()
@@ -80,6 +97,7 @@ final class Downloads: ObservableObject {
     }
 
     func remove(_ id: String) {
+        guard Self.validID(id) else { return }
         try? FileManager.default.removeItem(at: Self.file(for: id))
         songs.removeAll { $0.id == id }
         save()
