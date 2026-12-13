@@ -141,7 +141,7 @@ enum YTParser {
             let m = meta(columns, dropLabel: search)
             let fixed = r.a("fixedColumns").map { text($0.o("musicResponsiveListItemFixedColumnRenderer", "text")) }
             return .song(Song(id: videoId, title: title, artists: m.artists, album: m.album,
-                              duration: m.duration ?? fixed.compactMap { duration($0) }.first, thumbnail: thumb, isVideo: isVideo(titleNav)))
+                              duration: m.duration ?? fixed.compactMap { duration($0) }.first, thumbnail: thumb, isVideo: isVideo(titleNav), year: m.year.flatMap(Int.init)))
         }
         var browse: (String, String?)?
         if case .browse(let id, _, let type)? = nav { browse = (id, type) }
@@ -169,7 +169,7 @@ enum YTParser {
         let navObj = r["navigationEndpoint"] as? JSONObj
         switch endpoint(navObj) {
         case .watch(let v, let pid, _)?:
-            if let v { return .song(Song(id: v, title: title, artists: m.artists, album: m.album, duration: m.duration, thumbnail: thumb, isVideo: isVideo(navObj))) }
+            if let v { return .song(Song(id: v, title: title, artists: m.artists, album: m.album, duration: m.duration, thumbnail: thumb, isVideo: isVideo(navObj), year: m.year.flatMap(Int.init))) }
             guard let pid else { return nil }
             return .playlist(PlaylistItem(browseId: "VL" + pid, title: title, subtitle: subtitle, thumbnail: thumb, playlistId: pid))
         case .browse(let id, _, let type)?:
@@ -190,7 +190,7 @@ enum YTParser {
         let m = meta(r.o("longBylineText")?.a("runs") ?? [], dropLabel: false)
         return Song(id: id, title: text(r["title"] as? JSONObj), artists: m.artists, album: m.album,
                     duration: duration(text(r["lengthText"] as? JSONObj)), thumbnail: thumbnail(r["thumbnail"] as? JSONObj),
-                    isVideo: isVideo(r["navigationEndpoint"] as? JSONObj))
+                    isVideo: isVideo(r["navigationEndpoint"] as? JSONObj), year: m.year.flatMap(Int.init))
     }
 
     // MARK: shelves
@@ -230,7 +230,7 @@ enum YTParser {
             var main: Item?
             switch e {
             case .watch(let v?, _, _)?:
-                main = .song(Song(id: v, title: title, artists: m.artists, album: m.album, duration: m.duration, thumbnail: thumb))
+                main = .song(Song(id: v, title: title, artists: m.artists, album: m.album, duration: m.duration, thumbnail: thumb, year: m.year.flatMap(Int.init)))
             case .browse(let id, _, let type)?:
                 if isArtist(id, type) { main = .artist(ArtistItem(browseId: id, name: title, subtitle: subtitle, thumbnail: thumb)) }
                 else if isAlbum(id, type) { main = .album(AlbumItem(browseId: id, title: title, subtitle: subtitle, thumbnail: thumb)) }
@@ -331,6 +331,10 @@ enum YTParser {
                 if s.thumbnail == nil { s.thumbnail = h.thumbnail }
                 if s.album == nil { s.album = NameRef(name: h.title, id: browseId) }
                 if s.artists.isEmpty { s.artists = artists }
+                if s.year == nil {
+                    let last = h.subtitle.components(separatedBy: "•").last?.trimmingCharacters(in: .whitespaces) ?? ""
+                    if let year = Int(last), (1900...2100).contains(year) { s.year = year }
+                }
                 return .song(s)
             }
         }

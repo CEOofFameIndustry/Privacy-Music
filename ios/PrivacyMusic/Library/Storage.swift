@@ -4,12 +4,19 @@ import Foundation
 /// Imported audio lives in Application Support/Music (the app's storage, never purged by the system), separate from
 /// Caches. Audio is excluded from iCloud device backups: it can be large and the user still has the originals.
 enum Storage {
-    static let root: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    static let root: URL = {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            return FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        }
+        #endif
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    }()
     static let music = root.appendingPathComponent("Music", isDirectory: true)
     static let covers = root.appendingPathComponent("Covers", isDirectory: true)
     static let restored = root.appendingPathComponent("Restored", isDirectory: true)
     static let libraryFile = root.appendingPathComponent("library.json")
-    static let playerStateFile = root.appendingPathComponent("player.json")
+    static var playerStateFile: URL { PhoneProfile.currentDirectory.appendingPathComponent("player.json") }
     /// Liked songs and recent searches from YouTube Music (on this device only).
     static let likesFile = root.appendingPathComponent("likes.json")
     static let searchesFile = root.appendingPathComponent("searches.json")
@@ -35,6 +42,12 @@ enum Storage {
         try? musicURL.setResourceValues(excluded)
         var downloadsURL = downloads
         try? downloadsURL.setResourceValues(excluded)
+    }
+
+    /// Only a missing file means first launch. Locked, unreadable or corrupt stores must survive.
+    static func read<T: Decodable>(_ type: T.Type, from file: URL) throws -> T? {
+        do { return try JSONDecoder().decode(type, from: Data(contentsOf: file)) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
     }
 
     /// Writes atomically with the strongest file protection that still allows background playback to save state.

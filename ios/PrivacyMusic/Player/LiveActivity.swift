@@ -15,6 +15,8 @@ final class LiveActivity {
 
     init() {
         // An activity left over from a previous run (the app was closed): keep one, update it below, end the rest.
+        // iPhone already has Now Playing. Dismiss any custom banner from a previous install.
+        if UIDevice.current.userInterfaceIdiom == .phone { end(); return }
         let existing = Activity<PlayerActivityAttributes>.activities
         activity = existing.first
         for extra in existing.dropFirst() {
@@ -22,7 +24,9 @@ final class LiveActivity {
         }
     }
 
-    static var isEnabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    static var isEnabled: Bool {
+        UIDevice.current.userInterfaceIdiom != .phone && (UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true)
+    }
     static var hidesDetails: Bool { UserDefaults.standard.bool(forKey: hideDetailsKey) }
     static var systemAllows: Bool { ActivityAuthorizationInfo().areActivitiesEnabled }
 
@@ -83,7 +87,7 @@ final class LiveActivity {
     }
 
     private func thumbnail(for track: Track) -> Data? {
-        if let cached = thumbnail, cached.trackID == track.id { return cached.data }
+        if let cached = thumbnail, cached.trackID == track.id, let data = cached.data { return data }
         var data: Data?
         if let url = track.coverURL, let cover = UIImage(contentsOfFile: url.path) {
             data = Self.thumbnailData(cover)

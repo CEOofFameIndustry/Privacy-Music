@@ -4,7 +4,7 @@ import Foundation
 /// a link `https://www.youtube.com/watch_videos?video_ids=…&title=…` (a playlist in YouTube for anyone, a playlist
 /// to save in Privacy Music), and a file `<name>.pmplaylist.json` with all titles and artists.
 enum PlaylistShare {
-    private static func isID(_ s: String) -> Bool {
+    static func isID(_ s: String) -> Bool {
         s.count == 11 && s.allSatisfy { $0.isLetter && $0.isASCII || $0.isNumber && $0.isASCII || $0 == "-" || $0 == "_" }
     }
 
@@ -32,6 +32,7 @@ enum PlaylistShare {
     static func wire(_ s: Song) -> JSONObj {
         func ref(_ a: NameRef) -> JSONObj { var r: JSONObj = ["n": a.name]; if let i = a.id { r["i"] = i }; return r }
         var o: JSONObj = ["id": s.id, "title": s.title, "artists": s.artists.map(ref), "duration": s.duration ?? -1]
+        if let year = s.year { o["year"] = year }
         if let a = s.album { o["album"] = ref(a) }
         if let t = s.thumbnail { o["thumb"] = t }
         return o
@@ -42,7 +43,7 @@ enum PlaylistShare {
         func ref(_ x: JSONObj) -> NameRef { NameRef(name: x.s("n") ?? "", id: x.s("i").flatMap { $0 == "null" ? nil : $0 }) }
         let duration = (o["duration"] as? Int).flatMap { $0 > 0 ? $0 : nil }
         return Song(id: id, title: o.s("title") ?? "", artists: o.a("artists").map(ref), album: (o["album"] as? JSONObj).map(ref),
-                    duration: duration, thumbnail: o.s("thumb").flatMap { $0 == "null" ? nil : $0 })
+                    duration: duration, thumbnail: o.s("thumb").flatMap { $0 == "null" ? nil : $0 }, year: o["year"] as? Int)
     }
 
     static func fileData(name: String, description: String, songs: [Song]) -> Data {

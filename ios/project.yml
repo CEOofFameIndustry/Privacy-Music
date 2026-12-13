@@ -10,8 +10,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "0.3.0"
-    CURRENT_PROJECT_VERSION: "3"
+    MARKETING_VERSION: "0.7.0"
+    CURRENT_PROJECT_VERSION: "7"
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -53,11 +53,17 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.ceooffameindustry.privacymusic
         PRODUCT_NAME: PrivacyMusic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
+      configs:
+        Release:
+          EXCLUDED_SOURCE_FILE_NAMES: "TestTone.wav"
     info:
       path: PrivacyMusic/Info.plist
       properties:
         CFBundleDisplayName: Privacy Music
+        CADisableMinimumFrameDurationOnPhone: true
+        NSPhotoLibraryAddUsageDescription: "Додати вибрану обкладинку до Фото. / Save the selected artwork to Photos."
         CFBundleDevelopmentRegion: uk
         CFBundleLocalizations: [uk, en, es, fr, de, pt, it, pl, tr, zh-Hans, ja]
         CFBundleShortVersionString: $(MARKETING_VERSION)

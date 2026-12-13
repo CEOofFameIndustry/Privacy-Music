@@ -10,6 +10,11 @@ on:
   pull_request:
     paths: ["ios/**", "app/src/main/assets/i18n/**", ".github/workflows/ios.yml"]
   workflow_dispatch:
+    inputs:
+      live:
+        type: boolean
+        description: Run external YouTube tests separately
+        default: false
 
 permissions:
   contents: read
@@ -20,14 +25,14 @@ concurrency:
 
 env:
   # Pinned Xcode. To move to a newer one, change both lines together and check the runner image's list:
-  # https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md
-  XCODE_VERSION: "16.4"
-  DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+  # https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md
+  XCODE_VERSION: "26.6"
+  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
   BUILD_NUMBER: ${{ github.run_number }}
 
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     defaults:
       run:
@@ -44,6 +49,10 @@ jobs:
             echo "::error::Xcode $XCODE_VERSION is not on this runner. Installed:"; ls -d /Applications/Xcode*.app; exit 1
           fi
           xcodebuild -version | tee build/logs/xcode-version.txt
+          xcodebuild -version | grep -Fx "Xcode $XCODE_VERSION"
+          xcrun swift --version | tee -a build/logs/xcode-version.txt
+          xcrun --sdk iphoneos --show-sdk-version | tee -a build/logs/xcode-version.txt
+          xcrun simctl list runtimes | tee -a build/logs/xcode-version.txt
           sw_vers | tee -a build/logs/xcode-version.txt
 
       - name: Install XcodeGen
@@ -67,7 +76,7 @@ jobs:
           def version(runtime):
               m = re.search(r"iOS-(\d+)-(\d+)", runtime)
               return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
-          phones = [(version(rt), d["udid"]) for rt, ds in devices.items() if "iOS" in rt for d in ds if d["name"].startswith("iPhone")]
+          phones = [(version(rt), d["udid"]) for rt, ds in devices.items() if version(rt)[0] == 26 for d in ds if d["name"].startswith("iPhone")]
           print(max(phones)[1] if phones else "")')
           if [ -z "$UDID" ]; then echo "::error::No iPhone simulator available"; xcrun simctl list devices available; exit 1; fi
           xcrun simctl list devices available | grep "$UDID" | tee build/logs/simulator.txt
@@ -75,6 +84,7 @@ jobs:
             -project PrivacyMusic.xcodeproj -scheme PrivacyMusic \
             -destination "id=$UDID" \
             -derivedDataPath build/DerivedData-test \
+            -skip-testing:PrivacyMusicTests/YouTubeMusicLiveTests \
             -resultBundlePath build/logs/tests.xcresult \
             CODE_SIGNING_ALLOWED=NO \
             2>&1 | tee build/logs/test.log
@@ -92,7 +102,12 @@ jobs:
           APP=build/DerivedData/Build/Products/Release-iphoneos/PrivacyMusic.app
           PLIST="$APP/Info.plist"
           VERSION=$(/usr/libexec/PlistBuddy -c "Print CFBundleShortVersionString" "$PLIST")
+          [ "$VERSION" = "0.7.0" ] || { echo "Unexpected release version"; exit 1; }
           plutil -p "$PLIST" | tee build/logs/Info.plist.txt
+          [ "$(/usr/libexec/PlistBuddy -c "Print MinimumOSVersion" "$PLIST")" = 17.0 ]
+          if /usr/libexec/PlistBuddy -c 'Print UIDesignRequiresCompatibility' "$PLIST" 2>/dev/null | grep -qx true; then
+            echo "::error::Legacy UI compatibility is enabled"; exit 1
+          fi
           # Guard the privacy rules: background audio on, no service discovery, no tracking prompt. The local-network
           # prompt exists only for Devices nearby (a direct connection to the user's own computer, off by default).
           /usr/libexec/PlistBuddy -c "Print UIBackgroundModes" "$PLIST" | grep -q audio
@@ -127,6 +142,7 @@ jobs:
             echo "extension=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$APPEX/Info.plist")"
             echo "commit=$GITHUB_SHA"
             echo "xcode=$XCODE_VERSION"
+            echo "sdk=$(xcrun --sdk iphoneos --show-sdk-version)"
             echo "sha256=$(cut -d' ' -f1 "build/ipa/$NAME.sha256")"
           } | tee build/ipa/build-info.txt
           echo "### Privacy Music iOS $VERSION ($BUILD_NUMBER)" >> "$GITHUB_STEP_SUMMARY"
@@ -142,6 +158,15 @@ jobs:
             ios/build/ipa/build-info.txt
           if-no-files-found: error
           retention-days: 30
+
+      - name: Live provider checks (manual)
+        if: inputs.live
+        run: |
+          set -euo pipefail
+          UDID=$(grep -Eo '[A-F0-9-]{36}' build/logs/simulator.txt | head -1)
+          xcodebuild test -project PrivacyMusic.xcodeproj -scheme PrivacyMusic -destination "id=$UDID" \
+            -derivedDataPath build/DerivedData-test -only-testing:PrivacyMusicTests/YouTubeMusicLiveTests \
+            CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/logs/live.log
 
       - name: Upload logs
         if: always()

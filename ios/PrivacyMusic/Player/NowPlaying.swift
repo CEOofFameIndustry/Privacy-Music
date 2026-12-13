@@ -7,17 +7,21 @@ import UIKit
 /// rate we give it, so this is updated only on track changes, play/pause and seeks.
 @MainActor
 final class NowPlaying {
+    private var preparation: Task<Void, Never>?
+    private var pendingID: String?
     private var artwork: (trackID: String, image: MPMediaItemArtwork?)?
 
     func update(track: Track?, isPlaying: Bool, position: Double, duration: Double, index: Int, count: Int, hasNext: Bool) {
         let center = MPNowPlayingInfoCenter.default()
         guard let track else {
+            resetCover()
             center.nowPlayingInfo = nil
             return
         }
+        let hidden = UIDevice.current.userInterfaceIdiom == .phone && (LiveActivity.hidesDetails || PhonePolicy.offline)
         var info: [String: Any] = [
-            MPMediaItemPropertyTitle: track.displayTitle,
-            MPMediaItemPropertyArtist: track.displayArtist,
+            MPMediaItemPropertyTitle: hidden ? "Privacy Music" : track.displayTitle,
+            MPMediaItemPropertyArtist: hidden ? "" : track.displayArtist,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
@@ -26,8 +30,9 @@ final class NowPlaying {
             MPNowPlayingInfoPropertyPlaybackQueueCount: count,
         ]
         if duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = duration }
-        if let album = track.album, !album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = album }
-        if let image = artwork(for: track) { info[MPMediaItemPropertyArtwork] = image }
+        if !hidden, let album = track.album, !album.isEmpty { info[MPMediaItemPropertyAlbumTitle] = album }
+        if hidden { resetCover() }
+        if !hidden, let image = artwork(for: track) { info[MPMediaItemPropertyArtwork] = image }
         center.nowPlayingInfo = info
 
         let commands = MPRemoteCommandCenter.shared()
@@ -35,14 +40,35 @@ final class NowPlaying {
         commands.previousTrackCommand.isEnabled = true
     }
 
+    private func resetCover() {
+        preparation?.cancel()
+        pendingID = nil
+        artwork = nil
+    }
+
     private func artwork(for track: Track) -> MPMediaItemArtwork? {
         if let cached = artwork, cached.trackID == track.id { return cached.image }
-        var image: MPMediaItemArtwork?
-        if let url = track.coverURL, let cover = UIImage(contentsOfFile: url.path) {
-            image = Self.makeArtwork(cover)
+        if pendingID == track.id { return nil }
+        resetCover()
+        guard track.hasCover || track.thumbnail != nil else { return nil }
+        pendingID = track.id
+        let id = track.id
+        preparation = Task { [weak self] in
+            var file = track.coverURL
+            if file == nil, !Task.isCancelled, let thumbnail = track.thumbnail {
+                file = await ImageCache.shared.load(thumbnail)
+            }
+            var image: UIImage?
+            if let url = file, !Task.isCancelled {
+                image = await CoverMemory.picture("art:" + url.path, local: url, side: 1080)
+            }
+            guard let self, !Task.isCancelled, self.pendingID == id else { return }
+            self.pendingID = nil
+            guard let image else { return }
+            self.artwork = (id, Self.makeArtwork(image))
+            if PlayerController.shared?.current?.id == id { PlayerController.shared?.publishState() }
         }
-        artwork = (track.id, image)
-        return image
+        return nil
     }
 
     /// Nonisolated on purpose: MediaPlayer calls the request handler on its own queue.

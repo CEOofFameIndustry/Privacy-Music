@@ -8,6 +8,15 @@ struct UserPlaylist: Codable, Identifiable, Hashable {
     var songs: [Song] = []
     var created: Int64
     var modified: Int64
+    /// Initial songs inherit created. Older synced lists may have no per-song dates.
+    var addedAt: [String: Int64]? = nil
+
+    mutating func updateDates(previous: Set<String>, now: Int64) {
+        let current = Set(songs.map(\.id))
+        var dates = (addedAt ?? [:]).filter { current.contains($0.key) }
+        for id in current.subtracting(previous) { dates[id] = now }
+        addedAt = dates.isEmpty ? nil : dates
+    }
 }
 
 /// One listening session of a song: when it started and how long it was actually heard.
@@ -22,24 +31,35 @@ struct PlayRecord: Codable, Hashable {
 /// computer goes over the local network, end-to-end encrypted, see Link.swift).
 @MainActor
 final class MusicLibrary: ObservableObject {
-    static let shared = MusicLibrary()
+    static var shared = MusicLibrary(directory: PhoneProfile.currentDirectory)
 
     private struct Stored: Codable {
         var liked: [Song] = []
         var likedAt: [String: Int64] = [:]
         var playlists: [UserPlaylist] = []
-        var plays: [PlayRecord] = []
-        var songs: [String: Song] = [:]
+        // Decoded only for the 0.4 migration. Nil values are omitted from all subsequent writes.
+        var plays: [PlayRecord]?
+        var songs: [String: Song]?
         /// Removals remembered for sync ("like:<id>", "playlist:<uid>" → time), so they spread instead of coming back.
         var tombs: [String: Int64] = [:]
         var statsOn = true
     }
 
-    @Published private(set) var liked: [Song] = []
+    @Published private(set) var liked: [Song] = [] {
+        didSet { likedIDs = Set(liked.map(\.id)) }
+    }
+    private var likedIDs = Set<String>()
     @Published private(set) var playlists: [UserPlaylist] = []
     @Published private(set) var plays: [PlayRecord] = []
     @Published private(set) var searches: [String] = []
-    @Published var statsOn = true { didSet { save() } }
+    @Published private(set) var statsUnavailable = false
+    @Published var storageError: String?
+    @Published var statsOn = true {
+        didSet {
+            if !statsOn { activePlay = nil }
+            if initialized { persistLibrary() }
+        }
+    }
     private(set) var likedAt: [String: Int64] = [:]
     private(set) var songs: [String: Song] = [:]
     private(set) var tombs: [String: Int64] = [:]
@@ -48,16 +68,89 @@ final class MusicLibrary: ObservableObject {
     @Published var addToPlaylist: Pick?
     /// Bumped on every change (the link sends the library again when it changes).
     @Published private(set) var version = 0
+    private let musicFile: URL
+    private let vault: StatsVault
+    private(set) var activePlay: Int?
+    private var initialized = false
+    private var canSaveLibrary = true
 
     nonisolated static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 
-    init() {
-        if let data = try? Data(contentsOf: Storage.musicFile), let s = try? JSONDecoder().decode(Stored.self, from: data) {
-            liked = s.liked; likedAt = s.likedAt; playlists = s.playlists; plays = s.plays; songs = s.songs; tombs = s.tombs; statsOn = s.statsOn
-        } else if let data = try? Data(contentsOf: Storage.likesFile), let list = try? JSONDecoder().decode([Song].self, from: data) {
+    init(directory: URL = Storage.root, vault: StatsVault? = nil) {
+        musicFile = directory.appendingPathComponent(Storage.musicFile.lastPathComponent)
+        self.vault = vault ?? StatsVault(directory: directory)
+        let legacyLikesFile = directory.appendingPathComponent(Storage.likesFile.lastPathComponent)
+        let stored = loadLibrary()
+        if let s = stored {
+            liked = s.liked; likedAt = s.likedAt; playlists = s.playlists; tombs = s.tombs; statsOn = s.statsOn
+        } else if canSaveLibrary, let data = try? Data(contentsOf: legacyLikesFile),
+                  let list = try? JSONDecoder().decode([Song].self, from: data) {
             liked = list // likes from 0.3.0
         }
-        if let data = try? Data(contentsOf: Storage.searchesFile), let list = try? JSONDecoder().decode([String].self, from: data) { searches = list }
+        do {
+            guard canSaveLibrary else { throw StatsVault.Failure.unavailable }
+            try loadPrivateData(in: directory, legacy: stored)
+        } catch {
+            // If private data is still in music.json, even a like must not overwrite it.
+            if stored?.plays != nil || stored?.songs != nil { canSaveLibrary = false }
+            statsUnavailable = true
+        }
+        likedIDs = Set(liked.map(\.id))
+        initialized = true
+    }
+
+    private func loadPrivateData(in directory: URL, legacy: Stored?) throws {
+        let searchesFile = directory.appendingPathComponent(Storage.searchesFile.lastPathComponent)
+        let oldSearches = try StatsVault.readIfPresent(searchesFile)
+        let hasLegacy = legacy?.plays != nil || legacy?.songs != nil
+        let previous = try vault.load()
+        var state = previous ?? StatsVault.Contents()
+        if hasLegacy || oldSearches != nil {
+            if let plays = legacy?.plays { state.plays = plays }
+            if let songs = legacy?.songs { state.songs = songs }
+            if let data = oldSearches { state.searches = try JSONDecoder().decode([String].self, from: data) }
+            // After an interrupted migration the verified vault and any remaining old files must agree.
+            if let previous {
+                guard previous == state else { throw StatsVault.Failure.unavailable }
+            } else {
+                try vault.save(state)
+                guard try vault.load() == state else { throw StatsVault.Failure.unavailable }
+            }
+            if hasLegacy { try writeLibrary() }
+            if oldSearches != nil { try FileManager.default.removeItem(at: searchesFile) }
+        }
+        let restored = directory.appendingPathComponent("Restored/backup.json")
+        try vault.protectArchive(restored)
+        if FileManager.default.fileExists(atPath: directory.path) {
+            for url in try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                where url.lastPathComponent.hasPrefix("music.broken-") && url.pathExtension == "json" {
+                try vault.protectArchive(url)
+            }
+        }
+        plays = state.plays; songs = state.songs; searches = state.searches
+    }
+
+    private func loadLibrary() -> Stored? {
+        let data: Data
+        do {
+            data = try Data(contentsOf: musicFile)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        } catch {
+            canSaveLibrary = false
+            return nil
+        }
+
+        do {
+            return try JSONDecoder().decode(Stored.self, from: data)
+        } catch {
+            do {
+                try vault.protectArchive(musicFile, as: "music.broken-\(UUID().uuidString).json")
+            } catch {
+                canSaveLibrary = false
+            }
+            return nil
+        }
     }
 
     /// Something that syncs changed outside this store (equalizer presets).
@@ -65,13 +158,23 @@ final class MusicLibrary: ObservableObject {
 
     func save() {
         version += 1
-        let s = Stored(liked: liked, likedAt: likedAt, playlists: playlists, plays: plays, songs: songs, tombs: tombs, statsOn: statsOn)
-        if let data = try? JSONEncoder().encode(s) { try? Storage.write(data, to: Storage.musicFile) }
+        persistLibrary()
+    }
+
+    private func persistLibrary() {
+        do { try writeLibrary() }
+        catch { storageError = T("Не вдалося зберегти медіатеку: {0}", error.localizedDescription) }
+    }
+
+    private func writeLibrary() throws {
+        guard canSaveLibrary else { throw CocoaError(.fileWriteNoPermission) }
+        let state = Stored(liked: liked, likedAt: likedAt, playlists: playlists, tombs: tombs, statsOn: statsOn)
+        try Storage.write(JSONEncoder().encode(state), to: musicFile)
     }
 
     // MARK: likes
 
-    func isLiked(_ id: String?) -> Bool { id.map { id in liked.contains { $0.id == id } } ?? false }
+    func isLiked(_ id: String?) -> Bool { id.map { likedIDs.contains($0) } ?? false }
 
     func toggleLike(_ song: Song) { setLiked(song, !isLiked(song.id)) }
 
@@ -86,7 +189,7 @@ final class MusicLibrary: ObservableObject {
     static func song(from track: Track) -> Song? {
         guard let id = track.videoId else { return nil }
         return Song(id: id, title: track.title, artists: track.artist.map { [NameRef(name: $0, id: track.artistID)] } ?? [],
-                    album: track.album.map { NameRef(name: $0, id: track.albumID) }, duration: track.duration.map { Int($0) }, thumbnail: track.thumbnail)
+                    album: track.album.map { NameRef(name: $0, id: track.albumID) }, duration: track.duration.map { Int($0) }, thumbnail: track.thumbnail, year: track.year)
     }
 
     // MARK: playlists
@@ -105,13 +208,20 @@ final class MusicLibrary: ObservableObject {
 
     func edit(_ id: String, _ change: (inout UserPlaylist) -> Void) {
         guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
-        change(&playlists[i])
-        playlists[i].modified = Self.now()
+        var list = playlists[i]
+        let previous = Set(list.songs.map(\.id))
+        change(&list)
+        list.modified = Self.now()
+        list.updateDates(previous: previous, now: list.modified)
+        playlists[i] = list
         save()
     }
 
     func add(_ new: [Song], to id: String) {
-        edit(id) { p in for s in new where !p.songs.contains(where: { $0.id == s.id }) { p.songs.append(s) } }
+        edit(id) { p in
+            var ids = Set(p.songs.map(\.id))
+            p.songs += new.filter { ids.insert($0.id).inserted }
+        }
     }
 
     func deletePlaylist(_ id: String) {
@@ -122,19 +232,25 @@ final class MusicLibrary: ObservableObject {
 
     // MARK: history and statistics (Spotify's rules: a play counts after 30 s)
 
-    /// Starts a listening record; returns its index for updates.
+    /// The token is valid only for this play. A late player callback cannot revive cleared history.
     func startPlay(_ song: Song) -> Int? {
-        guard statsOn else { return nil }
+        guard !PhonePolicy.offline, statsOn, !statsUnavailable else { return nil }
+        let token = Int.random(in: 0..<Int.max)
+        activePlay = token
         songs[song.id] = song
         plays.append(PlayRecord(song: song.id, at: Self.now(), ms: 0))
-        if plays.count > 20_000 { plays.removeFirst(plays.count - 20_000) }
-        return plays.count - 1
+        if plays.count > 20_000 {
+            plays.removeFirst(plays.count - 20_000)
+            let used = Set(plays.map(\.song))
+            songs = songs.filter { used.contains($0.key) }
+        }
+        return token
     }
 
-    func updatePlay(_ index: Int, ms: Int64, final: Bool) {
-        guard plays.indices.contains(index) else { return }
-        plays[index].ms = ms
-        if final { save() }
+    func updatePlay(_ token: Int, ms: Int64, final: Bool) {
+        guard !PhonePolicy.offline, statsOn, !statsUnavailable, token == activePlay, let last = plays.indices.last, ms >= plays[last].ms else { return }
+        if plays[last].ms != ms { plays[last].ms = ms }
+        if final { persistPrivateData() }
     }
 
     /// Recently played songs, newest first, each once.
@@ -143,50 +259,51 @@ final class MusicLibrary: ObservableObject {
         return plays.reversed().compactMap { r in seen.insert(r.song).inserted ? songs[r.song] : nil }
     }
 
-    func clearHistory() { plays = []; save() }
+    @discardableResult
+    func clearHistory() -> Bool {
+        guard persistPrivateData(clearing: true) else { return false }
+        activePlay = nil
+        plays = []
+        songs = [:]
+        return true
+    }
+
+    @discardableResult
+    private func persistPrivateData(clearing: Bool = false, queries: [String]? = nil) -> Bool {
+        guard !statsUnavailable else { return false }
+        do {
+            try vault.save(.init(plays: clearing ? [] : plays, songs: clearing ? [:] : songs, searches: queries ?? searches))
+            if let queries { searches = queries }
+            return true
+        } catch {
+            statsUnavailable = true
+            activePlay = nil
+            return false
+        }
+    }
 
     // MARK: sync helpers (Link.swift)
 
-    func mergeSong(_ s: Song) { if songs[s.id] == nil { songs[s.id] = s } }
-
-    /// Plays from another device that are not here yet (same song, start within a second); longer listening wins.
-    func mergePlays(_ list: [PlayRecord], songs new: [String: Song]) -> Bool {
-        var changed = false
-        var index: [String: [Int]] = [:]
-        for (i, p) in plays.enumerated() { index[p.song, default: []].append(i) }
-        for p in list where p.ms > 0 {
-            if let i = index[p.song]?.first(where: { abs(plays[$0].at - p.at) <= 1000 }) {
-                if p.ms > plays[i].ms { plays[i].ms = p.ms; changed = true }
-                continue
-            }
-            guard let s = new[p.song] ?? songs[p.song] else { continue }
-            songs[s.id] = s
-            plays.append(p)
-            changed = true
-        }
-        if changed { plays.sort { $0.at < $1.at }; save() }
-        return changed
-    }
-
-    func replaceAll(liked: [Song], likedAt: [String: Int64], playlists: [UserPlaylist], tombs: [String: Int64]) {
+    func replaceAll(liked: [Song], likedAt: [String: Int64], playlists: [UserPlaylist], tombs: [String: Int64]) throws {
+        guard canSaveLibrary else { throw CocoaError(.fileWriteNoPermission) }
+        let state = Stored(liked: liked, likedAt: likedAt, playlists: playlists, tombs: tombs, statsOn: statsOn)
+        try Storage.write(JSONEncoder().encode(state), to: musicFile)
         self.liked = liked; self.likedAt = likedAt; self.playlists = playlists; self.tombs = tombs
-        save()
+        touch()
     }
 
     // MARK: searches
 
     func addSearch(_ q: String) {
+        guard !PhonePolicy.offline, !UserDefaults.standard.bool(forKey: "phone.noSearch") else { return }
         let q = q.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return }
-        searches.removeAll { $0.caseInsensitiveCompare(q) == .orderedSame }
-        searches.insert(q, at: 0)
-        searches = Array(searches.prefix(20))
-        if let data = try? JSONEncoder().encode(searches) { try? Storage.write(data, to: Storage.searchesFile) }
+        let recent = searches.filter { $0.caseInsensitiveCompare(q) != .orderedSame }
+        persistPrivateData(queries: [q] + Array(recent.prefix(19)))
     }
 
     func clearSearches() {
-        searches = []
-        try? FileManager.default.removeItem(at: Storage.searchesFile)
+        persistPrivateData(queries: [])
     }
 }
 
@@ -194,7 +311,7 @@ final class MusicLibrary: ObservableObject {
 // Library.syncDump / syncMerge and the computer's db.rs: the newest change wins per like and per playlist.
 extension MusicLibrary {
     func syncDump(cats: Set<String>) -> JSONObj {
-        var o: JSONObj = ["t": "sync", "cats": Array(cats)]
+        var o: JSONObj = ["t": "sync", "cats": Array(cats.subtracting(["stats"]))]
         if cats.contains("likes") {
             o["likes"] = liked.map { s -> [Any] in [PlaylistShare.wire(s), likedAt[s.id] ?? 0] }
             o["unlikes"] = tombs.filter { $0.key.hasPrefix("like:") }.map { k, at -> [Any] in [String(k.dropFirst(5)), at] }
@@ -204,12 +321,6 @@ extension MusicLibrary {
                 ["uid": p.id, "name": p.name, "desc": p.description, "created": p.created, "modified": p.modified, "songs": p.songs.map(PlaylistShare.wire)]
             }
             o["pldel"] = tombs.filter { $0.key.hasPrefix("playlist:") }.map { k, at -> [Any] in [String(k.dropFirst(9)), at] }
-        }
-        if cats.contains("stats") {
-            var used: JSONObj = [:]
-            for p in plays where p.ms > 0 { if used[p.song] == nil, let s = songs[p.song] { used[p.song] = PlaylistShare.wire(s) } }
-            o["pl_songs"] = used
-            o["plays"] = plays.filter { $0.ms > 0 && used[$0.song] != nil }.map { p -> [Any] in [p.song, p.at, p.ms] }
         }
         return o
     }
@@ -262,16 +373,48 @@ extension MusicLibrary {
                 }
             }
         }
-        if take.contains("stats") {
-            var newSongs: [String: Song] = [:]
-            for (k, v) in (o["pl_songs"] as? JSONObj) ?? [:] { if let w = v as? JSONObj, let s = PlaylistShare.song(w) { newSongs[k] = s } }
-            let list = pairs("plays").compactMap { p -> PlayRecord? in
-                guard p.count == 3, let id = p[0] as? String else { return nil }
-                return PlayRecord(song: id, at: num(p[1]), ms: num(p[2]))
-            }
-            if mergePlays(list, songs: newSongs) { changed = true }
-        }
         if changed { save() }
         return changed
+    }
+}
+
+extension MusicLibrary {
+    /// Add only missing items. Preserve local playlist edits and order; never apply a backup's deletions.
+    func restore(_ backup: BackupLibrary) throws {
+        guard canSaveLibrary else { throw CocoaError(.fileWriteNoPermission) }
+        let now = Self.now()
+        var state = Stored(liked: liked, likedAt: likedAt, playlists: playlists, tombs: tombs, statsOn: statsOn)
+        var known = Set(liked.map(\.id))
+        for song in backup.liked where known.insert(song.id).inserted {
+            state.liked.append(song)
+            let key = "like:" + song.id
+            state.likedAt[song.id] = state.tombs[key] == nil ? (backup.likedAt[song.id] ?? now) : now
+            state.tombs[key] = nil
+        }
+
+        var index: [String: Int] = [:]
+        for (i, list) in playlists.enumerated() { index[list.id] = i }
+        for var list in backup.playlists {
+            let key = "playlist:" + list.id
+            if let i = index[list.id] {
+                var ids = Set(state.playlists[i].songs.map(\.id))
+                let additions = list.songs.filter { ids.insert($0.id).inserted }
+                if !additions.isEmpty {
+                    let previous = Set(state.playlists[i].songs.map(\.id))
+                    state.playlists[i].songs.append(contentsOf: additions)
+                    state.playlists[i].updateDates(previous: previous, now: now)
+                    state.playlists[i].modified = now
+                }
+            } else {
+                if state.tombs[key] != nil { list.modified = now }
+                index[list.id] = state.playlists.count
+                state.playlists.append(list)
+            }
+            state.tombs[key] = nil
+        }
+        // A full disk or unavailable file must leave both the UI and existing file unchanged.
+        try Storage.write(JSONEncoder().encode(state), to: musicFile)
+        liked = state.liked; likedAt = state.likedAt; playlists = state.playlists; tombs = state.tombs
+        version += 1
     }
 }
