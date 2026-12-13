@@ -13,8 +13,28 @@ actor StreamResolver {
 
     struct Failure: LocalizedError {
         let message: String
-        var needsLogin = false
+        var kind: ErrorKind = .unknown
+        var needsLogin: Bool { [.authenticationRequired, .verificationRequired, .ageRestricted].contains(kind) }
         var errorDescription: String? { message }
+    }
+
+    /// Why a song could not be prepared, as far as the answer actually shows. Unknown stays unknown.
+    enum ErrorKind: Equatable, Sendable {
+        case cancelled
+        case offline
+        case authenticationRequired
+        case verificationRequired
+        case ageRestricted
+        case rateLimited
+        case unavailable
+        case invalidResponse
+        case transport
+        case policyBlocked
+        case unknown
+
+        /// Nothing in the app retries automatically today. If a retry is ever added, only these may be retried,
+        /// once, for the current user intent, and the budget belongs to the whole load (not Net, not each layer).
+        var mayRetry: Bool { self == .offline || self == .transport }
     }
 
     struct Resolved {
@@ -33,14 +53,10 @@ actor StreamResolver {
 
     func preparationAllowed() -> Bool { Date() >= blockedUntil && PhonePolicy.canPrepare }
 
-    private var preparing: Task<(url: String, sts: Int, visitor: String?), Error>?
+    private var initialization = SingleFlight<(url: String, sts: Int, visitor: String?)>()
     private var cache: [String: Resolved] = [:]
-    // Each consumer can disappear independently while the others keep the shared request alive.
-    private struct Flight {
-        let task: Task<Resolved, Error>
-        var consumers: Set<UUID>
-    }
-    private var running: [String: Flight] = [:]
+    private var flights = SingleFlight<Resolved>()
+    private var running: [String: (id: UUID, count: Int)] = [:]
     private var pendingCode: (url: String, text: String)?
     /// The TV player script (address, signature timestamp) and the guest visitor token, refreshed every few hours.
     private var player: (url: String, sts: Int, visitor: String?, fetched: Date)?
@@ -57,24 +73,20 @@ actor StreamResolver {
         let key = YTMusic.region + ":" + quality + ":" + videoId
         try Task.checkCancellation()
         if let hit = cache[key], hit.expires > Date().addingTimeInterval(120) { return hit }
-        let consumer = UUID()
-        let task: Task<Resolved, Error>
         let joined = running[key] != nil
-        if let current = running[key] {
-            task = current.task
-            running[key]?.consumers.insert(consumer)
-        } else {
-            task = Task { try await self.resolve(videoId, quality: quality) }
-            running[key] = Flight(task: task, consumers: [consumer])
+        let generation = running[key]?.id ?? UUID()
+        running[key] = (generation, (running[key]?.count ?? 0) + 1)
+        defer {
+            if running[key]?.id == generation {
+                running[key]?.count -= 1
+                if running[key]?.count == 0 { running.removeValue(forKey: key) }
+            }
         }
-        defer { release(key, consumer) }
-        var resolved = try await withTaskCancellationHandler(operation: {
-            try await task.value
-        }, onCancel: {
-            Task { await self.release(key, consumer) }
-        })
+        var resolved = try await flights.run(key + generation.uuidString) {
+            try await self.resolve(videoId, quality: quality)
+        }
         try Task.checkCancellation()
-        guard running[key]?.consumers.contains(consumer) == true else { throw CancellationError() }
+        guard running[key]?.id == generation, !PhonePolicy.offline else { throw CancellationError() }
         if cache[key] == nil, cache.count >= 40 {
             cache = cache.filter { $0.value.expires > Date().addingTimeInterval(120) }
             if cache.count >= 40, let oldest = cache.min(by: { $0.value.expires < $1.value.expires })?.key {
@@ -87,39 +99,79 @@ actor StreamResolver {
         return resolved
     }
 
-    private func release(_ key: String, _ consumer: UUID) {
-        guard running[key]?.consumers.remove(consumer) != nil,
-              running[key]?.consumers.isEmpty == true else { return }
-        running.removeValue(forKey: key)?.task.cancel()
+    func forget(_ videoId: String) {
+        cache = cache.filter { !$0.key.hasSuffix(":" + videoId) }
+        running = running.filter { !$0.key.hasSuffix(":" + videoId) }
     }
 
-    func forget(_ videoId: String) { cache = cache.filter { !$0.key.hasSuffix(":" + videoId) } }
-
     nonisolated static func accessReason(_ reason: String?) -> String {
-        if let reason, !reason.isEmpty, reason != "LOGIN_REQUIRED" { return reason }
+        if let reason, ["Sign in to confirm you’re not a bot", "Sign in to confirm your age",
+                        "Увійдіть, щоб підтвердити, що ви не бот"].contains(reason) { return reason }
         return T("YouTube вимагає входу. Спробуйте іншу версію пісні.")
     }
 
     nonisolated static func validatePlayback(_ answer: JSONObj) throws {
         let status = answer.o("playabilityStatus")?.s("status") ?? ""
-        guard status == "OK" else {
-            let reason = answer.o("playabilityStatus")?.s("reason") ?? status
-            if ["LOGIN_REQUIRED", "AGE_CHECK_REQUIRED", "AGE_VERIFICATION_REQUIRED"].contains(status) {
-                throw Failure(message: Self.accessReason(reason), needsLogin: true)
+        if status != "OK" { throw classify(answer.o("playabilityStatus") ?? [:]) }
+    }
+
+    static func classify(_ playability: JSONObj) -> Failure {
+        let status = playability.s("status") ?? ""
+        let reason = playability.s("reason") ?? ""
+        let fallback = T("YouTube не віддав цю пісню.")
+        let english = reason.lowercased()
+        switch status {
+        case "AGE_VERIFICATION_REQUIRED", "AGE_CHECK_REQUIRED":
+            return Failure(message: T("YouTube дозволяє слухати цю пісню лише після входу (обмеження за віком)."), kind: .ageRestricted)
+        case "LOGIN_REQUIRED":
+            if playability["desktopLegacyAgeGateReason"] != nil || ageCheck(reason) {
+                return Failure(message: T("YouTube дозволяє слухати цю пісню лише після входу (обмеження за віком)."), kind: .ageRestricted)
             }
-            throw Failure(message: reason.isEmpty ? T("YouTube не віддав цю пісню.") : reason)
+            if english.contains("not a bot") || english.contains("не бот") {
+                return Failure(message: accessReason(reason), kind: .verificationRequired)
+            }
+            return Failure(message: accessReason(reason), kind: .authenticationRequired)
+        case "UNPLAYABLE", "ERROR", "LIVE_STREAM_OFFLINE":
+            return Failure(message: T("YouTube не віддав цю пісню."), kind: .unavailable)
+        default:
+            return Failure(message: fallback, kind: .unknown)
         }
     }
 
-    func clear() {
-        preparing?.cancel()
-        for job in running.values { job.task.cancel() }
+    /// The kind of any error a load can end with (resolver, network layer, task cancellation).
+    static func kind(of error: Error) -> ErrorKind {
+        if error is CancellationError { return .cancelled }
+        if let failure = error as? Failure { return failure.kind }
+        if error is Net.Blocked { return .policyBlocked }
+        if let http = error as? Net.HTTPError {
+            if http.code == 429 { return .rateLimited }
+            if http.code == -1 { return .invalidResponse }
+            // 403 and others: not assumed to mean "address expired" or anything else specific.
+            return .unknown
+        }
+        if let url = error as? URLError {
+            switch url.code {
+            case .cancelled: return .cancelled
+            case .notConnectedToInternet:
+                return .offline
+            default: return .transport
+            }
+        }
+        return .unknown
+    }
+
+    func clear() async {
+        let active = flights, setup = initialization
+        flights = SingleFlight()
+        initialization = SingleFlight()
         running.removeAll()
         pendingCode = nil
         cache.removeAll()
         player = nil
         context = nil
         preprocessed = nil
+        await active.cancelAll()
+        await setup.cancelAll()
     }
 
     nonisolated static func ageCheck(_ message: String) -> Bool {
@@ -144,15 +196,11 @@ actor StreamResolver {
 
     private func playerInfo() async throws -> (url: String, sts: Int, visitor: String?) {
         if let p = player, Date().timeIntervalSince(p.fetched) < 4 * 3600 { return (p.url, p.sts, p.visitor) }
-        if let preparing { return try await preparing.value }
-        let task = Task { try await self.fetchPlayerInfo() }
-        preparing = task
-        defer { preparing = nil }
-        return try await task.value
+        return try await initialization.run("player") { try await self.fetchPlayerInfo() }
     }
 
     private func fetchPlayerInfo() async throws -> (url: String, sts: Int, visitor: String?) {
-        let page = String(decoding: try await Net.data(request("https://www.youtube.com/tv")), as: UTF8.self)
+        let page = String(decoding: try await Net.data(request("https://www.youtube.com/tv"), for: .player), as: UTF8.self)
         guard let js = page.firstMatch(#""jsUrl":"([^"]+)""#) else { throw Failure(message: T("Не вдалося отримати дані програвача YouTube.")) }
         let visitor = page.firstMatch(#""visitorData":"([^"]+)""#) ?? page.firstMatch(#""VISITOR_DATA":"([^"]+)""#)
         let url = js.hasPrefix("http") ? js : "https://www.youtube.com" + js
@@ -168,11 +216,12 @@ actor StreamResolver {
 
     /// The player script (a few MB): kept in the cache folder, it changes every few weeks.
     private func playerCode(_ url: String) async throws -> String {
+        guard let address = URL(string: url), Net.allowed(address, for: .player) else { throw URLError(.badURL) }
         if let pendingCode, pendingCode.url == url { return pendingCode.text }
         let file = ImageCache.file(for: url).deletingPathExtension().lastPathComponent
         let path = Storage.playerJSCache.appendingPathComponent(file + ".js")
         if let saved = try? String(contentsOf: path, encoding: .utf8), !saved.isEmpty { return saved }
-        let code = String(decoding: try await Net.data(request(url)), as: UTF8.self)
+        let code = String(decoding: try await Net.data(request(url), for: .player), as: UTF8.self)
         try Task.checkCancellation()
         try? FileManager.default.removeItem(at: Storage.playerJSCache)
         try? FileManager.default.createDirectory(at: Storage.playerJSCache, withIntermediateDirectories: true)
@@ -193,7 +242,7 @@ actor StreamResolver {
                              "playbackContext": ["contentPlaybackContext": ["html5Preference": "HTML5_PREF_WANTS", "signatureTimestamp": info.sts]]]
         var headers = ["X-YouTube-Client-Name": "7", "X-YouTube-Client-Version": Self.clientVersion, "Origin": "https://www.youtube.com"]
         if let v = info.visitor { headers["X-Goog-Visitor-Id"] = v }
-        let answer = try await Net.json(request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body: body, headers: headers))
+        let answer = try await Net.json(request("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", body: body, headers: headers), for: .player)
         try Task.checkCancellation()
         let received = ProcessInfo.processInfo.systemUptime
 
@@ -235,7 +284,7 @@ actor StreamResolver {
             parts.percentEncodedQuery = items.map { "\($0.name)=\(Self.encode($0.value ?? ""))" }.joined(separator: "&")
             address = parts.string ?? address
         }
-        guard let url = URL(string: address), Net.allowed(url) else { throw Failure(message: T("YouTube не віддав цю пісню.")) }
+        guard let url = URL(string: address), Net.allowed(url, for: .media) else { throw Failure(message: T("YouTube не віддав цю пісню.")) }
 
         try Task.checkCancellation()
         let solvedAt = ProcessInfo.processInfo.systemUptime
@@ -306,7 +355,7 @@ actor StreamResolver {
             """)
         ctx.evaluateScript(core)
         ctx.evaluateScript("function pmSolve(s) { return JSON.stringify(jsc.default(JSON.parse(s))); }")
-        if let thrown { throw Failure(message: T("Не вдалося запустити розшифровку адреси звуку.") + " (" + thrown + ")") }
+        if thrown != nil { throw Failure(message: T("Не вдалося запустити розшифровку адреси звуку.")) }
         context = ctx
         return ctx
     }
@@ -327,7 +376,7 @@ actor StreamResolver {
               let json = try? JSONSerialization.jsonObject(with: Data(out.utf8)) as? JSONObj else {
             throw Failure(message: T("Не вдалося розшифрувати адресу звуку."))
         }
-        guard json.s("type") == "result" else { throw Failure(message: T("Не вдалося розшифрувати адресу звуку.") + " " + (json.s("error") ?? "")) }
+        guard json.s("type") == "result" else { throw Failure(message: T("Не вдалося розшифрувати адресу звуку.")) }
         if let pre = json.s("preprocessed_player") { preprocessed = (playerURL, pre) }
         var result: (n: String?, sig: String?) = (nil, nil)
         for (i, r) in json.a("responses").enumerated() where i < requests.count {
@@ -366,5 +415,65 @@ extension String {
               let m = re.firstMatch(in: self, range: NSRange(startIndex..., in: self)), m.numberOfRanges > 1,
               let r = Range(m.range(at: 1), in: self) else { return nil }
         return String(self[r])
+    }
+}
+
+actor SingleFlight<Value: Sendable> {
+    private struct Entry {
+        let id: UUID
+        let task: Task<Void, Never>
+        var waiters: [UUID: CheckedContinuation<Value, Error>]
+    }
+    private var running: [String: Entry] = [:]
+    private(set) var joins = 0
+    var count: Int { running.count }
+
+    func run(_ key: String, _ work: @escaping @Sendable () async throws -> Value) async throws -> Value {
+        let waiter = UUID()
+        let result: Value = try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                guard !Task.isCancelled else { continuation.resume(throwing: CancellationError()); return }
+                if running[key] != nil {
+                    joins += 1
+                    running[key]?.waiters[waiter] = continuation
+                    return
+                }
+                let id = UUID()
+                let task = Task {
+                    do {
+                        try Task.checkCancellation()
+                        let value = try await work()
+                        finish(key, id, .success(value))
+                    } catch { finish(key, id, .failure(error)) }
+                }
+                running[key] = Entry(id: id, task: task, waiters: [waiter: continuation])
+            }
+        } onCancel: {
+            Task { await self.cancel(key, waiter) }
+        }
+        try Task.checkCancellation()
+        return result
+    }
+
+    func cancelAll() {
+        let entries = running
+        running.removeAll()
+        for entry in entries.values {
+            entry.task.cancel()
+            for waiter in entry.waiters.values { waiter.resume(throwing: CancellationError()) }
+        }
+    }
+
+    private func cancel(_ key: String, _ waiter: UUID) {
+        guard let continuation = running[key]?.waiters.removeValue(forKey: waiter) else { return }
+        if running[key]?.waiters.isEmpty == true {
+            running.removeValue(forKey: key)?.task.cancel()
+        }
+        continuation.resume(throwing: CancellationError())
+    }
+
+    private func finish(_ key: String, _ id: UUID, _ result: Result<Value, Error>) {
+        guard running[key]?.id == id, let entry = running.removeValue(forKey: key) else { return }
+        for continuation in entry.waiters.values { continuation.resume(with: result) }
     }
 }

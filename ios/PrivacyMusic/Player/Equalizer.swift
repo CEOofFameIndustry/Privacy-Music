@@ -43,26 +43,41 @@ final class Equalizer: ObservableObject {
 
     private func update(_ change: (inout State) -> Void) {
         change(&state)
-        if let data = try? JSONEncoder().encode(state) { UserDefaults.standard.set(data, forKey: Self.key) }
         apply()
+        pendingSave?.cancel()
+        pendingSave = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+            self?.flush()
+        }
+    }
+
+    private var pendingSave: Task<Void, Never>?
+    func flush() {
+        guard let pendingSave else { return }
+        pendingSave.cancel()
+        self.pendingSave = nil
+        if let data = try? JSONEncoder().encode(state) { UserDefaults.standard.set(data, forKey: Self.key) }
         MusicLibrary.shared.touch()
     }
 
-    func forSong(_ id: String?) { songID = id; apply() }
-
+    private weak var processor: EqualizerAudioTap?
     private weak var boundItem: AVPlayerItem?
     private var install: Task<Void, Never>?
 
-    func bind(_ item: AVPlayerItem) {
+    @discardableResult
+    func bind(_ item: AVPlayerItem?, song: String? = nil) -> Task<Void, Never>? {
+        processor = nil
+        songID = song
         install?.cancel()
         install = nil
         boundItem = item
         apply()
+        return install
     }
 
     private func apply() {
         let g = songID.flatMap { state.songs[$0] } ?? (state.on ? state.gains : nil)
-        EqualizerTaps.shared.set(g)
+        processor?.set(g)
         guard let item = boundItem else { return }
         guard let g, g.contains(where: { abs($0) > 0.05 }) else {
             install?.cancel()
@@ -71,8 +86,11 @@ final class Equalizer: ObservableObject {
             return
         }
         guard item.audioMix == nil, install == nil else { return }
+        let tap = EqualizerAudioTap()
+        tap.set(g)
+        processor = tap
         install = Task { [weak self] in
-            await Self.attach(to: item)
+            await Self.attach(to: item, processor: tap)
             if !Task.isCancelled { self?.install = nil }
         }
     }
@@ -95,9 +113,9 @@ final class Equalizer: ObservableObject {
     // MARK: the audio tap
 
     /// An audio mix that runs the equalizer on this item's sound.
-    static func attach(to item: AVPlayerItem) async {
+    static func attach(to item: AVPlayerItem, processor: EqualizerAudioTap) async {
         guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first else { return }
-        guard !Task.isCancelled, let tap = makeTap() else { return }
+        guard !Task.isCancelled, let tap = makeTap(processor) else { return }
         let params = AVMutableAudioMixInputParameters(track: track)
         params.audioTapProcessor = tap
         let mix = AVMutableAudioMix()
@@ -106,9 +124,7 @@ final class Equalizer: ObservableObject {
     }
 
     // Callback functions execute on audio threads and must never inherit main-actor isolation.
-    nonisolated private static func makeTap() -> MTAudioProcessingTap? {
-        let processor = EqualizerAudioTap()
-        EqualizerTaps.shared.add(processor)
+    nonisolated private static func makeTap(_ processor: EqualizerAudioTap) -> MTAudioProcessingTap? {
         var callbacks = MTAudioProcessingTapCallbacks(
             version: kMTAudioProcessingTapCallbacksVersion_0,
             clientInfo: Unmanaged.passUnretained(processor).toOpaque(),
@@ -118,12 +134,13 @@ final class Equalizer: ObservableObject {
             },
             finalize: { tap in EqualizerAudioTap.storage(in: tap)?.release() },
             prepare: { tap, _, format in EqualizerAudioTap.storage(in: tap)?.takeUnretainedValue().prepare(format.pointee) },
-            unprepare: { _ in },
+            unprepare: { tap in EqualizerAudioTap.storage(in: tap)?.takeUnretainedValue().unprepare() },
             process: { tap, frames, _, buffers, framesOut, flagsOut in
                 guard MTAudioProcessingTapGetSourceAudio(tap, frames, buffers, flagsOut, nil, framesOut) == noErr else {
                     framesOut.pointee = 0
                     return
                 }
+                guard framesOut.pointee > 0, framesOut.pointee <= frames else { framesOut.pointee = 0; return }
                 let restart = flagsOut.pointee & kMTAudioProcessingTapFlag_StartOfStream != 0
                 EqualizerAudioTap.storage(in: tap)?.takeUnretainedValue().process(
                     UnsafeMutableAudioBufferListPointer(buffers), frames: Int(framesOut.pointee), restart: restart)
@@ -137,36 +154,8 @@ final class Equalizer: ObservableObject {
     }
 }
 
-/// Publishes the selected gains to active taps. It is used only outside the render callback.
-private final class EqualizerTaps: @unchecked Sendable {
-    static let shared = EqualizerTaps()
-
-    private struct WeakTap {
-        weak var tap: EqualizerAudioTap?
-    }
-
-    private let lock = NSLock()
-    private var taps: [WeakTap] = []
-    private var gains: [Float]?
-
-    func add(_ tap: EqualizerAudioTap) {
-        lock.lock()
-        defer { lock.unlock() }
-        taps.removeAll { $0.tap == nil }
-        taps.append(WeakTap(tap: tap))
-        tap.set(gains)
-    }
-
-    func set(_ gains: [Float]?) {
-        lock.lock()
-        defer { lock.unlock() }
-        self.gains = gains
-        taps.removeAll { $0.tap == nil }
-        for entry in taps { entry.tap?.set(gains) }
-    }
-}
-
-private final class EqualizerAudioTap: @unchecked Sendable {
+/// One processor per item. Only the current item receives slider updates.
+final class EqualizerAudioTap: @unchecked Sendable {
     private let filter = EqualizerFilter()
     private let mailbox = NSLock()
     private var gains: [Float]?
@@ -212,8 +201,17 @@ private final class EqualizerAudioTap: @unchecked Sendable {
         hasUpdate = false
     }
 
-    func process(_ buffers: UnsafeMutableAudioBufferListPointer, frames: Int, restart: Bool) {
+    func unprepare() { channels = 0; filter.reset() }
+
+    func process(_ buffers: UnsafeMutableAudioBufferListPointer, frames: Int, restart: Bool = false) {
         guard channels > 0, frames > 0 else { return }
+        let width = interleaved ? channels : 1
+        guard buffers.count == (interleaved ? 1 : channels) else { return }
+        for buffer in buffers {
+            guard Int(buffer.mNumberChannels) == width, let data = buffer.mData,
+                  Int(bitPattern: data) % MemoryLayout<Float>.alignment == 0,
+                  frames <= Int(buffer.mDataByteSize) / MemoryLayout<Float>.size / width else { return }
+        }
         if mailbox.try() {
             if hasUpdate {
                 filter.configure(pending)

@@ -20,7 +20,7 @@ struct PhoneSongComments {
         var page = URLRequest(url: url)
         page.setValue(agent, forHTTPHeaderField: "User-Agent")
         page.setValue(YTMusic.language, forHTTPHeaderField: "Accept-Language")
-        let html = String(decoding: try await Net.data(page), as: UTF8.self)
+        let html = String(decoding: try await Net.data(page, for: .player), as: UTF8.self)
         try Task.checkCancellation()
         guard let initial = initialData(html) else { throw URLError(.cannotParseResponse) }
         let sections = initial.o("contents", "twoColumnWatchNextResults", "results", "results")?.a("contents") ?? []
@@ -42,7 +42,7 @@ struct PhoneSongComments {
         let body: JSONObj = ["context": ["client": client], "continuation": token]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         try Task.checkCancellation()
-        let result = try await Net.json(request)
+        let result = try await Net.json(request, for: .player)
         return Self(rows: comments(result), likes: likes)
     }
 

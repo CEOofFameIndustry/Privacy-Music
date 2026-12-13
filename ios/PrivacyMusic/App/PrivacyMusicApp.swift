@@ -43,6 +43,7 @@ struct PrivacyMusicApp: App {
                 player.publishState()
             } else {
                 player.saveState()
+                Equalizer.shared.flush()
             }
         }
     }
