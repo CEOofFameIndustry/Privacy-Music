@@ -91,44 +91,33 @@ struct PhoneBackdrop: View {
 }
 
 private struct PhoneGlass: ViewModifier {
-    @Environment(\.phoneLimited) private var limited
     @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.phoneLimited) private var limited
+    @Environment(\.phoneHot) private var hot
     var palette = PhonePalette()
     let radius: CGFloat
+
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-        if limited || solid || !palette.glass {
+        if hot || solid || !palette.glass || contrast == .increased {
             content.background(Color(uiColor: .secondarySystemBackground), in: shape)
+        } else if #available(iOS 26.0, *) {
+            let glass = Glass.regular.tint(palette.base.opacity(palette.opacity * 0.4))
+            content.glassEffect(limited || reduceMotion ? glass : glass.interactive(), in: shape)
         } else {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                content.background(palette.base.opacity(palette.opacity), in: shape).glassEffect(.regular.interactive(), in: shape)
-            } else {
-                material(content, shape: shape)
-            }
-            #else
-            if #available(iOS 26, *) {
-                content.background(palette.base.opacity(palette.opacity), in: shape)
-                    .background { RuntimeGlass(radius: radius).allowsHitTesting(false) }
-            } else { material(content, shape: shape) }
-            #endif
+            content.background(palette.base.opacity(palette.opacity), in: shape)
+                .background(.thinMaterial, in: shape)
         }
     }
-    private func material(_ content: Content, shape: RoundedRectangle) -> some View {
-        content
-            .background(.ultraThinMaterial, in: shape)
-            .background(palette.base.opacity(palette.opacity), in: shape)
-            .overlay {
-                shape.fill(LinearGradient(colors: [.white.opacity(0.12), .clear, palette.tint.opacity(0.055)],
-                                          startPoint: .topLeading, endPoint: .bottomTrailing))
-                    .allowsHitTesting(false)
-            }
-            .overlay {
-                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.36), .white.opacity(0.04),
-                    .white.opacity(0.16)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.85)
-                    .allowsHitTesting(false)
-            }
-            .shadow(color: .black.opacity(0.10), radius: 8, y: 4)
+}
+
+private struct HotKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    var phoneHot: Bool {
+        get { self[HotKey.self] }
+        set { self[HotKey.self] = newValue }
     }
 }
 
@@ -137,9 +126,13 @@ extension View {
 
     @ViewBuilder func phoneSurface() -> some View {
         if UIDevice.current.userInterfaceIdiom == .phone {
-            scrollContentBackground(.hidden).background { PhoneBackdrop() }
-                .toolbarBackground(.regularMaterial, for: .navigationBar)
-                .toolbarBackground(.visible, for: .navigationBar)
+            if #available(iOS 26.0, *) {
+                scrollContentBackground(.hidden).background { PhoneBackdrop() }
+            } else {
+                scrollContentBackground(.hidden).background { PhoneBackdrop() }
+                    .toolbarBackground(.regularMaterial, for: .navigationBar)
+                    .toolbarBackground(.visible, for: .navigationBar)
+            }
         } else { self }
     }
 }
@@ -156,10 +149,9 @@ struct PhoneSettings: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 19) {
                 Text(T("Стиль інтерфейсу")).font(.headline)
-                HStack(spacing: 12) {
-                    option(true, T("Як YouTube Music"), "rectangle.grid.2x2.fill")
-                    option(false, T("Мінімалістичний"), "rectangle.stack.fill")
-                }
+                if #available(iOS 26.0, *), palette.glass {
+                    GlassEffectContainer(spacing: 8) { styleOptions }
+                } else { styleOptions }
                 VStack(spacing: 12) {
                     HStack {
                         RecordArt(seed: "Preview").frame(width: 48, height: 48)
@@ -283,27 +275,40 @@ struct PhoneSettings: View {
                 Text(T("Як у системі")).tag(0)
                 Text("A+").tag(1)
             }.pickerStyle(.segmented)
-            Button(T("Скинути оформлення")) {
-                palette.theme = 2
-                palette.hue = 0.976
-                palette.mono = false
-                palette.dense = false
-                palette.paper = 4
-                palette.scale = 0
-                palette.glass = true
-                palette.ambient = true
-                palette.compact = false
-                palette.opacity = 0.34
-                palette.intensity = 0.76
-                palette.gradient = true
-                palette.blur = 10
-                resetImage()
-            }.frame(minHeight: 44)
-        }.padding(16).phoneGlass(radius: 22)
+            if #available(iOS 26.0, *), palette.glass {
+                Button(T("Скинути оформлення"), action: resetStyle).buttonStyle(.glass)
+            } else {
+                Button(T("Скинути оформлення"), action: resetStyle).buttonStyle(.bordered)
+            }
+        }.padding(16).background(.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 22))
+    }
+
+    private func resetStyle() {
+        palette.theme = 2
+        palette.hue = 0.976
+        palette.mono = false
+        palette.dense = false
+        palette.paper = 4
+        palette.scale = 0
+        palette.glass = true
+        palette.ambient = true
+        palette.compact = false
+        palette.opacity = 0.34
+        palette.intensity = 0.76
+        palette.gradient = true
+        palette.blur = 10
+        resetImage()
     }
 
     private func resetImage() {
         do { try wallpaper.replace(nil) } catch { self.error = error.localizedDescription }
+    }
+
+    private var styleOptions: some View {
+        HStack(spacing: 12) {
+            option(true, T("Як YouTube Music"), "rectangle.grid.2x2.fill")
+            option(false, T("Мінімалістичний"), "rectangle.stack.fill")
+        }
     }
 
     private func option(_ dense: Bool, _ title: String, _ icon: String) -> some View {
@@ -357,11 +362,13 @@ struct RecordArt: View {
 struct PhonePower: ViewModifier {
     @AppStorage("phone.eco") private var forced = false
     @State private var limited = PhonePolicy.energySaving
+    @State private var hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduced
     @EnvironmentObject private var player: PlayerController
 
     private func update() {
         limited = PhonePolicy.energySaving
+        hot = ProcessInfo.processInfo.thermalState.rawValue >= ProcessInfo.ThermalState.serious.rawValue
         player.powerChanged()
     }
 
@@ -373,6 +380,7 @@ struct PhonePower: ViewModifier {
             }
         }
         .environment(\.phoneLimited, limited || forced)
+        .environment(\.phoneHot, hot)
         .onChange(of: forced) { _, _ in update() }
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in update() }
         .onReceive(NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)) { _ in update() }
@@ -384,18 +392,5 @@ extension EnvironmentValues {
     var phoneLimited: Bool {
         get { self[LimitedKey.self] }
         set { self[LimitedKey.self] = newValue }
-    }
-}
-
-private struct RuntimeGlass: UIViewRepresentable {
-    let radius: CGFloat
-    func makeUIView(context: Context) -> UIVisualEffectView {
-        let view = UIVisualEffectView(effect: PMRegularGlass() ?? UIBlurEffect(style: .systemThinMaterial))
-        view.layer.cornerCurve = .continuous
-        view.clipsToBounds = true
-        return view
-    }
-    func updateUIView(_ view: UIVisualEffectView, context: Context) {
-        view.layer.cornerRadius = radius
     }
 }

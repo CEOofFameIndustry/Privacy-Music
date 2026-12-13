@@ -10,7 +10,6 @@ struct RootView: View {
     @AppStorage("phone.tasteComplete") private var complete = false
     @State private var showNowPlaying = false
     @State private var selection = Tab.home
-    @Namespace private var dock
     var palette = PhonePalette()
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
     private var type: DynamicTypeSize {
@@ -19,28 +18,16 @@ struct RootView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            tabs.frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
-            if player.current != nil {
-                MiniPlayer { showNowPlaying = true }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-            if phone { bottomBar }
-        }
-        .background { if phone { PhoneBackdrop() } }
+        navigation
         .environment(\.dynamicTypeSize, type)
         .modifier(PhonePower())
         .tint(phone ? palette.tint : nil)
         .preferredColorScheme(phone ? palette.mode : nil)
         .fullScreenCover(isPresented: Binding(get: { phone && !complete }, set: { _ in })) {
-            PhoneTastePicker().interactiveDismissDisabled()
-        }
-        .task {
-            if phone && PhonePolicy.canPrepare { await StreamResolver.shared.warmup() }
+            PhoneTastePicker().environment(\.dynamicTypeSize, type).interactiveDismissDisabled()
         }
         .sheet(isPresented: $showNowPlaying) {
-            NowPlayingView().tint(phone ? palette.tint : nil).modifier(PhonePower())
+            NowPlayingView().environment(\.dynamicTypeSize, type).tint(phone ? palette.tint : nil).modifier(PhonePower())
                 .modifier(PlaybackFailureAlert(enabled: true))
         }
         .sheet(item: Binding(get: { showNowPlaying ? nil : music.addToPlaylist }, set: { music.addToPlaylist = $0 })) { pick in AddToPlaylistSheet(songs: pick.songs) }
@@ -53,6 +40,26 @@ struct RootView: View {
             }
         }
         .modifier(PlaybackFailureAlert(enabled: !showNowPlaying))
+    }
+
+    @ViewBuilder private var navigation: some View {
+        if phone, #available(iOS 26.1, *) {
+            tabs
+                .tabBarMinimizeBehavior(reduceMotion || type.isAccessibilitySize ? .never : .onScrollDown)
+                .tabViewBottomAccessory(isEnabled: player.current != nil) {
+                    PlayerAccessory { showNowPlaying = true }
+                }
+        } else if phone, #available(iOS 26.0, *) {
+            tabs.tabViewBottomAccessory {
+                if player.current != nil { PlayerAccessory { showNowPlaying = true } }
+            }
+        } else {
+            VStack(spacing: 0) {
+                tabs.frame(maxWidth: .infinity, maxHeight: .infinity).clipped()
+                if player.current != nil { MiniPlayer { showNowPlaying = true } }
+            }
+            .background { if phone { PhoneBackdrop() } }
+        }
     }
 
     private var tabs: some View {
@@ -85,39 +92,6 @@ struct RootView: View {
         NavigationStack {
             content().phoneSurface()
         }
-        .toolbar(phone ? .hidden : .automatic, for: .tabBar)
-    }
-
-    private var bottomBar: some View {
-        HStack(spacing: 2) {
-            control(.home, T("Головна"), "house")
-            control(.library, T("Медіатека"), "books.vertical")
-            control(.search, T("Пошук"), "magnifyingglass")
-        }
-        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .padding(5).phoneGlass(radius: palette.dense ? 14 : 34)
-        .padding(.horizontal, palette.dense ? 0 : 10).padding(.bottom, palette.dense ? 0 : 4)
-    }
-
-    private func control(_ tab: Tab, _ title: String, _ icon: String) -> some View {
-        let active = selection == tab
-        return Button {
-            withAnimation(reduceMotion ? nil : .smooth(duration: 0.18)) { selection = tab }
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: active && tab != .search ? icon + ".fill" : icon)
-                    .font(.system(size: 20, weight: .semibold)).contentTransition(.symbolEffect(.replace))
-                Text(title).font(.caption2.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
-            }
-            .frame(maxWidth: .infinity, minHeight: 48)
-            .foregroundStyle(active ? palette.tint : Color.primary.opacity(0.8))
-            .background {
-                if active {
-                    Capsule().fill(palette.tint.opacity(0.14)).matchedGeometryEffect(id: "tab", in: dock)
-                }
-            }.contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 

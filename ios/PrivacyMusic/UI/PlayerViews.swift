@@ -1,16 +1,30 @@
 import AVKit
 import SwiftUI
 
+@available(iOS 26.0, *)
+struct PlayerAccessory: View {
+    @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    let open: () -> Void
+
+    var body: some View {
+        MiniPlayer(open: open, accessory: true, inline: placement == .inline)
+    }
+}
+
 /// The bar above the tab bar while something is loaded.
 struct MiniPlayer: View {
     @EnvironmentObject private var player: PlayerController
     let open: () -> Void
+    var accessory = false
+    var inline = false
     var palette = PhonePalette()
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
-    private var compact: Bool { phone && palette.compact }
+    private var compact: Bool { phone && (inline || palette.compact) }
 
     var body: some View {
-        if phone {
+        if accessory {
+            phoneContent.dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+        } else if phone {
             if palette.dense {
                 phoneContent
                     .background(.regularMaterial)
@@ -30,7 +44,7 @@ struct MiniPlayer: View {
 
     private var phoneContent: some View {
         content
-            .padding(.horizontal, 10).padding(.vertical, compact ? 2 : 6)
+            .padding(.horizontal, accessory ? 2 : 10).padding(.vertical, accessory ? 0 : (compact ? 2 : 4))
             .buttonStyle(.plain)
             .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
                 let delta = drag.translation
@@ -47,8 +61,8 @@ struct MiniPlayer: View {
     private var content: some View {
         HStack(spacing: phone ? 1 : 8) {
             Button(action: open) {
-                HStack(spacing: 12) {
-                    CoverView(track: player.current, size: compact ? 32 : 40)
+                HStack(spacing: inline ? 6 : 10) {
+                    CoverView(track: player.current, size: compact ? 30 : 36)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(player.current?.displayTitle ?? "").font(.subheadline.weight(.semibold)).lineLimit(1)
                         if !compact {
@@ -61,7 +75,7 @@ struct MiniPlayer: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if phone && palette.dense {
+            if phone && palette.dense && !inline {
                 Button { player.previous() } label: {
                     Image(systemName: "backward.end.fill").font(.system(size: 19)).frame(width: 44, height: 44)
                 }.accessibilityLabel(T("Попередня"))

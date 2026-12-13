@@ -10,8 +10,8 @@ options:
 
 settings:
   base:
-    MARKETING_VERSION: "0.6.0"
-    CURRENT_PROJECT_VERSION: "6"
+    MARKETING_VERSION: "0.7.0"
+    CURRENT_PROJECT_VERSION: "7"
     SWIFT_VERSION: "5.0"
     IPHONEOS_DEPLOYMENT_TARGET: "17.0"
     TARGETED_DEVICE_FAMILY: "1,2"
@@ -53,7 +53,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.ceooffameindustry.privacymusic
         PRODUCT_NAME: PrivacyMusic
-        SWIFT_OBJC_BRIDGING_HEADER: PrivacyMusic/UI/PhoneGlassBridge.h
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
       configs:
