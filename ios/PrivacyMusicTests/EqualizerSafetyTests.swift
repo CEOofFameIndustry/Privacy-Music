@@ -29,6 +29,50 @@ final class EqualizerSafetyTests: XCTestCase {
         XCTAssertEqual(samples[0], before)
     }
 
+    func testPlanarAllOrNothingAndIndependentFilterHistory() throws {
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 2))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 32))
+        buffer.frameLength = 32
+        let list = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+        let channels = try XCTUnwrap(buffer.floatChannelData)
+        for channel in 0..<2 {
+            for frame in 0..<32 { channels[channel][frame] = 0 }
+        }
+        channels[0][0] = 0.25
+        let first = EqDSP(), second = EqDSP()
+        for dsp in [first, second] {
+            dsp.prepare(format.streamDescription.pointee)
+            dsp.set(Array(repeating: 2, count: 10))
+        }
+        let saved = list[1].mData
+        list[1].mData = nil
+        first.process(list, frames: 32)
+        list[1].mData = saved
+        XCTAssertEqual(channels[0][0], 0.25)
+        first.process(list, frames: 32)
+        XCTAssertNotEqual(channels[0][0], 0.25)
+        for frame in 0..<32 {
+            XCTAssertTrue(channels[0][frame].isFinite)
+            XCTAssertEqual(channels[1][frame], 0)
+            channels[0][frame] = 0
+        }
+        second.process(list, frames: 32)
+        XCTAssertEqual(channels[0][0], 0)
+        first.prepare(format.streamDescription.pointee)
+        first.process(list, frames: 32)
+        XCTAssertEqual(channels[0][0], 0)
+    }
+
+    @MainActor
+    func testRealTapAttachesToBundledAsset() async throws {
+        let url = try XCTUnwrap(Track.testTone.fileURL)
+        let item = AVPlayerItem(url: url)
+        let eq = Equalizer()
+        await eq.attach(to: item)
+        XCTAssertNotNil(item.audioMix?.inputParameters.first?.audioTapProcessor)
+        item.audioMix = nil
+    }
+
     func testUnsupportedIntegerFormatLeavesDataUntouched() throws {
         let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 44100, channels: 1, interleaved: false))
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8))
