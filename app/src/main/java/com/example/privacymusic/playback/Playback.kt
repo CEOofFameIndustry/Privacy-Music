@@ -56,6 +56,11 @@ object Playback {
     val shuffle = MutableStateFlow(false)
     val repeat = MutableStateFlow(Player.REPEAT_MODE_OFF)
     val error = MutableStateFlow<String?>(null)
+    /** The song that failed when the user chose it: it stays (no jump to another song) and can be tried again. */
+    val failed = MutableStateFlow<String?>(null)
+    /** The current song was chosen by the user (tapped, skipped to), not reached by the queue moving on by itself. */
+    @Volatile private var userPicked = false
+    internal fun markAutomatic() { userPicked = false }
     val queueTitle = MutableStateFlow<String?>(null)
     private val _sleepAt = MutableStateFlow<Long?>(null)
     val sleepAt = _sleepAt.asStateFlow()
@@ -150,7 +155,20 @@ object Playback {
     fun disconnect() { controllerFuture?.let { MediaController.releaseFuture(it) }; controllerFuture = null }
 
     // ---------- data source: downloaded file > disk cache > freshly resolved stream ----------
-    private fun metered(): Boolean = (app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).isActiveNetworkMetered
+    /**
+     * Mobile data (or a hotspot) → "Auto" quality picks the smaller stream. A VPN counts as metered on Android unless
+     * its app says otherwise, which made Wi‑Fi under a VPN play the lowest quality (it sounded noisy): with a VPN on,
+     * the network under it decides.
+     */
+    @Suppress("DEPRECATION")
+    private fun metered(): Boolean {
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) } ?: return cm.isActiveNetworkMetered
+        if (!caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return cm.isActiveNetworkMetered
+        val under = cm.allNetworks.mapNotNull { cm.getNetworkCapabilities(it) }
+            .filter { !it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) && it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) }
+        return under.isEmpty() || under.none { it.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
+    }
 
     private fun dataSourceFactory(): DataSource.Factory {
         val remote = CacheDataSource.Factory().setCache(cache)
@@ -202,6 +220,7 @@ object Playback {
     // ---------- queue control ----------
     fun playQueue(list: List<Song>, start: Int = 0, from: QueueSource? = null, title: String? = null, shuffled: Boolean = false) {
         if (list.isEmpty()) return
+        userPicked = true; failed.value = null
         source = from
         queueTitle.value = title ?: from?.title
         error.value = null
@@ -218,6 +237,7 @@ object Playback {
     /** Continues a queue that was playing on another device (hand-off): same song, same position. */
     fun playQueueAt(list: List<Song>, index: Int, positionMs: Long, title: String?, play: Boolean) {
         if (list.isEmpty()) return
+        userPicked = true; failed.value = null
         source = null
         queueTitle.value = title
         error.value = null
@@ -298,7 +318,7 @@ object Playback {
     }
     fun removeAt(i: Int) { if (i in 0 until player.mediaItemCount) { player.removeMediaItem(i); sync() } }
     fun move(from: Int, to: Int) { if (from in 0 until player.mediaItemCount && to in 0 until player.mediaItemCount) { player.moveMediaItem(from, to); sync() } }
-    fun skipTo(i: Int) { if (i in 0 until player.mediaItemCount) { player.seekToDefaultPosition(i); player.play() } }
+    fun skipTo(i: Int) { if (i in 0 until player.mediaItemCount) { userPicked = true; failed.value = null; player.seekToDefaultPosition(i); player.prepare(); player.play() } }
     /** Removes everything after the current track (YouTube Music's "Clear queue"). */
     fun clearUpcoming() {
         val i = player.currentMediaItemIndex
@@ -312,8 +332,19 @@ object Playback {
         if (player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition(0)
         player.playWhenReady = !player.playWhenReady
     }
-    fun next() = player.seekToNext()
-    fun previous() = if (player.currentPosition > 3000) player.seekTo(0) else player.seekToPrevious()
+    fun next() { userPicked = true; failed.value = null; player.seekToNext(); if (player.playbackState == Player.STATE_IDLE) player.prepare() }
+    fun previous() { userPicked = true; failed.value = null; if (player.currentPosition > 3000) player.seekTo(0) else player.seekToPrevious(); if (player.playbackState == Player.STATE_IDLE) player.prepare() }
+
+    /** "Try again" for the song that failed: a fresh stream address, from where it stopped. */
+    fun retryFailed() {
+        val id = failed.value ?: return
+        failed.value = null; error.value = null
+        retries.remove(id); Streams.invalidate(id)
+        val i = (0 until player.mediaItemCount).firstOrNull { player.getMediaItemAt(it).mediaId == id } ?: return
+        userPicked = true
+        if (i != player.currentMediaItemIndex) player.seekToDefaultPosition(i)
+        player.prepare(); player.play()
+    }
     fun seek(ms: Long) = player.seekTo(ms)
     /** Song ids in their original order while shuffle is on (to restore it when shuffle is turned off). */
     private var originalOrder: List<String>? = null
@@ -404,6 +435,7 @@ object Playback {
     private val listener = object : Player.Listener {
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             if (sleepEndOfSong.value && reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) { player.pause(); sleepEndOfSong.value = false }
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) userPicked = false
             error.value = null
             tick(); persist(session, final = true)
             retries.clear()
@@ -443,11 +475,30 @@ object Playback {
                 player.prepare(); player.play()
                 return
             }
-            error.value = when (e.errorCode) {
-                PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> T("Немає з'єднання з мережею")
-                else -> T("Цей трек зараз недоступний для відтворення")
-            }
-            if (player.hasNextMediaItem()) scope.launch { delay(1500); player.seekToNext(); player.prepare(); player.play() }
+            val title = songOf(player.currentMediaItem)?.title.orEmpty()
+            error.value = T("Не вдалося відтворити «{0}»", title) + ". " + reason(e)
+            // A song the user chose stays, with "Try again": the player never jumps to a song nobody picked. Only when
+            // the queue reached it by itself (nobody is looking), it moves on to the next one.
+            if (userPicked || !player.hasNextMediaItem()) { failed.value = id; return }
+            scope.launch { delay(1500); player.seekToNext(); player.prepare(); player.play() }
+        }
+    }
+
+    /** Why a song can't be played, in plain words (from the extractor's or the network's error). */
+    private fun reason(e: PlaybackException): String {
+        val chain = generateSequence(e as Throwable) { it.cause }.take(12).toList()
+        fun has(name: String) = chain.any { it.javaClass.simpleName == name }
+        return when {
+            has("SignInConfirmNotBotException") || has("ReCaptchaException") ->
+                T("YouTube просить підтвердити, що ви не бот. Так буває з VPN: спробуйте інший сервер VPN або вимкніть його.")
+            has("AgeRestrictedContentException") -> T("YouTube віддає цю пісню лише після входу в акаунт (вікове обмеження). Без акаунта її не отримати.")
+            has("GeographicRestrictionException") || has("UnsupportedContentInCountryException") -> T("Ця пісня недоступна у вашій країні.")
+            has("PrivateContentException") || has("ContentNotAvailableException") || has("PaidContentException") || has("YoutubeMusicPremiumContentException") ->
+                T("YouTube прибрав цю пісню або обмежив до неї доступ.")
+            e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED || e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                chain.any { it is java.net.UnknownHostException || it is java.net.ConnectException || it is java.net.SocketTimeoutException } ->
+                T("Немає з'єднання з YouTube. Перевірте інтернет.")
+            else -> T("YouTube зараз не віддає цю пісню.")
         }
     }
 

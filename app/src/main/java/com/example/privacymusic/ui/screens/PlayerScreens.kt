@@ -462,27 +462,7 @@ private fun AboutView(song: Song) {
         if (c == null) item { Loading() }
         else {
             if (c.items.isEmpty()) item { Text(if (c.disabled) T("Коментарі вимкнено.") else T("Коментарів немає або їх вимкнено."), color = Dim) }
-            itemsIndexed(c.items) { _, m ->
-                Row {
-                    if (m.avatar != null) AsyncImage(m.avatar, null, Modifier.size(34.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                    else Box(Modifier.size(34.dp).clip(CircleShape).background(Color.White.copy(alpha = .12f)))
-                    Column(Modifier.padding(start = 10.dp).weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(m.author, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
-                                .then(if (m.owner) Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = .16f)).padding(horizontal = 6.dp) else Modifier))
-                            Text("  " + m.date, color = Dim, fontSize = 12.sp, maxLines = 1)
-                            if (m.pinned) Icon(Icons.Rounded.PushPin, T("Закріплено"), Modifier.padding(start = 4.dp).size(14.dp), tint = Dim)
-                        }
-                        Text(m.text, Modifier.padding(vertical = 3.dp), fontSize = 14.sp)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.ThumbUp, null, Modifier.size(14.dp), tint = Dim)
-                            if (m.likes > 0) Text(" " + com.example.privacymusic.net.SongInfo.count(m.likes.toLong()), color = Dim, fontSize = 12.sp)
-                            if (m.hearted) Icon(Icons.Rounded.Favorite, T("Сподобалося автору"), Modifier.padding(start = 10.dp).size(14.dp), tint = Color(0xFFFF4E6A))
-                            if (m.replies > 0) Text("   " + T("Відповідей: {0}", m.replies), color = Dim, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
+            itemsIndexed(c.items) { _, m -> CommentThread(c, m) }
             if (c.hasMore) item {
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     if (loadingMore) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -530,13 +510,15 @@ private fun ExtrasSheet(song: Song, onDismiss: () -> Unit, openEq: () -> Unit) {
     val endOfSong by Playback.sleepEndOfSong.collectAsState()
     val skipSilence by Settings.skipSilence.state.collectAsState()
     var speed by remember { mutableFloatStateOf(Playback.player.playbackParameters.speed) }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Pal.card) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Pal.card) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 24.dp)) {
             Text(T("Таймер сну"), fontWeight = FontWeight.Bold, fontSize = 16.sp)
             Text(when { endOfSong -> T("Зупинка після цієї пісні"); sleepAt != null -> T("Зупинка о ") + java.text.SimpleDateFormat("HH:mm").format(java.util.Date(sleepAt!!)); else -> T("Вимкнено") }, color = Dim, fontSize = 13.sp)
-            Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(15, 30, 45, 60).forEach { m -> AssistChip({ Playback.sleep(m) }, { Text(T("{0} хв", m)) }) }
-                AssistChip({ Playback.sleep(-1) }, { Text(T("Кінець пісні")) })
+            // Wraps onto a second line when the buttons don't fit (the last one used to be squeezed into a column of letters).
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(15, 30, 45, 60).forEach { m -> AssistChip({ Playback.sleep(m) }, { Text(T("{0} хв", m), maxLines = 1) }) }
+                AssistChip({ Playback.sleep(-1) }, { Text(T("Кінець пісні"), maxLines = 1) })
             }
             if (sleepAt != null || endOfSong) TextButton(onClick = { Playback.sleep(null) }) { Text(T("Вимкнути таймер")) }
             HorizontalDivider(Modifier.padding(vertical = 10.dp), color = Pal.chip)
@@ -843,6 +825,71 @@ private fun LyricLine(lines: List<SyncedLine>, i: Int, isActive: Boolean, isPast
                     }
                 }
             }, color = Color.White, style = style, onTextLayout = { layout = it })
+    }
+}
+
+/**
+ * One comment the way YouTube Music shows it: avatar, @name · when, the text, likes and the creator's heart — and its
+ * replies, opened in place under it ("N replies"), more of them on request.
+ */
+@Composable
+private fun CommentThread(c: com.example.privacymusic.net.SongInfo.Comments, m: com.example.privacymusic.net.SongInfo.Comment) {
+    val app = LocalApp.current
+    var open by remember(m) { mutableStateOf(false) }
+    var replies by remember(m) { mutableStateOf<com.example.privacymusic.net.SongInfo.Replies?>(null) }
+    var loading by remember(m) { mutableStateOf(false) }
+    fun load(after: com.example.privacymusic.net.SongInfo.Replies?) {
+        loading = true
+        app.scope.launch {
+            try { replies = com.example.privacymusic.net.SongInfo.replies(c, m, after) } catch (e: CancellationException) { throw e } catch (_: Exception) { app.toast(T("Не вдалося завантажити")) }
+            loading = false
+        }
+    }
+    Column {
+        CommentRow(m, 34.dp)
+        if (m.replies > 0 && m.replyPage != null) {
+            Row(Modifier.padding(start = 44.dp, top = 2.dp).clip(RoundedCornerShape(16.dp)).clickable {
+                open = !open
+                if (open && replies == null && !loading) load(null)
+            }.padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null, Modifier.size(18.dp), tint = Pal.accent)
+                Text(T("Відповідей: {0}", m.replies), color = Pal.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+        if (open) Column(Modifier.padding(start = 44.dp, top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            replies?.items?.forEach { r -> CommentRow(r, 24.dp) }
+            when {
+                loading -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                replies?.hasMore == true -> Text(T("Показати ще відповіді"), Modifier.clip(RoundedCornerShape(16.dp)).clickable { load(replies) }.padding(8.dp, 4.dp),
+                    color = Pal.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CommentRow(m: com.example.privacymusic.net.SongInfo.Comment, size: androidx.compose.ui.unit.Dp) {
+    Row {
+        if (m.avatar != null) AsyncImage(m.avatar, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
+        else Box(Modifier.size(size).clip(CircleShape).background(Color.White.copy(alpha = .12f)))
+        Column(Modifier.padding(start = 10.dp).weight(1f)) {
+            if (m.pinned) Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.PushPin, null, Modifier.size(12.dp), tint = Dim)
+                Text(" " + T("Закріплено"), color = Dim, fontSize = 11.sp)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(m.author, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
+                    .then(if (m.owner) Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = .16f)).padding(horizontal = 6.dp) else Modifier))
+                if (m.date.isNotBlank()) Text(" · " + m.date, color = Dim, fontSize = 12.sp, maxLines = 1)
+            }
+            Text(m.text, Modifier.padding(vertical = 3.dp), fontSize = 14.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.ThumbUp, null, Modifier.size(14.dp), tint = Dim)
+                if (m.likes > 0) Text(" " + com.example.privacymusic.net.SongInfo.count(m.likes.toLong()), color = Dim, fontSize = 12.sp)
+                Icon(Icons.Outlined.ThumbDown, null, Modifier.padding(start = 14.dp).size(14.dp), tint = Dim)
+                if (m.hearted) Icon(Icons.Rounded.Favorite, T("Сподобалося автору"), Modifier.padding(start = 14.dp).size(14.dp), tint = Color(0xFFFF4E6A))
+            }
+        }
     }
 }
 

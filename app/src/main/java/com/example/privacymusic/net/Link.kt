@@ -191,6 +191,8 @@ object Link {
         // answers to our own questions (probeLoop).
         val sock = runCatching { DatagramSocket(null).apply { reuseAddress = true; broadcast = true; soTimeout = 3000; bind(InetSocketAddress(LinkProtocol.UDP_PORT)) } }.getOrNull()
             ?: runCatching { DatagramSocket(null).apply { broadcast = true; soTimeout = 3000; bind(InetSocketAddress(0)) } }.getOrNull() ?: return
+        // With a VPN on, hear (and ask) the home network itself where the VPN lets apps do that.
+        if (vpnOn()) homeNetwork()?.let { n -> runCatching { n.bindSocket(sock) } }
         udp = sock
         val keys = HashMap<String, ByteArray>()
         val buf = ByteArray(4096)
@@ -243,6 +245,45 @@ object Link {
         }
     }
 
+    // ---------- the home network, even with a VPN on ----------
+    private fun cm() = app.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+    /** This phone's Wi‑Fi / Ethernet network (not the VPN, not mobile data). */
+    @Suppress("DEPRECATION")
+    private fun homeNetwork(): android.net.Network? = runCatching {
+        cm().allNetworks.firstOrNull { n -> cm().getNetworkCapabilities(n)?.let {
+            (it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) &&
+                !it.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) } == true }
+    }.getOrNull()
+    /** A VPN carries this phone's traffic: many send even the home network's addresses into the tunnel. */
+    fun vpnOn(): Boolean = runCatching {
+        cm().getNetworkCapabilities(cm().activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
+    }.getOrDefault(false)
+
+    /**
+     * Opens a session straight over the Wi‑Fi (past a VPN, where the VPN allows apps to bypass it — most send the
+     * home network into the tunnel otherwise, and the computer is never reached), then the ordinary way.
+     */
+    private fun linkConnect(address: InetAddress, port: Int, myName: String, expectSpk: ByteArray?): LinkProtocol.Session {
+        val direct = if (vpnOn()) homeNetwork()?.socketFactory else null
+        if (direct != null) {
+            try { return LinkProtocol.connect(address, port, myId, myName, identity.first, identity.second, expectSpk, direct) }
+            catch (_: Exception) { }
+        }
+        return LinkProtocol.connect(address, port, myId, myName, identity.first, identity.second, expectSpk)
+    }
+
+    /** The reason a connection failed, in plain words (and what to check). */
+    private fun failure(e: Exception): String {
+        val vpn = if (vpnOn()) " " + T("На телефоні увімкнено VPN: дозвольте в ньому доступ до локальної мережі (LAN) або вимкніть його на час під'єднання.") else ""
+        val why = when (e) {
+            is java.net.SocketTimeoutException, is java.net.NoRouteToHostException ->
+                T("Комп'ютер не відповідає. Перевірте, що на ньому відкрито Privacy Music з увімкненими «Пристроями поруч» і що телефон у тій самій мережі Wi‑Fi (не гостьовій).")
+            is java.net.ConnectException -> T("Комп'ютер відхилив з'єднання: на ньому не увімкнено «Пристрої поруч» або Privacy Music закрито.")
+            else -> T("Не вдалося з'єднатися: {0}", e.message ?: e.javaClass.simpleName)
+        }
+        return why + vpn
+    }
+
     /** An IPv4 network of this phone's Wi‑Fi / Ethernet (never the mobile network). */
     private class Net(val address: java.net.Inet4Address, val prefix: Int) {
         private val ip = java.nio.ByteBuffer.wrap(address.address).int
@@ -277,7 +318,7 @@ object Link {
         if (!connecting.add(peer.id)) return
         scope.launch {
             try {
-                val s = LinkProtocol.connect(address, port, myId, deviceName(), identity.first, identity.second, peer.spk)
+                val s = linkConnect(address, port, deviceName(), peer.spk)
                 if (peer.address != address.hostAddress || peer.port != port) updatePeer(peer.id) { Peer(it.id, it.name, it.spk, address.hostAddress, port) }
                 connecting.remove(peer.id)
                 run(peer.id, s)
@@ -298,8 +339,8 @@ object Link {
     fun pairWith(target: Pairable) {
         pairing.value = Pairing.Connecting(target.name)
         scope.launch {
-            val s = try { LinkProtocol.connect(target.address, target.port, myId, deviceName(), identity.first, identity.second, null) }
-                catch (e: Exception) { pairing.value = Pairing.Failed(T("Не вдалося з'єднатися: {0}", e.message ?: "")); return@launch }
+            val s = try { linkConnect(target.address, target.port, deviceName(), null) }
+                catch (e: Exception) { pairing.value = Pairing.Failed(failure(e)); return@launch }
             pendingPair = s
             val mine = CompletableDeferred<Boolean>().also { myDecision = it }
             pairing.value = Pairing.Confirm(target.name, s.code ?: "")

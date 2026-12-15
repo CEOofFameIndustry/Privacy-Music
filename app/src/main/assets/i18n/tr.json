@@ -1194,5 +1194,13 @@
  "x5": "Yedeği şifrele",
  "x6": "Dosya yalnızca bir kez gösterilecek kurtarma anahtarıyla açılır. Şifreleme olmadan, dosyayı ele geçiren herkes okuyabilir.",
  "x7": "Sesi kapat",
- "x8": "Sesi aç"
+ "x8": "Sesi aç",
+ "x9": "Telefonda VPN açık",
+ "xa": "Telefonun ev ağındaki bilgisayara ulaşmasını engelleyebilir. VPN'de yerel ağ (LAN) erişimine izin verin veya bağlanırken kapatın.",
+ "xb": "Daha fazla yanıt göster",
+ "xc": "Telefonda VPN açık: içinde yerel ağ (LAN) erişimine izin verin veya bağlanırken kapatın.",
+ "xd": "Bilgisayar yanıt vermiyor. Üzerinde Privacy Music'in “Yakındaki cihazlar” açık şekilde çalıştığını ve telefonun aynı Wi‑Fi'de (misafir ağı değil) olduğunu kontrol edin.",
+ "xe": "Bilgisayar bağlantıyı reddetti: orada “Yakındaki cihazlar” kapalı ya da Privacy Music kapalı.",
+ "xf": "YouTube bot olmadığınızı doğrulamanızı istiyor. Bu VPN'lerle olur: başka bir VPN sunucusu deneyin veya VPN'i kapatın.",
+ "xg": "Şarkı listesini ve “Privacy Music'te aç” düğmesini içeren bir sayfa açar (telefon ve bilgisayar). Privacy Music olmadan şarkılar YouTube Music'te dinlenebilir."
 }

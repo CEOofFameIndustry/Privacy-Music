@@ -1194,5 +1194,13 @@
  "x5": "Zaszyfruj kopię",
  "x6": "Plik otworzy się tylko z kluczem odzyskiwania, pokazanym jeden raz. Bez szyfrowania każdy, kto zdobędzie plik, może go odczytać.",
  "x7": "Wycisz",
- "x8": "Wyłącz wyciszenie"
+ "x8": "Wyłącz wyciszenie",
+ "x9": "Na telefonie włączony jest VPN",
+ "xa": "Może blokować telefonowi dostęp do komputera w sieci domowej. Zezwól w VPN na dostęp do sieci lokalnej (LAN) albo wyłącz go na czas łączenia.",
+ "xb": "Pokaż więcej odpowiedzi",
+ "xc": "Na telefonie włączony jest VPN: zezwól w nim na dostęp do sieci lokalnej (LAN) albo wyłącz go na czas łączenia.",
+ "xd": "Komputer nie odpowiada. Sprawdź, czy jest na nim otwarty Privacy Music z włączonymi „Urządzeniami w pobliżu” i czy telefon jest w tej samej sieci Wi‑Fi (nie gościnnej).",
+ "xe": "Komputer odrzucił połączenie: „Urządzenia w pobliżu” są na nim wyłączone albo Privacy Music jest zamknięty.",
+ "xf": "YouTube prosi o potwierdzenie, że nie jesteś botem. Tak bywa przy VPN: spróbuj innego serwera VPN albo go wyłącz.",
+ "xg": "Otwiera stronę z listą utworów i przyciskiem „Otwórz w Privacy Music” (telefon i komputer). Bez Privacy Music utworów można słuchać w YouTube Music."
 }

@@ -122,8 +122,9 @@ object LinkProtocol {
      * Connects to a computer. [expectSpk] = its stored key (a normal session), or null to pair (then [Session.code]
      * holds the code to compare on both screens).
      */
-    fun connect(host: java.net.InetAddress, port: Int, myId: String, myName: String, myPriv: PrivateKey, mySpk: ByteArray, expectSpk: ByteArray?): Session {
-        val socket = Socket()
+    fun connect(host: java.net.InetAddress, port: Int, myId: String, myName: String, myPriv: PrivateKey, mySpk: ByteArray, expectSpk: ByteArray?,
+                sockets: javax.net.SocketFactory? = null): Session {
+        val socket = sockets?.createSocket() ?: Socket()
         try {
             socket.connect(InetSocketAddress(host, port), 4000)
             socket.tcpNoDelay = true

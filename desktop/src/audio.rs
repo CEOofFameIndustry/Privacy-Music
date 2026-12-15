@@ -67,8 +67,12 @@ impl Biquad {
     }
     #[inline] fn run(&mut self, x: f32, ch: usize) -> f32 {
         let y = self.b0 * x + self.z[ch][0];
-        self.z[ch][0] = self.b1 * x - self.a1 * y + self.z[ch][1];
-        self.z[ch][1] = self.b2 * x - self.a2 * y;
+        let z0 = self.b1 * x - self.a1 * y + self.z[ch][1];
+        let z1 = self.b2 * x - self.a2 * y;
+        // A filter ringing out in silence reaches "denormal" numbers, which x86 computes ~100× slower: the sound card
+        // then runs dry and crackles. Anything that small is silence anyway.
+        self.z[ch][0] = if z0.abs() < 1e-20 { 0.0 } else { z0 };
+        self.z[ch][1] = if z1.abs() < 1e-20 { 0.0 } else { z1 };
         y
     }
 }
@@ -287,8 +291,8 @@ struct Track {
     src_rate: u32,
     tb: Option<symphonia::core::units::TimeBase>,
     cancel: Arc<AtomicBool>,
-    resample_pos: f64,
-    last: [f32; 2],
+    /// Band-limited resampler, made when the output's rate differs from the file's.
+    rs: Option<Sinc>,
     /// Encoder delay still to drop at the start (frames at the source rate), for gapless joins.
     skip: u64,
     /// The length the file itself states (exact, unlike the catalogue's whole seconds), if it does.
@@ -330,7 +334,7 @@ fn open(src: Source) -> anyhow::Result<Track> {
         (Some(n), None) if n > 0 => Some(n * 1000 / src_rate.max(1) as u64),
         _ => None,
     }.filter(|ms| *ms > 1000 && *ms < 6 * 3600 * 1000);
-    Ok(Track { track_id: track.id, tb: params.time_base, format, dec, src_rate, cancel, resample_pos: 0.0, last: [0.0; 2], skip, len_ms })
+    Ok(Track { track_id: track.id, tb: params.time_base, format, dec, src_rate, cancel, rs: None, skip, len_ms })
 }
 
 impl Track {
@@ -372,6 +376,7 @@ impl Track {
             Ok(s) => {
                 if let Dec::Sym(d) = &mut self.dec { d.reset() }
                 if let Dec::Opus(d) = &mut self.dec { let _ = d.reset_state(); }
+                if let Some(r) = &mut self.rs { r.reset() }
                 self.skip = 0;
                 self.tb.map(|tb| { let t = tb.calc_time(s.actual_ts); t.seconds * 1000 + (t.frac * 1000.0) as u64 }).unwrap_or(ms)
             }
@@ -383,20 +388,66 @@ impl Track {
     /// Position -1 refers to the last frame of the previous buffer, so there are no clicks at buffer edges.
     fn resample(&mut self, input: Vec<f32>, out_rate: u32) -> Vec<f32> {
         if self.src_rate == out_rate || input.len() < 2 { return input }
-        let step = self.src_rate as f64 / out_rate as f64;
-        let frames = input.len() / 2;
-        let last = self.last;
-        let get = |i: isize, c: usize| if i < 0 { last[c] } else { input[i as usize * 2 + c] };
-        let mut out = Vec::with_capacity((frames as f64 / step) as usize * 2 + 4);
-        let mut p = self.resample_pos;
-        while p < (frames - 1) as f64 {
-            let i = p.floor() as isize;
-            let f = (p - i as f64) as f32;
-            for c in 0..2 { let (a, b) = (get(i, c), get(i + 1, c)); out.push(a + (b - a) * f); }
-            p += step;
+        if self.rs.as_ref().is_none_or(|r| r.out_rate != out_rate) { self.rs = Some(Sinc::new(self.src_rate, out_rate)) }
+        self.rs.as_mut().unwrap().run(&input)
+    }
+}
+
+/// Band-limited resampling (windowed sinc, 32 taps, 512 phases) for files whose rate differs from the output's (a
+/// 44.1 kHz file on a 48 kHz card). Straight-line interpolation, used before, folded high tones back down as a
+/// quiet hiss on cymbals and "s" sounds; this keeps everything below the lower Nyquist and drops the rest.
+struct Sinc { ratio: f64, pos: f64, hist: Vec<f32>, table: Vec<f32>, out_rate: u32 }
+const SINC_TAPS: usize = 32;
+const SINC_PHASES: usize = 512;
+impl Sinc {
+    fn new(src: u32, out: u32) -> Self {
+        let ratio = src as f64 / out as f64;
+        // Cut-off just under the lower of the two Nyquist frequencies, in input samples.
+        let fc = (1.0f64 / ratio).min(1.0) * 0.94;
+        let half = (SINC_TAPS / 2) as f64;
+        let mut table = vec![0f32; (SINC_PHASES + 1) * SINC_TAPS];
+        for ph in 0..=SINC_PHASES {
+            let frac = ph as f64 / SINC_PHASES as f64;
+            let row = &mut table[ph * SINC_TAPS..(ph + 1) * SINC_TAPS];
+            let mut sum = 0.0;
+            let mut w = [0f64; SINC_TAPS];
+            for (k, wk) in w.iter_mut().enumerate() {
+                // Tap k is input frame (i − half + 1 + k); `d` is its distance from the output point.
+                let d = (k as f64 - (half - 1.0)) - frac;
+                let x = std::f64::consts::PI * fc * d;
+                let sinc = if x.abs() < 1e-9 { 1.0 } else { x.sin() / x };
+                let t = d / half;
+                let win = if t.abs() >= 1.0 { 0.0 } else { 0.42 + 0.5 * (std::f64::consts::PI * t).cos() + 0.08 * (2.0 * std::f64::consts::PI * t).cos() };
+                *wk = sinc * win; sum += *wk;
+            }
+            // Each phase sums to 1: steady levels pass unchanged.
+            for (r, wk) in row.iter_mut().zip(w) { *r = (wk / sum) as f32 }
         }
-        self.resample_pos = p - frames as f64;
-        self.last = [input[(frames - 1) * 2], input[(frames - 1) * 2 + 1]];
+        Sinc { ratio, pos: 0.0, hist: vec![0.0; SINC_TAPS * 2], table, out_rate: out }
+    }
+    fn reset(&mut self) { self.pos = 0.0; self.hist.iter_mut().for_each(|x| *x = 0.0) }
+    /// Interleaved stereo in → interleaved stereo out (a few input frames are held back for the next call).
+    fn run(&mut self, input: &[f32]) -> Vec<f32> {
+        let (h, half) = (SINC_TAPS, SINC_TAPS / 2);
+        let mut buf = Vec::with_capacity(self.hist.len() + input.len());
+        buf.extend_from_slice(&self.hist);
+        buf.extend_from_slice(&input[..input.len() / 2 * 2]);
+        let frames = (input.len() / 2) as isize;
+        let mut out = Vec::with_capacity(((frames as f64 / self.ratio) as usize + 2) * 2);
+        let mut p = self.pos;
+        while p.floor() as isize + half as isize <= frames - 1 {
+            let i = p.floor() as isize;
+            let ph = ((p - i as f64) * SINC_PHASES as f64).round() as usize;
+            let row = &self.table[ph * SINC_TAPS..(ph + 1) * SINC_TAPS];
+            let start = (i - half as isize + 1 + h as isize) as usize;
+            let (mut l, mut r) = (0f32, 0f32);
+            for (k, c) in row.iter().enumerate() { let j = (start + k) * 2; l += buf[j] * c; r += buf[j + 1] * c; }
+            out.push(l); out.push(r);
+            p += self.ratio;
+        }
+        self.pos = p - frames as f64;
+        let total = buf.len() / 2;
+        self.hist.copy_from_slice(&buf[(total - h) * 2..]);
         out
     }
 }
@@ -525,7 +576,8 @@ fn open_output(want: &str, ring: &Ring, sh: &Arc<Shared>) -> Option<Output> {
                 gain = if paused { (gain - step).max(0.0) } else { (gain + step).min(1.0) };
                 (l, rr) = (a * gain, b * gain); held = (l, rr);
             } else {
-                held = (held.0 * 0.96, held.1 * 0.96); (l, rr) = held; gain = 0.0;
+                held = if held.0.abs().max(held.1.abs()) < 1e-6 { (0.0, 0.0) } else { (held.0 * 0.96, held.1 * 0.96) };
+                (l, rr) = held; gain = 0.0;
             }
             if mono { let m = (l + rr) * 0.5; l = m; rr = m; }
             for (c, x) in frame.iter_mut().enumerate() { *x = soft_clip((if c % 2 == 0 { l } else { rr }) * g); }
@@ -854,6 +906,26 @@ pub fn decode_test(src: Source, seconds: f64) -> anyhow::Result<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sinc_resampler_is_clean() {
+        // A 10 kHz tone at 44.1 kHz → 48 kHz, fed in uneven chunks: the right pitch and level, almost no error.
+        let (src, out, f) = (44_100u32, 48_000u32, 10_000.0f64);
+        let input: Vec<f32> = (0..44_100).flat_map(|n| { let v = (2.0 * std::f64::consts::PI * f * n as f64 / src as f64).sin() as f32 * 0.5; [v, -v] }).collect();
+        let mut rs = Sinc::new(src, out);
+        let mut got = Vec::new();
+        let mut at = 0;
+        for size in [960usize, 7, 1024, 2, 4096].iter().cycle() { if at >= input.len() { break } let end = (at + size * 2).min(input.len()); got.extend(rs.run(&input[at..end])); at = end; }
+        assert!((got.len() as i64 / 2 - 48_000).abs() < 40, "{} frames", got.len() / 2);
+        // Compare with the ideal tone well inside the signal (the filter's start-up is skipped).
+        let mut err = 0.0f64; let mut sig = 0.0f64;
+        for m in 2_000..46_000 {
+            let ideal = (2.0 * std::f64::consts::PI * f * m as f64 / out as f64).sin() * 0.5;
+            err += (got[m * 2] as f64 - ideal).powi(2); sig += ideal * ideal;
+            assert!((got[m * 2] + got[m * 2 + 1]).abs() < 1e-6);
+        }
+        let snr = 10.0 * (sig / err).log10();
+        assert!(snr > 60.0, "SNR {snr:.1} dB");
+    }
     #[test]
     fn ring_keeps_order_and_clears() {
         let r = SampleRing::new(8);

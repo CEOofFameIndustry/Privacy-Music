@@ -5,9 +5,11 @@ GenericName=Music player
 GenericName[uk]=Музичний плеєр
 Comment=Private YouTube Music client: no account, no tracking, local library
 Comment[uk]=Приватний клієнт YouTube Music: без акаунта й стеження, медіатека лише на пристрої
-Exec=privacy-music
+Exec=privacy-music %u
 Icon=privacy-music
 Terminal=false
 Categories=AudioVideo;Audio;Music;Player;
 Keywords=music;youtube;player;privacy;
 StartupWMClass=privacy-music
+# Shared playlists: the "Open in Privacy Music" button of the playlist page.
+MimeType=x-scheme-handler/privacymusic;

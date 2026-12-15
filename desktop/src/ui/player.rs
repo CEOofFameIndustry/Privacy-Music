@@ -691,24 +691,7 @@ fn AboutView(song: Song) -> Element {
                     }
                     h3 { class: "about-h", {tr!("Коментарі")} if let Some(n) = i.comment_count { span { class: "dim", " · {count(n)}" } } }
                     if comments.is_empty() { p { class: "dim", {tr!("Коментарів немає або їх вимкнено.")} } }
-                    for (n, c) in comments.into_iter().enumerate() {
-                        div { key: "{n}", class: "cmt",
-                            if let Some(a) = c.avatar.clone() { img { class: "cmt-av", src: "{img(Some(&a))}", decoding: "async", draggable: "false" } } else { div { class: "cmt-av ini", {c.author.trim_start_matches('@').chars().next().map(|x| x.to_uppercase().to_string()).unwrap_or_default()} } }
-                            div { class: "cmt-body",
-                                div { class: "cmt-head",
-                                    b { class: if c.by_owner { "owner" } else { "" }, "{c.author}" }
-                                    span { class: "dim", "{c.date}" }
-                                    if c.pinned { span { class: "cmt-pin", Icon { name: "push_pin", size: 14 } {tr!("Закріплено")} } }
-                                }
-                                p { class: "pre", "{c.text}" }
-                                div { class: "cmt-foot dim",
-                                    Icon { name: "thumb_up", size: 15 } span { if c.likes > 0 { {count(c.likes as u64)} } }
-                                    if c.hearted { Icon { name: "favorite", size: 15, fill: true } }
-                                    if c.replies > 0 { span { {tr!("Відповідей: {0}", c.replies)} } }
-                                }
-                            }
-                        }
-                    }
+                    for (n, c) in comments.into_iter().enumerate() { CommentThread { key: "{n}", c, visitor: visitor.clone() } }
                     if let Some(tok) = more.read().clone() {
                         button { class: "btn small about-load", disabled: *loading_more.read(), onclick: move |_| {
                                 let (tok, v) = (tok.clone(), visitor.clone());
@@ -732,6 +715,69 @@ fn AboutView(song: Song) -> Element {
 /// Page script for the lyrics: smooth clock + per-word fill + gentle auto-scroll.
 pub const LYRICS_JS: &str = include_str!("../../assets/lyrics.js");
 
+
+/// One comment as YouTube Music shows it, with its replies opened in place under it ("N replies").
+#[component]
+fn CommentThread(c: crate::yt::CommentItem, visitor: Option<String>) -> Element {
+    let mut open = use_signal(|| false);
+    let mut replies = use_signal(Vec::<crate::yt::CommentItem>::new);
+    // Where the next replies come from: the comment's own token first, then the continuation YouTube returns.
+    let mut next = use_signal(|| c.reply_token.clone());
+    let mut loading = use_signal(|| false);
+    // In a signal, so the loader below can be used by both buttons.
+    let visitor = use_signal(|| visitor);
+    let mut load = move || {
+        let Some(tok) = next.read().clone() else { return };
+        let v = visitor.read().clone();
+        loading.set(true);
+        spawn(async move {
+            match bg(async move { crate::yt::more_comments(&tok, v.as_deref()).await }).await {
+                Ok((items, more)) => { replies.write().extend(items); next.set(more) }
+                Err(_) => toast(tr!("Не вдалося завантажити")),
+            }
+            loading.set(false);
+        });
+    };
+    let has_thread = c.replies > 0 && c.reply_token.is_some();
+    rsx! {
+        CommentRow { c: c.clone() }
+        if has_thread {
+            button { class: "cmt-replies", onclick: move |_| { let o = !*open.peek(); open.set(o); if o && replies.peek().is_empty() && !*loading.peek() { load() } },
+                Icon { name: if *open.read() { "expand_less" } else { "expand_more" }, size: 18 } {tr!("Відповідей: {0}", c.replies)} }
+        }
+        if *open.read() {
+            div { class: "cmt-thread",
+                for (i, r) in replies.read().iter().cloned().enumerate() { CommentRow { key: "{i}", c: r } }
+                if *loading.read() { span { class: "spinner small" } }
+                else if !replies.read().is_empty() && next.read().is_some() {
+                    button { class: "cmt-replies", onclick: move |_| load(), {tr!("Показати ще відповіді")} }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn CommentRow(c: crate::yt::CommentItem) -> Element {
+    rsx! {
+        div { class: "cmt",
+            if let Some(a) = c.avatar.clone() { img { class: "cmt-av", src: "{img(Some(&a))}", decoding: "async", draggable: "false" } } else { div { class: "cmt-av ini", {c.author.trim_start_matches('@').chars().next().map(|x| x.to_uppercase().to_string()).unwrap_or_default()} } }
+            div { class: "cmt-body",
+                if c.pinned { div { class: "cmt-pin dim", Icon { name: "push_pin", size: 14 } {tr!("Закріплено")} } }
+                div { class: "cmt-head",
+                    b { class: if c.by_owner { "owner" } else { "" }, "{c.author}" }
+                    if !c.date.is_empty() { span { class: "dim", "· {c.date}" } }
+                }
+                p { class: "pre", "{c.text}" }
+                div { class: "cmt-foot dim",
+                    Icon { name: "thumb_up", size: 15 } span { if c.likes > 0 { {count(c.likes as u64)} } }
+                    Icon { name: "thumb_down", size: 15 }
+                    if c.hearted { Icon { name: "favorite", size: 15, fill: true } }
+                }
+            }
+        }
+    }
+}
 
 /// "Text earlier / later" in 50 ms steps, remembered for the current audio output.
 #[component]

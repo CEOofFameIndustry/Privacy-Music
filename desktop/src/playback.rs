@@ -63,6 +63,9 @@ pub fn init(rt: tokio::runtime::Handle) {
                     if let Some(song) = state().current().cloned() {
                         *FAILED.lock() = Some(Failed { id: song.id.clone(), title: song.title.clone(), reason: reason(&msg), detail: msg.clone() });
                     }
+                    // A song the user chose stays (with "Try again"): playback never jumps to a song nobody picked.
+                    // Only when the queue reached it by itself, it moves on to the next one.
+                    if USER_PICKED.load(SeqCst) { STATE.send_modify(|s| { s.error = Some(msg); s.playing = false }); continue }
                     STATE.send_modify(|s| s.error = Some(msg));
                     spawn(async { tokio::time::sleep(std::time::Duration::from_millis(800)).await; next_inner(true).await })
                 }
@@ -111,6 +114,10 @@ fn reason(msg: &str) -> String {
         crate::tr!("Немає з'єднання з YouTube. Перевірте інтернет.")
     } else { crate::tr!("YouTube зараз не віддає цю пісню.") }
 }
+/// The current song was chosen by the user (clicked, skipped to), not reached by the queue moving on by itself.
+static USER_PICKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+fn picked() { USER_PICKED.store(true, SeqCst) }
+
 /// Plays the failed song again (from the queue if it is still there).
 pub fn retry_failed() {
     let Some(f) = FAILED.lock().take() else { return };
@@ -191,6 +198,7 @@ async fn preload_manager() {
 
 /// The engine moved on to the preloaded song by itself (crossfade / gapless): follow it in the queue.
 fn on_advanced() {
+    USER_PICKED.store(false, SeqCst);
     let Some((id, _)) = PRELOADED.lock().take() else { return };
     let s = state();
     let i = s.queue.iter().enumerate().skip(s.index + 1).find(|(_, x)| x.id == id).map(|(i, _)| i).or_else(|| s.queue.iter().position(|x| x.id == id));
@@ -420,6 +428,7 @@ async fn load(start_ms: u64) {
 }
 
 async fn on_ended() {
+    USER_PICKED.store(false, SeqCst);
     let s = state();
     if s.repeat == 2 { spawn(load(0)); return }
     next_inner(false).await;
@@ -452,6 +461,7 @@ async fn next_inner(_after_error: bool) {
 
 // ---------- public controls (callable from the UI thread) ----------
 pub fn play_queue(songs: Vec<Song>, start: usize, title: Option<String>, shuffled: bool) {
+    picked();
     if songs.is_empty() { return }
     crate::audio::timing("click");
     let mut songs = songs;
@@ -468,6 +478,7 @@ pub fn play_queue(songs: Vec<Song>, start: usize, title: Option<String>, shuffle
 
 /// Continues a queue that was playing on another device (hand-off): same song, same position.
 pub fn play_queue_at(songs: Vec<Song>, index: usize, pos_ms: u64, title: Option<String>, playing: bool) {
+    picked();
     if songs.is_empty() { return }
     let index = index.min(songs.len() - 1);
     *ORIGINAL.lock() = None;
@@ -511,7 +522,7 @@ pub fn remove_at(i: usize) {
     persist_queue();
 }
 pub fn clear_upcoming() { STATE.send_modify(|s| { let keep = s.index + 1; s.queue.truncate(keep) }); persist_queue() }
-pub fn skip_to(i: usize) { if i < state().queue.len() { STATE.send_modify(|s| s.index = i); spawn(load(0)) } }
+pub fn skip_to(i: usize) { if i < state().queue.len() { picked(); STATE.send_modify(|s| s.index = i); spawn(load(0)) } }
 pub fn move_item(from: usize, to: usize) {
     STATE.send_modify(|s| {
         if from >= s.queue.len() || to >= s.queue.len() { return }
@@ -536,8 +547,9 @@ pub fn set_playing(on: bool) {
     STATE.send_modify(|s| s.playing = on);
     update_controls();
 }
-pub fn next() { spawn(async { let s = state(); if s.index + 1 < s.queue.len() || s.repeat == 1 || crate::settings::get().autoplay { next_inner(false).await } }) }
+pub fn next() { picked(); spawn(async { let s = state(); if s.index + 1 < s.queue.len() || s.repeat == 1 || crate::settings::get().autoplay { next_inner(false).await } }) }
 pub fn previous() {
+    picked();
     if shared().position_ms() > 3000 || state().index == 0 { seek(0); return }
     STATE.send_modify(|s| s.index -= 1);
     spawn(load(0));

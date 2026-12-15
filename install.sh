@@ -58,7 +58,7 @@ chmod 755 "$lib/deno"
 
 ln -sf "$lib/privacy-music" "$HOME/.local/bin/privacy-music"
 install -m644 "$tmp/privacy-music/privacy-music.png" "$HOME/.local/share/icons/hicolor/512x512/apps/privacy-music.png"
-sed "s|^Exec=.*|Exec=$lib/privacy-music|" "$tmp/privacy-music/privacy-music.desktop" > "$HOME/.local/share/applications/privacy-music.desktop"
+sed "s|^Exec=privacy-music|Exec=$lib/privacy-music|" "$tmp/privacy-music/privacy-music.desktop" > "$HOME/.local/share/applications/privacy-music.desktop"
 command -v update-desktop-database >/dev/null && update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 
 say "Done. Start it from the app menu or run: $lib/privacy-music"

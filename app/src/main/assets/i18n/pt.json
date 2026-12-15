@@ -1194,5 +1194,13 @@
  "x5": "Criptografar o backup",
  "x6": "O arquivo só abre com uma chave de recuperação, mostrada uma vez. Sem criptografia, qualquer pessoa que tiver o arquivo pode lê-lo.",
  "x7": "Silenciar",
- "x8": "Ativar som"
+ "x8": "Ativar som",
+ "x9": "Há uma VPN ativada no celular",
+ "xa": "Ela pode impedir que o celular chegue ao computador na sua rede de casa. Permita o acesso à rede local (LAN) na VPN ou desative-a enquanto conecta.",
+ "xb": "Mostrar mais respostas",
+ "xc": "Há uma VPN ativada no celular: permita nela o acesso à rede local (LAN) ou desative-a enquanto conecta.",
+ "xd": "O computador não responde. Verifique se o Privacy Music está aberto nele com “Dispositivos por perto” ativado e se o celular está na mesma Wi‑Fi (não numa rede de convidados).",
+ "xe": "O computador recusou a conexão: “Dispositivos por perto” está desativado nele ou o Privacy Music está fechado.",
+ "xf": "O YouTube pede para confirmar que você não é um robô. Isso acontece com VPNs: tente outro servidor da VPN ou desative-a.",
+ "xg": "Abre uma página com a lista de músicas e um botão “Abrir no Privacy Music” (celular e computador). Sem o Privacy Music, as músicas podem ser ouvidas no YouTube Music."
 }

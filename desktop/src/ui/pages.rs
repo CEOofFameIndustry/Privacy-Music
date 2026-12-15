@@ -804,7 +804,7 @@ pub static PICK_SEL: GlobalSignal<i32> = Signal::global(|| -1);
 pub fn submit_search(text: String) {
     let t = text.trim().to_string(); if t.is_empty() { return }
     *PICK_SEL.write() = -1;
-    if let Some((name, ids)) = crate::share::parse_link(&t) { QUERY.write().clear(); open_shared_link(name, ids); return }
+    if let Some((name, ids)) = crate::share::parse_link(&t) { QUERY.write().clear(); open_shared_link(name, ids, crate::share::link_songs(&t)); return }
     if let Some((k, id)) = crate::yt::parse_link(&t) {
         match k { 'a' => go(Route::Album(id)), 'p' => go(Route::Playlist(id)), 'r' => go(Route::Artist(id)),
             _ => { spawn(async move { if let Ok(s) = bg(async move { crate::yt::track(&id).await }).await { playback::play_song(s) } }); } }

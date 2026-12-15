@@ -148,6 +148,9 @@ private fun PairingBlock(pairing: Link.Pairing, found: List<Link.Pairable>) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Pal.accent)
             }
             found.forEach { p -> SettingRow(Icons.Rounded.Computer, p.name, T("Натисніть, щоб під'єднати"), { Link.pairWith(p) }) }
+            // A VPN usually sends even the home network into its tunnel: the computer is then never reached.
+            if (remember { Link.vpnOn() }) SettingRow(Icons.Rounded.VpnKey, T("На телефоні увімкнено VPN"),
+                T("Він може не пускати телефон до комп'ютера в домашній мережі. Дозвольте у VPN доступ до локальної мережі (LAN) або вимкніть його на час під'єднання."))
             var manual by remember { mutableStateOf<String?>(null) }
             SettingRow(Icons.Rounded.Edit, T("Ввести адресу вручну"), T("Якщо роутер не пропускає пошук пристроїв"), { manual = "" })
             SettingRow(null, T("Скасувати"), null, { Link.cancelPairing() })
@@ -191,7 +194,7 @@ fun DevicesSheet(onDismiss: () -> Unit) {
     val controlling by Link.controlling.collectAsState()
     val playing by Playback.isPlaying.collectAsState()
     val current by Playback.current.collectAsState()
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Pal.card) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Pal.card) {
         Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
             Text(T("Пристрої поруч"), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), fontWeight = FontWeight.Bold, fontSize = 18.sp)
             // Everything happens right here: switch on, find the computer, compare the code.

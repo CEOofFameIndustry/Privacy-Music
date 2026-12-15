@@ -456,6 +456,7 @@ pub fn ShareDialog() -> Element {
     let Some(r) = SHARE.read().clone() else { return rsx! {} };
     let online: Vec<Song> = r.songs.iter().filter(|s| !s.id.starts_with("file:")).cloned().collect();
     let link = crate::share::link(&r.name, &online);
+    let in_link = crate::share::link_count(&online);
     let close = move || *SHARE.write() = None;
     let (r1, r2, l1) = (r.clone(), r.clone(), link.clone());
     rsx! {
@@ -467,8 +468,8 @@ pub fn ShareDialog() -> Element {
             button { class: "share-opt", disabled: link.is_none(), onclick: move |_| { if let Some(l) = l1.clone() { copy(&l); toast(tr!("Посилання скопійовано")) } close() },
                 Icon { name: "link", size: 24 }
                 div { b { {tr!("Скопіювати посилання")} }
-                    span { class: "dim small", {tr!("Відкривається як плейлист у Privacy Music на телефоні й комп'ютері. Без Privacy Music посилання відкриє першу пісню в YouTube Music.")}
-                        if online.len() > crate::share::LINK_MAX { " " {tr!("У посиланні — перші {0} пісень; усі пісні — у файлі плейлиста.", crate::share::LINK_MAX)} } } }
+                    span { class: "dim small", {tr!("Відкриває сторінку зі списком пісень і кнопкою «Відкрити в Privacy Music» (телефон і комп'ютер). Без Privacy Music пісні можна слухати в YouTube Music.")}
+                        if online.len() > in_link { " " {tr!("У посиланні — перші {0} пісень; усі пісні — у файлі плейлиста.", in_link)} } } }
             }
             button { class: "share-opt", disabled: online.is_empty(), onclick: move |_| {
                     let r = r1.clone();
@@ -499,10 +500,13 @@ pub fn ShareDialog() -> Element {
 pub struct Incoming { pub name: String, pub desc: String, pub songs: Option<Vec<Song>>, pub failed: bool }
 pub static INCOMING: GlobalSignal<Option<Incoming>> = Signal::global(|| None);
 /// Opens a shared link: the songs' titles are looked up, then the "save it?" dialog shows them.
-pub fn open_shared_link(name: String, ids: Vec<String>) {
+/// `from_link`: the titles the link itself carries — used for any song YouTube doesn't describe (no network, a VPN
+/// that YouTube refuses), so the playlist can still be saved.
+pub fn open_shared_link(name: String, ids: Vec<String>, from_link: Vec<Song>) {
     *INCOMING.write() = Some(Incoming { name, desc: String::new(), songs: None, failed: false });
     spawn(async move {
-        let songs = bg(crate::share::resolve(ids)).await;
+        let found = bg(crate::share::resolve(ids.clone())).await;
+        let songs: Vec<Song> = ids.iter().filter_map(|id| found.iter().find(|s| &s.id == id).or_else(|| from_link.iter().find(|s| &s.id == id)).cloned()).collect();
         if let Some(i) = INCOMING.write().as_mut() { if songs.is_empty() { i.failed = true } else { i.songs = Some(songs) } }
     });
 }

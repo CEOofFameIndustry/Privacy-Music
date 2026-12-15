@@ -287,7 +287,9 @@ async fn genre_raw(id: &str) -> Result<Vec<Shelf>> {
 
 // ---------- about the song: views, likes, date, description, comments (like YouTube Music) ----------
 #[derive(Clone, Debug, PartialEq, Default)]
-pub struct CommentItem { pub author: String, pub avatar: Option<String>, pub text: String, pub likes: u32, pub date: String, pub replies: u32, pub pinned: bool, pub hearted: bool, pub by_owner: bool }
+pub struct CommentItem { pub author: String, pub avatar: Option<String>, pub text: String, pub likes: u32, pub date: String, pub replies: u32, pub pinned: bool, pub hearted: bool, pub by_owner: bool,
+    /// Continuation for this comment's replies (open the thread with more_comments()).
+    pub reply_token: Option<String> }
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct SongInfo { pub views: u64, pub likes: Option<u32>, pub date: Option<String>, pub channel: String, pub description: String,
     pub comment_count: Option<u64>, pub comments: Vec<CommentItem>, pub more: Option<String>, pub visitor: Option<String> }
@@ -297,7 +299,7 @@ fn comment(c: &rustypipe::model::Comment) -> CommentItem {
     let avatar = c.author.as_ref().and_then(|a| thumb(&a.avatar, 88)).map(|u| if u.starts_with("//") { format!("https:{u}") } else { u });
     CommentItem { author: c.author.as_ref().map(|a| a.name.clone()).unwrap_or_default(), avatar,
         text: c.text.to_plaintext(), likes: c.like_count.unwrap_or(0), date: c.publish_date_txt.clone(), replies: c.reply_count,
-        pinned: c.pinned, hearted: c.hearted, by_owner: c.by_owner }
+        pinned: c.pinned, hearted: c.hearted, by_owner: c.by_owner, reply_token: c.replies.ctoken.clone() }
 }
 
 /// The same guest request YouTube's own page makes for a video; the first comments come with it.

@@ -75,6 +75,20 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <!-- A shared playlist: the "Open in Privacy Music" button of the playlist page (privacymusic://playlist?d=…),
+                 and the page's own address (opens here if the user allows it under "Open by default"). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="privacymusic" android:host="playlist" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="ceooffameindustry.github.io" android:pathPrefix="/Privacy-Music/p" />
+            </intent-filter>
             <!-- A shared playlist file (<name>.pmplaylist.json), opened or shared from another app. -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

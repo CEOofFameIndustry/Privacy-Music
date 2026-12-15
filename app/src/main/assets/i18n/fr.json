@@ -1194,5 +1194,13 @@
  "x5": "Chiffrer la sauvegarde",
  "x6": "Le fichier ne s'ouvre qu'avec une clé de récupération, affichée une seule fois. Sans chiffrement, quiconque obtient le fichier peut le lire.",
  "x7": "Couper le son",
- "x8": "Rétablir le son"
+ "x8": "Rétablir le son",
+ "x9": "Un VPN est activé sur le téléphone",
+ "xa": "Il peut empêcher le téléphone d'atteindre l'ordinateur sur votre réseau domestique. Autorisez l'accès au réseau local (LAN) dans le VPN ou désactivez-le le temps de la connexion.",
+ "xb": "Afficher plus de réponses",
+ "xc": "Un VPN est activé sur le téléphone : autorisez-y l'accès au réseau local (LAN) ou désactivez-le le temps de la connexion.",
+ "xd": "L'ordinateur ne répond pas. Vérifiez que Privacy Music y est ouvert avec « Appareils à proximité » activé et que le téléphone est sur le même Wi‑Fi (pas un réseau invité).",
+ "xe": "L'ordinateur a refusé la connexion : « Appareils à proximité » y est désactivé ou Privacy Music est fermé.",
+ "xf": "YouTube demande de confirmer que vous n'êtes pas un robot. Cela arrive avec les VPN : essayez un autre serveur VPN ou désactivez-le.",
+ "xg": "Ouvre une page avec la liste des titres et un bouton « Ouvrir dans Privacy Music » (téléphone et ordinateur). Sans Privacy Music, les titres s'écoutent dans YouTube Music."
 }

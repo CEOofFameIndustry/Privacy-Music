@@ -1194,5 +1194,13 @@
  "x5": "Cifra il backup",
  "x6": "Il file si apre solo con una chiave di recupero, mostrata una volta. Senza cifratura, chiunque abbia il file può leggerlo.",
  "x7": "Disattiva audio",
- "x8": "Riattiva audio"
+ "x8": "Riattiva audio",
+ "x9": "Sul telefono è attiva una VPN",
+ "xa": "Può impedire al telefono di raggiungere il computer sulla rete di casa. Consenti l'accesso alla rete locale (LAN) nella VPN o disattivala durante il collegamento.",
+ "xb": "Mostra altre risposte",
+ "xc": "Sul telefono è attiva una VPN: consenti l'accesso alla rete locale (LAN) o disattivala durante il collegamento.",
+ "xd": "Il computer non risponde. Controlla che Privacy Music sia aperto con «Dispositivi nelle vicinanze» attivo e che il telefono sia sulla stessa Wi‑Fi (non una rete ospiti).",
+ "xe": "Il computer ha rifiutato la connessione: «Dispositivi nelle vicinanze» è disattivato o Privacy Music è chiuso.",
+ "xf": "YouTube chiede di confermare che non sei un bot. Succede con le VPN: prova un altro server VPN o disattivala.",
+ "xg": "Apre una pagina con l'elenco dei brani e un pulsante «Apri in Privacy Music» (telefono e computer). Senza Privacy Music i brani si possono ascoltare in YouTube Music."
 }

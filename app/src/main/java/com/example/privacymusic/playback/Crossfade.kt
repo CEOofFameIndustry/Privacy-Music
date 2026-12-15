@@ -126,6 +126,7 @@ internal object Crossfade {
             // Hand over: the same music in both for 50 ms.
             for (i in 1..5) { val k = i / 5f; t.volume = k; p.volume = 1f - k; delay(10) }
             ownSeek = true
+            Playback.markAutomatic()
             p.seekToNextMediaItem()
             if (!p.playWhenReady) p.play()
             // The blend: time counts only while playing (a pause holds both).

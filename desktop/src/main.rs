@@ -94,7 +94,10 @@ fn main() -> anyhow::Result<()> {
     }
     // ---- the window ----
     // Already running (e.g. started again from the app menu)? Bring that window forward instead of a second copy.
-    if instance::forward_to_running() { return Ok(()) }
+    // Opened with a shared playlist's address (the playlist page's "Open in Privacy Music").
+    let link = args.iter().skip(1).find(|a| a.starts_with("privacymusic:")).cloned();
+    if instance::forward_to_running(link.as_deref()) { return Ok(()) }
+    if let Some(l) = link { instance::set_link(l) }
     instance::listen();
     playback::init(rt.handle().clone());
     link::init(rt.handle().clone());

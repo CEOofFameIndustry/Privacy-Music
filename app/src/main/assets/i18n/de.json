@@ -1194,5 +1194,13 @@
  "x5": "Sicherung verschlüsseln",
  "x6": "Die Datei öffnet sich nur mit einem Wiederherstellungsschlüssel, der einmal angezeigt wird. Ohne Verschlüsselung kann jeder sie lesen, der sie in die Hände bekommt.",
  "x7": "Stumm schalten",
- "x8": "Ton einschalten"
+ "x8": "Ton einschalten",
+ "x9": "Auf dem Handy ist ein VPN aktiv",
+ "xa": "Es kann verhindern, dass das Handy den Computer im Heimnetz erreicht. Erlaube im VPN den Zugriff aufs lokale Netzwerk (LAN) oder schalte es zum Verbinden aus.",
+ "xb": "Weitere Antworten anzeigen",
+ "xc": "Auf dem Handy ist ein VPN aktiv: Erlaube darin den Zugriff aufs lokale Netzwerk (LAN) oder schalte es zum Verbinden aus.",
+ "xd": "Der Computer antwortet nicht. Prüfe, dass dort Privacy Music mit „Geräte in der Nähe“ geöffnet ist und das Handy im selben WLAN ist (nicht im Gastnetz).",
+ "xe": "Der Computer hat die Verbindung abgelehnt: „Geräte in der Nähe“ ist dort aus oder Privacy Music ist geschlossen.",
+ "xf": "YouTube möchte bestätigt haben, dass du kein Bot bist. Das passiert mit VPNs: Versuche einen anderen VPN-Server oder schalte das VPN aus.",
+ "xg": "Öffnet eine Seite mit der Songliste und der Schaltfläche „In Privacy Music öffnen“ (Handy und Computer). Ohne Privacy Music lassen sich die Songs in YouTube Music abspielen."
 }

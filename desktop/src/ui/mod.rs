@@ -297,6 +297,10 @@ pub fn App() -> Element {
                 dl::sync();
                 // The app was started again: show this window instead of a second one.
                 if crate::instance::take_show() { let w = dioxus::desktop::window(); w.set_visible(true); w.set_minimized(false); w.set_focus(); }
+                // A shared playlist opened from its page: show it with "Save to library" / "Play".
+                if let Some(l) = crate::instance::take_link() {
+                    match crate::share::parse_link(&l) { Some((name, ids)) => components::open_shared_link(name, ids, crate::share::link_songs(&l)), None => toast(tr!("Посилання не розпізнано")) }
+                }
                 let f = crate::playback::FAILED.lock().clone();
                 if *FAILED.peek() != f { *FAILED.write() = f }
                 let c = *crate::covers::PROGRESS.lock();

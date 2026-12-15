@@ -51,7 +51,7 @@ fun EqualizerSheet(song: Song?, onDismiss: () -> Unit) {
     val preset = Eq.PRESETS.firstOrNull { it.second == gains }?.first
     val mine = st.presets.firstOrNull { it.second == gains }?.first
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Pal.card) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Pal.card) {
         Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 24.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Equalizer, null, tint = Pal.accent)

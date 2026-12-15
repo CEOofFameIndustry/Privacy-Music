@@ -38,15 +38,16 @@ fun SharePlaylistSheet(p: SharedPlaylist, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val link = remember(p) { PlaylistShare.link(p.name, p.songs) }
     val online = p.songs.count { !it.isLocal }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Pal.card) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Pal.card) {
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Text(T("Поділитися плейлистом"), fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Text("${p.name} · " + T("{0} пісень", online), color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (p.songs.size > online) Text(T("Файли з цього телефона не передаються — лише пісні з YouTube Music."), Modifier.padding(top = 4.dp), color = Dim, fontSize = 12.sp)
             Spacer(Modifier.height(10.dp))
+            val inLink = remember(p) { PlaylistShare.linkCount(p.songs) }
             ShareOption(Icons.Rounded.Link, T("Посилання"),
-                T("Відкривається як плейлист у Privacy Music на телефоні й комп'ютері. Без Privacy Music посилання відкриє першу пісню в YouTube Music.") +
-                    if (online > PlaylistShare.LINK_MAX) " " + T("У посиланні — перші {0} пісень; усі пісні — у файлі плейлиста.", PlaylistShare.LINK_MAX) else "", enabled = link != null) {
+                T("Відкриває сторінку зі списком пісень і кнопкою «Відкрити в Privacy Music» (телефон і комп'ютер). Без Privacy Music пісні можна слухати в YouTube Music.") +
+                    if (online > inLink) " " + T("У посиланні — перші {0} пісень; усі пісні — у файлі плейлиста.", inLink) else "", enabled = link != null) {
                 shareText(context, link!!); onDismiss()
             }
             ShareOption(Icons.Rounded.ContentCopy, T("Скопіювати посилання"), null, enabled = link != null) {
@@ -84,10 +85,12 @@ fun IncomingPlaylistDialog(p: SharedPlaylist, onDismiss: () -> Unit) {
     var songs by remember(p) { mutableStateOf(p.songs.takeIf { it.isNotEmpty() }) }
     var failed by remember(p) { mutableStateOf(false) }
     LaunchedEffect(p) {
-        if (songs == null) try {
-            songs = PlaylistShare.resolve(p.ids).ifEmpty { null }
+        if (songs == null) {
+            val found = try { PlaylistShare.resolve(p.ids) } catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
+            // Songs YouTube didn't describe keep the title the link carries.
+            songs = p.ids.mapNotNull { id -> found.firstOrNull { it.id == id } ?: p.fromLink.firstOrNull { it.id == id } }.ifEmpty { null }
             if (songs == null) failed = true
-        } catch (e: CancellationException) { throw e } catch (_: Exception) { failed = true }
+        }
     }
     val name = p.name.ifBlank { T("Плейлист від друга") }
     AlertDialog(onDismissRequest = onDismiss, containerColor = Pal.card,

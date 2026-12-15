@@ -15,7 +15,9 @@ import java.util.concurrent.ConcurrentHashMap
 object SongInfo {
     data class Info(val views: Long, val likes: Long, val date: String, val channel: String, val description: String)
     data class Comment(val author: String, val avatar: String?, val text: String, val likes: Int, val date: String, val replies: Int,
-                       val pinned: Boolean, val hearted: Boolean, val owner: Boolean)
+                       val pinned: Boolean, val hearted: Boolean, val owner: Boolean, internal val replyPage: Page? = null)
+    /** A comment's replies, loaded when its thread is opened (like "N replies" in YouTube Music). */
+    class Replies(val items: List<Comment>, internal val next: Page?) { val hasMore get() = next != null }
     class Comments(val items: List<Comment>, val count: Int, val disabled: Boolean, internal val info: CommentsInfo?, internal val next: Page?) {
         val hasMore get() = next != null
     }
@@ -39,7 +41,7 @@ object SongInfo {
 
     private fun map(c: CommentsInfoItem) = Comment(c.uploaderName.orEmpty(), c.uploaderAvatars.maxByOrNull { it.height }?.url,
         c.commentText?.content?.let(::plain).orEmpty(), c.likeCount.coerceAtLeast(0), c.textualUploadDate.orEmpty(), c.replyCount.coerceAtLeast(0),
-        c.isPinned, c.isHeartedByUploader, c.isChannelOwner)
+        c.isPinned, c.isHeartedByUploader, c.isChannelOwner, c.replies)
 
     suspend fun comments(id: String): Comments = withContext(Dispatchers.IO) {
         Streams.init()
@@ -50,6 +52,13 @@ object SongInfo {
     suspend fun more(c: Comments): Comments = withContext(Dispatchers.IO) {
         val page = CommentsInfo.getMoreItems(ServiceList.YouTube, c.info!!, c.next!!)
         Comments(c.items + page.items.map(::map), c.count, c.disabled, c.info, page.nextPage.takeIf { page.hasNextPage() })
+    }
+
+    /** The first replies of [comment], or the next ones after [after]. */
+    suspend fun replies(c: Comments, comment: Comment, after: Replies? = null): Replies = withContext(Dispatchers.IO) {
+        val page = (after?.next ?: comment.replyPage) ?: return@withContext Replies(after?.items.orEmpty(), null)
+        val r = CommentsInfo.getMoreItems(ServiceList.YouTube, c.info!!, page)
+        Replies(after?.items.orEmpty() + r.items.map(::map), r.nextPage.takeIf { r.hasNextPage() })
     }
 
     /** 1 234 567 → "1,2 млн" in the interface language. */

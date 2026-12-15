@@ -128,6 +128,13 @@ class AppController(val nav: NavHostController, val scope: CoroutineScope, val s
     data class MenuRequest(val item: YTItem, val localPlaylist: Long? = null, val index: Int? = null, val historyAt: Long? = null, val queueIndex: Int? = null)
 
     fun toast(text: String) { scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text) } }
+    /** A message with one button (e.g. "Try again"), shown a little longer. */
+    fun toast(text: String, action: String, onAction: () -> Unit) {
+        scope.launch {
+            snackbar.currentSnackbarData?.dismiss()
+            if (snackbar.showSnackbar(text, actionLabel = action, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) onAction()
+        }
+    }
 
     fun browse(id: String, params: String? = null) =
         nav.navigate("browse/${Uri.encode(id)}" + (params?.let { "?p=${Uri.encode(it)}" } ?: "")) { launchSingleTop = true }
@@ -191,7 +198,7 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
     val currentTab = stack.lastOrNull { it.destination.route in tabRoutes }?.destination?.route ?: "home"
 
     LaunchedEffect(pendingLink) { pendingLink?.let { app.endpoint(it); consumeLink() } }
-    LaunchedEffect(error) { error?.let { app.toast(it) } }
+    LaunchedEffect(error) { error?.let { if (Playback.failed.value != null) app.toast(it, T("Спробувати ще")) { Playback.retryFailed() } else app.toast(it) } }
     LaunchedEffect(Unit) { com.example.privacymusic.net.Link.events.collect { app.toast(it) } }
     val ctx = androidx.compose.ui.platform.LocalContext.current
     // Once a day (Settings → About → "Notify about updates"): a note when a new version is out.

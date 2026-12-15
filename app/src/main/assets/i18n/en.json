@@ -1194,5 +1194,13 @@
  "x5": "Encrypt the backup",
  "x6": "The file opens only with a recovery key, shown once. Without encryption, anyone who gets hold of the file can read it.",
  "x7": "Mute",
- "x8": "Unmute"
+ "x8": "Unmute",
+ "x9": "A VPN is on on the phone",
+ "xa": "It may keep the phone from reaching the computer on your home network. Allow local network (LAN) access in the VPN, or turn it off while connecting.",
+ "xb": "Show more replies",
+ "xc": "A VPN is on on the phone: allow local network (LAN) access in it, or turn it off while connecting.",
+ "xd": "The computer doesn't answer. Check that Privacy Music is open on it with “Devices nearby” on, and that the phone is on the same Wi‑Fi (not a guest network).",
+ "xe": "The computer refused the connection: “Devices nearby” is off there, or Privacy Music is closed.",
+ "xf": "YouTube asks to confirm you're not a bot. This happens with VPNs: try another VPN server or turn the VPN off.",
+ "xg": "Opens a page with the song list and an “Open in Privacy Music” button (phone and computer). Without Privacy Music the songs can be played in YouTube Music."
 }
