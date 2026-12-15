@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- Nothing is loaded from anywhere: no fonts, images, scripts or analytics. The playlist itself travels only in the
+     part of the link after "#", which browsers never send to a server. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-wbz6sd+kklBPhTKX6rojtF6BmPn7MSuG9qrvFofZwDI='; style-src 'sha256-ek/fdOSRx+g7ZWKt1FTT/qp7c9pmyCtCaRjMhUYG8YA='; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark">
+<title>Privacy Music</title>
+<style>
+:root { --bg: #0e0e10; --card: #1a1a1d; --line: #2a2a2e; --fg: #f4f4f5; --dim: #a1a1aa; --accent: #fa2d48; }
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+main { max-width: 640px; margin: 0 auto; padding: 28px 18px 48px; }
+.brand { color: var(--dim); font-size: 13px; font-weight: 600; letter-spacing: .4px; text-transform: uppercase; }
+h1 { margin: 10px 0 2px; font-size: 30px; line-height: 1.15; overflow-wrap: anywhere; }
+.count { color: var(--dim); }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 22px 0 8px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 46px; padding: 0 20px; border-radius: 23px; text-decoration: none; font-weight: 700; color: var(--fg); background: var(--card); border: 1px solid var(--line); }
+.btn.main { background: var(--accent); border-color: var(--accent); color: #fff; }
+.hint { color: var(--dim); font-size: 13px; margin: 6px 0 0; }
+.hint a { color: var(--fg); }
+ol { list-style: none; margin: 26px 0 0; padding: 0; border-top: 1px solid var(--line); }
+li { border-bottom: 1px solid var(--line); }
+li a { display: flex; gap: 14px; align-items: baseline; padding: 12px 4px; color: inherit; text-decoration: none; }
+li a:hover { background: var(--card); }
+.n { color: var(--dim); font-variant-numeric: tabular-nums; min-width: 2.2em; text-align: right; flex: none; }
+.t { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.a { display: block; color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
+.note { margin-top: 26px; color: var(--dim); font-size: 13px; }
+.error { margin-top: 30px; padding: 16px; border-radius: 12px; background: var(--card); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <div class="brand">Privacy Music</div>
+  <h1 id="name"></h1>
+  <div class="count" id="count"></div>
+  <div class="actions" id="actions" hidden>
+    <a class="btn main" id="open" href="#"></a>
+    <a class="btn" id="yt" href="#" target="_blank" rel="noopener noreferrer"></a>
+  </div>
+  <p class="hint" id="get"></p>
+  <ol id="list"></ol>
+  <div class="error" id="error" hidden></div>
+  <p class="note" id="note"></p>
+</main>
+<script>
+(() => {
+  const uk = /^(uk|ru|be)/i.test(navigator.language || '');
+  const RELEASES = 'https://github.com/CEOofFameIndustry/Privacy-Music/releases/latest';
+  const L = uk ? {
+    untitled: 'Плейлист від друга',
+    count: n => n + ' ' + (n % 10 === 1 && n % 100 !== 11 ? 'пісня' : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20)) ? 'пісні' : 'пісень'),
+    open: 'Відкрити в Privacy Music',
+    yt: 'Слухати в YouTube Music',
+    get: 'Немає Privacy Music? ',
+    getLink: 'Завантажити для Android, Windows чи Linux',
+    note: 'Список пісень є лише в самому посиланні (після «#») — браузер не надсилає цю частину на сервер, тож ніхто, крім вас, його не бачить.',
+    empty: 'У цьому посиланні немає плейлиста.',
+    broken: 'Посилання пошкоджене або обрізане. Попросіть надіслати його ще раз.',
+    old: 'Цей браузер не вміє відкрити таке посилання. Оновіть його або відкрийте посилання в Privacy Music.',
+  } : {
+    untitled: 'A playlist from a friend',
+    count: n => n + (n === 1 ? ' song' : ' songs'),
+    open: 'Open in Privacy Music',
+    yt: 'Listen in YouTube Music',
+    get: 'No Privacy Music yet? ',
+    getLink: 'Get it for Android, Windows or Linux',
+    note: 'The song list lives only in the link itself (after the "#"): browsers never send that part to a server, so nobody but you sees it.',
+    empty: 'There is no playlist in this link.',
+    broken: 'This link is damaged or cut off. Ask for it again.',
+    old: 'This browser can\'t open this kind of link. Update it, or open the link in Privacy Music.',
+  };
+  const $ = id => document.getElementById(id);
+  const ID = /^[A-Za-z0-9_-]{11}$/;
+
+  async function decode(p) {
+    if (!p.startsWith('1.')) throw new Error('format');
+    const b64 = p.slice(2).replace(/-/g, '+').replace(/_/g, '/');
+    const bin = atob(b64 + '='.repeat((4 - b64.length % 4) % 4));
+    const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return JSON.parse(await new Response(stream).text());
+  }
+  function fail(text) { $('error').textContent = text; $('error').hidden = false; }
+
+  async function main() {
+    $('note').textContent = L.note;
+    $('get').append(L.get);
+    const a = document.createElement('a'); a.href = RELEASES; a.rel = 'noopener noreferrer'; a.textContent = L.getLink; $('get').append(a);
+    const payload = decodeURIComponent(location.hash.slice(1));
+    $('name').textContent = L.untitled;
+    if (!payload) return fail(L.empty);
+    if (typeof DecompressionStream === 'undefined') return fail(L.old);
+    let data;
+    try { data = await decode(payload); } catch (e) { return fail(L.broken); }
+    const songs = (Array.isArray(data.s) ? data.s : []).filter(s => Array.isArray(s) && ID.test(s[0]));
+    if (!songs.length) return fail(L.empty);
+    const name = String(data.n || '').slice(0, 120) || L.untitled;
+    document.title = name + ' · Privacy Music';
+    $('name').textContent = name;
+    $('count').textContent = L.count(songs.length);
+    // Android: an intent link opens the app (or the download page if it isn't installed); elsewhere the app's own
+    // privacymusic: address, which Privacy Music for Linux registers.
+    $('open').textContent = L.open;
+    $('open').href = /Android/i.test(navigator.userAgent)
+      ? 'intent://playlist?d=' + payload + '#Intent;scheme=privacymusic;package=com.example.privacymusic;S.browser_fallback_url=' + encodeURIComponent(RELEASES) + ';end'
+      : 'privacymusic://playlist?d=' + payload;
+    $('yt').textContent = L.yt;
+    $('yt').href = 'https://music.youtube.com/watch?v=' + songs[0][0];
+    $('actions').hidden = false;
+    const list = $('list');
+    songs.forEach((s, i) => {
+      const li = document.createElement('li'), link = document.createElement('a');
+      link.href = 'https://music.youtube.com/watch?v=' + s[0]; link.target = '_blank'; link.rel = 'noopener noreferrer';
+      const n = document.createElement('span'); n.className = 'n'; n.textContent = i + 1;
+      const box = document.createElement('span');
+      const t = document.createElement('span'); t.className = 't'; t.textContent = String(s[1] || s[0]);
+      const ar = document.createElement('span'); ar.className = 'a'; ar.textContent = String(s[2] || '');
+      box.append(t, ar); link.append(n, box); li.append(link); list.append(li);
+    });
+  }
+  main();
+})();
+</script>
+</body>
+</html>
