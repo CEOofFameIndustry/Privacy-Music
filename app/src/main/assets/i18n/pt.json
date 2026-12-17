@@ -1206,5 +1206,9 @@
  "xh": "Letra palavra por palavra (Better Lyrics, NetEase)",
  "xi": "O tempo de cada palavra, como no Apple Music. Ativado: o título, o artista, o álbum e a duração da música são enviados para api.betterlyrics.org e music.163.com",
  "xj": "Better Lyrics e NetEase (letra palavra por palavra): recebem o título, o artista, o álbum e a duração da música cuja letra você abre.",
- "xk": "A letra palavra por palavra está desativada, então não há solicitações para Better Lyrics nem NetEase."
+ "xk": "A letra palavra por palavra está desativada, então não há solicitações para Better Lyrics nem NetEase.",
+ "xl": "Fonte da letra",
+ "xm": "palavra por palavra",
+ "xn": "linha por linha",
+ "xo": "sem tempos"
 }

@@ -486,6 +486,31 @@ object Parser {
         return Lyrics(textValue, text(shelf.optJSONObject("footer")).ifBlank { "YouTube Music" })
     }
 
+    private fun find(v: Any?, key: String): Any? = when (v) {
+        is JSONObject -> if (v.has(key)) v.opt(key) else v.keys().asSequence().firstNotNullOfOrNull { find(v.opt(it), key) }
+        is JSONArray -> (0 until v.length()).firstNotNullOfOrNull { find(v.opt(it), key) }
+        else -> null
+    }
+
+    /** "Source: Musixmatch" (in any language) -> "YouTube Music (Musixmatch)". */
+    fun youtubeSource(footer: String): String {
+        val p = footer.split(':', '：').last().trim()
+        return if (p.isEmpty() || p == "YouTube Music") "YouTube Music" else "YouTube Music ($p)"
+    }
+
+    /** timedLyricsData: [{ lyricLine, cueRange: { startTimeMilliseconds } }]; "♪" marks a part with no singing. */
+    fun timedLyrics(json: JSONObject): Lyrics? {
+        val data = find(json, "timedLyricsData") as? JSONArray ?: return null
+        val lines = data.objs().mapNotNull { l ->
+            val time = l.optJSONObject("cueRange")?.optString("startTimeMilliseconds")?.toLongOrNull() ?: return@mapNotNull null
+            val text = l.optString("lyricLine").split(Regex("\\s+")).filter { it.isNotEmpty() }.joinToString(" ")
+            SyncedLine(time, if (text == "♪") "" else text, emptyList())
+        }
+        val text = lines.map { it.text }.filter { it.isNotEmpty() }
+        if (text.size < 3) return null
+        return Lyrics(text.joinToString("\n"), youtubeSource(find(json, "sourceMessage") as? String ?: ""), lines)
+    }
+
     /** Request a bigger image from Google's image servers (same host, just a size suffix). */
     fun resize(url: String?, size: Int): String? {
         if (url == null) return null

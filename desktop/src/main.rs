@@ -88,9 +88,10 @@ fn main() -> anyhow::Result<()> {
             let songs = yt::search_songs(&q).await?;
             let s = songs.first().ok_or_else(|| anyhow::anyhow!("no results"))?;
             println!("song: {} — {} ({:?}s)", s.title, s.artist_text(), s.duration);
-            let l = lyrics::get(s).await?;
-            println!("lyrics: {}", l.map(|l| format!("{} ({} chars, {} timed lines, {} timed word by word)", l.source, l.text.len(),
-                l.synced.as_ref().map_or(0, |s| s.len()), l.synced.as_ref().map_or(0, |s| s.iter().filter(|x| !x.marks.is_empty()).count()))).unwrap_or("none".into()));
+            for l in lyrics::all(s).await? {
+                println!("lyrics: {} ({} chars, {} timed lines, {} timed word by word)", l.source, l.text.len(),
+                    l.synced.as_ref().map_or(0, |s| s.len()), l.synced.as_ref().map_or(0, |s| s.iter().filter(|x| !x.marks.is_empty()).count()));
+            }
             let src = audio::Source::YtDlp { video_id: s.id.clone(), economy: false, cache_to: None };
             let t0 = std::time::Instant::now();
             let secs = tokio::task::spawn_blocking(move || audio::decode_test(src, 10_000.0)).await??;

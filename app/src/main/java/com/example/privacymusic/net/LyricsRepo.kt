@@ -7,7 +7,10 @@ import com.example.privacymusic.data.Settings
 import com.example.privacymusic.data.Song
 import com.example.privacymusic.data.SyncedLine
 import com.example.privacymusic.data.WatchEndpoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
@@ -16,8 +19,9 @@ import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Lyrics sources:
- *  - YouTube Music itself (plain text, no timing) — always available;
+ * Lyrics from every source at once, best first ([all]):
+ *  - YouTube Music itself: each line's time (Musixmatch's, for this very recording) as its app gets them, else plain
+ *    text — always, YouTube already knows what plays;
  *  - word by word: Better Lyrics (api.betterlyrics.org, Apple Music's timing for every word; free for apps to use) and
  *    NetEase Cloud Music (its "yrc" word timing) — opt-in ("wordLyrics");
  *  - LRCLIB, an open lyrics database with per-line timestamps (Spotify-style live lyrics) — opt-in ("lrclib").
@@ -25,31 +29,49 @@ import java.util.concurrent.ConcurrentHashMap
  * (desktop/src/lyrics.rs).
  */
 object LyricsRepo {
-    private val cache = ConcurrentHashMap<String, Lyrics>()
+    private val cache = ConcurrentHashMap<String, List<Lyrics>>()
 
     /** Forget cached results, e.g. after the user turns LRCLIB on. */
     fun clear() = cache.clear()
 
-    suspend fun get(song: Song): Lyrics? {
-        val key = "${song.id}|${Settings.lrclib.value}|${Settings.wordLyrics.value}"
-        cache[key]?.let { return it }
-        if (song.isLocal) return null
-        if (Settings.wordLyrics.value) {
-            // Better Lyrics has some songs only line by line: NetEase may have those word by word.
-            val better = betterLyrics(song)
-            (better?.takeIf(::byWord) ?: netease(song) ?: better)?.let { cache[key] = it; return it }
-        }
-        if (Settings.lrclib.value) lrclib(song)?.let { cache[key] = it; return it }
-        val queue = YouTubeMusic.next(WatchEndpoint(song.id))
-        val id = queue.lyricsBrowseId ?: return null
-        return YouTubeMusic.lyrics(id)?.also { cache[key] = it }
+    /** The best lyrics of the song (the first of [all]). */
+    suspend fun get(song: Song): Lyrics? = all(song).firstOrNull()
+
+    /**
+     * Every source that has the song's lyrics, all asked at once, best first: word by word, then timed lines, then plain
+     * text — and within each, Better Lyrics, NetEase, YouTube Music, LRCLIB.
+     */
+    suspend fun all(song: Song): List<Lyrics> = coroutineScope {
+        if (song.isLocal) return@coroutineScope emptyList()
+        val word = Settings.wordLyrics.value
+        val synced = Settings.lrclib.value
+        val key = "${song.id}|$synced|$word"
+        cache[key]?.let { return@coroutineScope it }
+        val better = async { if (word) betterLyrics(song) else null }
+        val ne = async { if (word) netease(song) else null }
+        val lr = async { if (synced) lrclib(song) else null }
+        val yt = async { try { Result.success(youtube(song)) } catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) } }
+        val b = better.await()
+        val n = ne.await()
+        val l = lr.await()
+        val (timed, plain) = yt.await().getOrElse { if (b == null && n == null && l == null) throw it else null to null }
+        listOfNotNull(b, n, timed, l, plain).sortedBy { if (byWord(it)) 0 else if (it.synced != null) 1 else 2 }
+            .also { cache[key] = it }
+    }
+
+    /** YouTube Music's lyrics of this recording: timed lines when it has them, else the plain text. */
+    private suspend fun youtube(song: Song): Pair<Lyrics?, Lyrics?> {
+        val id = YouTubeMusic.next(WatchEndpoint(song.id)).lyricsBrowseId ?: return null to null
+        YouTubeMusic.timedLyrics(id)?.let { return it to null }
+        return null to YouTubeMusic.lyrics(id)?.let { it.copy(source = Parser.youtubeSource(it.source)) }
     }
 
     private fun fetch(url: okhttp3.HttpUrl, referer: String? = null): Pair<Int, String?> =
         Firewall.client.newCall(Request.Builder().url(url).apply { referer?.let { header("Referer", it) } }.build()).execute()
             .use { it.code to it.body?.string() }
 
-    private fun byWord(l: Lyrics) = l.synced?.let { s -> s.count { it.marks.isNotEmpty() } * 2 >= s.size } == true
+    /** Most lines are timed word by word. */
+    fun byWord(l: Lyrics) = l.synced?.let { s -> s.count { it.marks.isNotEmpty() } * 2 >= s.size } == true
 
     /** Timed rows (word by word where the service has it). */
     private fun wordTimed(lrc: String, source: String): Lyrics? {

@@ -540,13 +540,17 @@ fn QueueView() -> Element {
     }
 }
 
-/// Lyrics: timed lines (Better Lyrics, NetEase, LRCLIB — opt-in) fill as they're sung — or light up whole lines; plain text otherwise.
+/// Lyrics: every source is asked at once and the best is shown (word by word, then timed lines, then plain text); the
+/// others can be picked instead. Timed lines fill as they're sung — or light up whole lines.
 #[component]
 fn LyricsView(song: Song) -> Element {
     let s = SETTINGS.read().clone();
     let sid = song.clone();
     let lrclib = use_memo(|| { let s = SETTINGS.read(); (s.lrclib, s.word_lyrics) });
-    let lyrics = use_resource(move || { let song = sid.clone(); let _ = lrclib.read(); async move { bg(async move { crate::lyrics::get(&song).await }).await } });
+    let lyrics = use_resource(move || { let song = sid.clone(); let _ = lrclib.read(); async move { bg(async move { crate::lyrics::all(&song).await }).await } });
+    // The source picked for this song (another song starts with the best one again).
+    let mut pick = use_signal(|| (String::new(), 0usize));
+    let picked = if pick.read().0 == song.id { pick.read().1 } else { 0 };
     let flow = s.lyrics_flow;
     let consent = rsx! {
         if !s.lrclib && !s.word_lyrics {
@@ -564,30 +568,48 @@ fn LyricsView(song: Song) -> Element {
     rsx! {
         div { class: "lyr-wrap",
             match &*lyrics.read() {
-                None => rsx! { div { class: "lyr-scroll", {consent} div { class: "loading", span { class: "spinner" } } } },
+                None => rsx! { div { class: "lyr-scroll", div { class: "loading", span { class: "spinner" } } } },
                 Some(Err(_)) => rsx! { div { class: "lyr-scroll", {consent} div { class: "error", {tr!("Не вдалося завантажити текст")} } } },
-                Some(Ok(None)) => rsx! { div { class: "lyr-scroll", {consent} div { class: "dim center", {tr!("Для цієї пісні немає тексту.")} } } },
-                Some(Ok(Some(l))) => rsx! {
-                    if l.synced.is_some() {
-                        div { class: "lyr-tools",
-                            div { class: "seg",
-                                button { class: if !flow { "on" } else { "" }, title: tr!("Рядок, який співають, підсвічується цілком"), onclick: move |_| set(|s| s.lyrics_flow = false), {tr!("Рядками")} }
-                                button { class: if flow { "on" } else { "" }, title: tr!("Слова заповнюються кольором у міру співу, як у караоке"), onclick: move |_| set(|s| s.lyrics_flow = true), {tr!("Поступово")} }
+                Some(Ok(all)) if all.is_empty() => rsx! { div { class: "lyr-scroll", {consent} div { class: "dim center", {tr!("Для цієї пісні немає тексту.")} } } },
+                Some(Ok(all)) => {
+                    let at = picked.min(all.len() - 1);
+                    let l = all[at].clone();
+                    let song_id = song.id.clone();
+                    rsx! {
+                        if l.synced.is_some() || all.len() > 1 {
+                            div { class: "lyr-tools",
+                                if l.synced.is_some() {
+                                    div { class: "seg",
+                                        button { class: if !flow { "on" } else { "" }, title: tr!("Рядок, який співають, підсвічується цілком"), onclick: move |_| set(|s| s.lyrics_flow = false), {tr!("Рядками")} }
+                                        button { class: if flow { "on" } else { "" }, title: tr!("Слова заповнюються кольором у міру співу, як у караоке"), onclick: move |_| set(|s| s.lyrics_flow = true), {tr!("Поступово")} }
+                                    }
+                                }
+                                if l.synced.is_some() { LyricsOffset {} }
+                                if all.len() > 1 {
+                                    select { class: "lyr-src", title: tr!("Джерело тексту"),
+                                        onchange: move |e| if let Ok(i) = e.value().parse::<usize>() { pick.set((song_id.clone(), i)) },
+                                        for (i, x) in all.iter().enumerate() { option { value: "{i}", selected: i == at, "{x.source} · {timing(x)}" } }
+                                    }
+                                }
                             }
-                            LyricsOffset {}
                         }
-                    }
-                    div { class: "lyr-scroll",
-                        {consent}
-                        if (s.lrclib || s.word_lyrics) && l.synced.is_none() {
-                            div { class: "dim small", {tr!("Текст у такт музиці")} " · " {tr!("Нічого не знайдено")} }
+                        div { class: "lyr-scroll",
+                            if l.synced.is_none() { {consent} }
+                            if (s.lrclib || s.word_lyrics) && l.synced.is_none() {
+                                div { class: "dim small", {tr!("Текст у такт музиці")} " · " {tr!("Нічого не знайдено")} }
+                            }
+                            SyncedOrPlain { key: "{l.source}", lyrics: l.clone(), flow }
                         }
-                        SyncedOrPlain { lyrics: l.clone(), flow }
                     }
                 },
             }
         }
     }
+}
+
+/// How a source's lyrics are timed, for the source picker.
+fn timing(l: &Lyrics) -> String {
+    if crate::lyrics::by_word(l) { tr!("по словах") } else if l.synced.is_some() { tr!("по рядках") } else { tr!("без часу") }
 }
 
 #[component]

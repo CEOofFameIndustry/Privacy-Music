@@ -22,6 +22,21 @@ class WordLyricsTest {
         assertTrue(l[2].marks.isEmpty())
     }
 
+    @Test fun youtubeTimedLines() {
+        val json = org.json.JSONObject("""{"contents":{"x":[{"timedLyricsModel":{"lyricsData":{"timedLyricsData":[
+            {"lyricLine":"♪","cueRange":{"startTimeMilliseconds":"0","endTimeMilliseconds":"14550"}},
+            {"lyricLine":"Коли настане  день","cueRange":{"startTimeMilliseconds":"14550","endTimeMilliseconds":"21110"}},
+            {"lyricLine":"Закінчиться війна","cueRange":{"startTimeMilliseconds":"21110"}},
+            {"lyricLine":"Там загубив себе","cueRange":{"startTimeMilliseconds":"27470"}}],
+            "sourceMessage":"Source: Musixmatch"}}}]}}""")
+        val l = com.example.privacymusic.net.Parser.timedLyrics(json)!!
+        assertEquals("YouTube Music (Musixmatch)", l.source)
+        assertEquals("Коли настане день\nЗакінчиться війна\nТам загубив себе", l.text)
+        assertEquals(0L to "", l.synced!![0].time to l.synced!![0].text)
+        assertEquals(14550L to "Коли настане день", l.synced!![1].time to l.synced!![1].text)
+        assertEquals("YouTube Music (LyricFind)", com.example.privacymusic.net.Parser.youtubeSource("Джерело: LyricFind"))
+    }
+
     @Test fun neteaseYrc() {
         val yrc = "{\"t\":0,\"c\":[{\"tx\":\"作词: \"}]}\n[7850,1560](7850,510,0)First (8360,450,0)things (8810,600,0)first"
         assertEquals("[00:07.850]<00:07.850>First <00:08.360>things <00:08.810>first<00:09.410>", LyricsRepo.yrcToLrc(yrc))

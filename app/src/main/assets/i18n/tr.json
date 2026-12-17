@@ -1206,5 +1206,9 @@
  "xh": "Kelime kelime şarkı sözleri (Better Lyrics, NetEase)",
  "xi": "Her kelimenin zamanlaması, Apple Music'teki gibi. Açık: şarkının adı, sanatçısı, albümü ve süresi api.betterlyrics.org ve music.163.com adreslerine gönderilir",
  "xj": "Better Lyrics ve NetEase (kelime kelime sözler): sözlerini açtığınız şarkının adını, sanatçısını, albümünü ve süresini alır.",
- "xk": "Kelime kelime sözler kapalı, bu yüzden Better Lyrics'e veya NetEase'e istek yok."
+ "xk": "Kelime kelime sözler kapalı, bu yüzden Better Lyrics'e veya NetEase'e istek yok.",
+ "xl": "Şarkı sözü kaynağı",
+ "xm": "kelime kelime",
+ "xn": "satır satır",
+ "xo": "zamanlamasız"
 }

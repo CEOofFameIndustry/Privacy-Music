@@ -1206,5 +1206,9 @@
  "xh": "Tekst słowo po słowie (Better Lyrics, NetEase)",
  "xi": "Czas każdego słowa, jak w Apple Music. Włączone: tytuł, wykonawca, album i długość utworu są wysyłane do api.betterlyrics.org i music.163.com",
  "xj": "Better Lyrics i NetEase (tekst słowo po słowie): otrzymują tytuł, wykonawcę, album i długość utworu, którego tekst otwierasz.",
- "xk": "Tekst słowo po słowie jest wyłączony, więc nie ma żadnych zapytań do Better Lyrics ani NetEase."
+ "xk": "Tekst słowo po słowie jest wyłączony, więc nie ma żadnych zapytań do Better Lyrics ani NetEase.",
+ "xl": "Źródło tekstu",
+ "xm": "słowo po słowie",
+ "xn": "linijka po linijce",
+ "xo": "bez czasu"
 }

@@ -1206,5 +1206,9 @@
  "xh": "Liedtext Wort für Wort (Better Lyrics, NetEase)",
  "xi": "Das Timing jedes Wortes, wie bei Apple Music. An: Titel, Interpret, Album und Länge des Songs werden an api.betterlyrics.org und music.163.com gesendet",
  "xj": "Better Lyrics und NetEase (Liedtext Wort für Wort): erhalten Titel, Interpret, Album und Länge des Songs, dessen Text du öffnest.",
- "xk": "Liedtext Wort für Wort ist aus, daher gibt es keine Anfragen an Better Lyrics oder NetEase."
+ "xk": "Liedtext Wort für Wort ist aus, daher gibt es keine Anfragen an Better Lyrics oder NetEase.",
+ "xl": "Quelle des Liedtexts",
+ "xm": "Wort für Wort",
+ "xn": "Zeile für Zeile",
+ "xo": "ohne Timing"
 }

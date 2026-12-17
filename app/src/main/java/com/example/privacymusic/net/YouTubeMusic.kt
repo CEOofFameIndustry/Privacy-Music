@@ -109,6 +109,19 @@ object YouTubeMusic {
 
     suspend fun lyrics(browseId: String): Lyrics? = Parser.lyrics(post("browse", JSONObject().put("browseId", browseId)))
 
+    /**
+     * The lyrics tab as the YouTube Music app asks for it: its answer has each line's time (for this very recording). Sent
+     * with no session token or account.
+     */
+    suspend fun timedLyrics(browseId: String): Lyrics? = withContext(Dispatchers.IO) {
+        if (Settings.offline.value) return@withContext null
+        val body = JSONObject().put("browseId", browseId).put("context", JSONObject().put("client", JSONObject()
+            .put("clientName", "ANDROID_MUSIC").put("clientVersion", "7.21.50").put("hl", "en")))
+        val request = Request.Builder().url("${ORIGIN}/youtubei/v1/browse?prettyPrint=false")
+            .post(body.toString().toRequestBody(json)).header("Content-Type", "application/json").build()
+        Firewall.client.newCall(request).execute().use { r -> if (r.isSuccessful) Parser.timedLyrics(JSONObject(r.body?.string().orEmpty())) else null }
+    }
+
     // ---------- account actions (only used when the user explicitly enabled account sync) ----------
 
     suspend fun like(videoId: String, liked: Boolean?) {

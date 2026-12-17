@@ -1206,5 +1206,9 @@
  "xh": "単語ごとの歌詞（Better Lyrics、NetEase）",
  "xi": "Apple Music と同じく、単語ごとのタイミング。オン：曲名、アーティスト、アルバム、長さが api.betterlyrics.org と music.163.com に送信されます",
  "xj": "Better Lyrics と NetEase（単語ごとの歌詞）：歌詞を開いた曲の曲名、アーティスト、アルバム、長さを受け取ります。",
- "xk": "単語ごとの歌詞はオフのため、Better Lyrics と NetEase へのリクエストはありません。"
+ "xk": "単語ごとの歌詞はオフのため、Better Lyrics と NetEase へのリクエストはありません。",
+ "xl": "歌詞のソース",
+ "xm": "単語ごと",
+ "xn": "行ごと",
+ "xo": "タイミングなし"
 }

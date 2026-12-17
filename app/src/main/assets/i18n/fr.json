@@ -1206,5 +1206,9 @@
  "xh": "Paroles mot à mot (Better Lyrics, NetEase)",
  "xi": "Le moment de chaque mot, comme dans Apple Music. Activé : le titre, l'artiste, l'album et la durée du morceau sont envoyés à api.betterlyrics.org et music.163.com",
  "xj": "Better Lyrics et NetEase (paroles mot à mot) : reçoivent le titre, l'artiste, l'album et la durée du morceau dont vous ouvrez les paroles.",
- "xk": "Les paroles mot à mot sont désactivées : aucune requête vers Better Lyrics ni NetEase."
+ "xk": "Les paroles mot à mot sont désactivées : aucune requête vers Better Lyrics ni NetEase.",
+ "xl": "Source des paroles",
+ "xm": "mot à mot",
+ "xn": "ligne par ligne",
+ "xo": "sans synchronisation"
 }

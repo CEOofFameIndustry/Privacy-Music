@@ -699,6 +699,7 @@ html, body { font-family: "Circular", "Spotify Mix", "Inter", "SF Pro Text", "He
 .lyr-tools { padding: 8px 6px; margin-bottom: 8px; }
 .lyr-tools .seg button { font-size: 13px; padding: 6px 14px; }
 .lyr-offset-label { font-size: 13px; color: var(--dim); white-space: nowrap; }
+.lyr-src { max-width: 100%; font-size: 13px; padding: 6px 10px; }
 .row .dur { min-width: 40px; text-align: right; flex: none; }
 
 /* ---- playlist page: header spacing, selection mode, "Add songs" ---- */

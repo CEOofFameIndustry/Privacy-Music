@@ -667,17 +667,20 @@ private fun LyricsPane(song: Song) {
     val lrclib by Settings.lrclib.state.collectAsState()
     val wordLyrics by Settings.wordLyrics.state.collectAsState()
     val hintHidden by Settings.lrclibHintHidden.state.collectAsState()
-    var lyrics by remember(song.id, lrclib, wordLyrics) { mutableStateOf<Lyrics?>(null) }
+    // Every source that has the song's lyrics, best first; the one shown can be switched.
+    var all by remember(song.id, lrclib, wordLyrics) { mutableStateOf<List<Lyrics>>(emptyList()) }
+    var pick by remember(song.id, lrclib, wordLyrics) { mutableIntStateOf(0) }
     var state by remember(song.id, lrclib, wordLyrics) { mutableStateOf("loading") }
     LaunchedEffect(song.id, lrclib, wordLyrics) {
-        try { lyrics = LyricsRepo.get(song); state = if (lyrics == null) "none" else "ok" }
+        try { all = LyricsRepo.all(song); state = if (all.isEmpty()) "none" else "ok" }
         catch (e: CancellationException) { throw e } catch (_: Exception) { state = "error" }
     }
-    val l = lyrics
+    val at = pick.coerceIn(0, (all.size - 1).coerceAtLeast(0))
+    val l = all.getOrNull(at)
     val synced = l?.synced
     Column(Modifier.fillMaxSize()) {
         // One tap to get live lyrics: it's opt-in because it needs one request to lrclib.net.
-        if (!lrclib && !wordLyrics && !hintHidden && !song.isLocal && state != "loading") Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), colors = CardDefaults.cardColors(containerColor = Pal.card.copy(alpha = .9f))) {
+        if (!lrclib && !wordLyrics && !hintHidden && !song.isLocal && state != "loading" && synced == null) Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), colors = CardDefaults.cardColors(containerColor = Pal.card.copy(alpha = .9f))) {
             Column(Modifier.padding(14.dp)) {
                 Text(T("Текст у такт музиці"), fontWeight = FontWeight.Bold)
                 Text(T("Щоб рядки підсвічувалися в момент виконання, як у Spotify, потрібен запит до відкритої бази LRCLIB (lrclib.net): ") +
@@ -689,16 +692,40 @@ private fun LyricsPane(song: Song) {
                 }
             }
         }
+        if (all.size > 1) LyricsSource(all, at, { pick = it }, Modifier.align(Alignment.CenterHorizontally))
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 state == "loading" -> Loading(Modifier.align(Alignment.Center))
                 state == "none" -> EmptyState(Icons.Rounded.Lyrics, T("Текст недоступний"), if (song.isLocal) T("Для локальних файлів текст не завантажується.") else T("Для цієї пісні немає тексту."))
                 state == "error" -> ErrorBox(T("Не вдалося завантажити текст"), null)
-                synced != null -> SyncedLyrics(synced, l.source)
+                synced != null -> key(at) { SyncedLyrics(synced, l.source) }
                 else -> PlainLyrics(l!!)
             }
         }
     }
+}
+
+/** Where the lyrics come from; tapped, the other sources that have this song, to show one of them instead. */
+@Composable
+private fun LyricsSource(all: List<Lyrics>, at: Int, onPick: (Int) -> Unit, modifier: Modifier) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Text(T("Текст: {0}", all[at].source) + " · " + lyricsTiming(all[at]) + "  ▾",
+            Modifier.clip(RoundedCornerShape(50)).clickable { open = true }.padding(horizontal = 12.dp, vertical = 6.dp),
+            color = Color.White.copy(alpha = .75f), fontSize = 13.sp)
+        DropdownMenu(open, { open = false }) {
+            all.forEachIndexed { i, x ->
+                DropdownMenuItem(text = { Text("${x.source} · ${lyricsTiming(x)}", fontWeight = if (i == at) FontWeight.Bold else FontWeight.Normal) },
+                    onClick = { open = false; onPick(i) })
+            }
+        }
+    }
+}
+
+private fun lyricsTiming(l: Lyrics) = when {
+    LyricsRepo.byWord(l) -> T("по словах")
+    l.synced != null -> T("по рядках")
+    else -> T("без часу")
 }
 
 /** A whole line lights this early: its fade-in takes a moment and the eye needs one too (lit right on the stamp it

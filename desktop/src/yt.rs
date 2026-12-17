@@ -241,14 +241,15 @@ async fn related_raw(video_id: &str) -> Result<Vec<Shelf>> {
 }
 
 /// Plain lyrics from YouTube Music (with the "Source: …" footer).
-pub async fn lyrics(video_id: &str) -> Result<Option<(String, String)>> { let video_id = video_id.to_string(); guarded(async move { lyrics_raw(&video_id).await }).await }
-async fn lyrics_raw(video_id: &str) -> Result<Option<(String, String)>> {
-    offline()?;
-    let q = rp();
-    let d = q.music_details(video_id).await?;
-    let Some(lid) = d.lyrics_id else { return Ok(None) };
-    let l = q.music_lyrics(&lid).await?;
-    Ok(Some((l.body, l.footer)))
+/// The id of the song's lyrics tab (None: YouTube Music has no lyrics for it).
+pub async fn lyrics_id(video_id: &str) -> Result<Option<String>> {
+    let video_id = video_id.to_string();
+    guarded(async move { offline()?; Ok(rp().music_details(&video_id).await?.lyrics_id) }).await
+}
+/// The lyrics tab as plain text and its footer ("Source: Musixmatch").
+pub async fn lyrics_by_id(lyrics_id: &str) -> Result<(String, String)> {
+    let id = lyrics_id.to_string();
+    guarded(async move { offline()?; let l = rp().music_lyrics(&id).await?; Ok((l.body, l.footer)) }).await
 }
 
 /// Full song info (for opening a youtube link).

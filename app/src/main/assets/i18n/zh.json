@@ -1206,5 +1206,9 @@
  "xh": "逐字歌词（Better Lyrics、NetEase）",
  "xi": "每个词的时间，与 Apple Music 相同。开启后：歌曲的标题、艺人、专辑和时长会发送到 api.betterlyrics.org 和 music.163.com",
  "xj": "Better Lyrics 和 NetEase（逐字歌词）：会收到你打开歌词的那首歌的标题、艺人、专辑和时长。",
- "xk": "逐字歌词已关闭，因此不会向 Better Lyrics 或 NetEase 发送请求。"
+ "xk": "逐字歌词已关闭，因此不会向 Better Lyrics 或 NetEase 发送请求。",
+ "xl": "歌词来源",
+ "xm": "逐字",
+ "xn": "逐行",
+ "xo": "无时间轴"
 }

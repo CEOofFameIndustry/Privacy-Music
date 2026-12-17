@@ -1206,5 +1206,9 @@
  "xh": "Word-by-word lyrics (Better Lyrics, NetEase)",
  "xi": "The timing of every word, as in Apple Music. On: the song's title, artist, album and length are sent to api.betterlyrics.org and music.163.com",
  "xj": "Better Lyrics and NetEase (word-by-word lyrics): receive the title, artist, album and length of the song whose lyrics you open.",
- "xk": "Word-by-word lyrics are off, so there are no requests to Better Lyrics or NetEase."
+ "xk": "Word-by-word lyrics are off, so there are no requests to Better Lyrics or NetEase.",
+ "xl": "Lyrics source",
+ "xm": "word by word",
+ "xn": "line by line",
+ "xo": "not timed"
 }

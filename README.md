@@ -81,7 +81,7 @@ your computer and restoring a backup from the Android app.
 * Home recommendations computed on your device, with “Pick again” for fresh picks.
 * Share a playlist as a link (a page that lists the songs and opens them in Privacy Music, or each one in YouTube Music) or as a playlist file.
 * “About” for a song: views, likes, date, description and comments.
-* Lyrics, including time-synced lyrics (LRCLIB, opt-in) and word-by-word karaoke timing from [Better Lyrics](https://better-lyrics.boidu.dev/) and NetEase (opt-in).
+* Lyrics from several sources at once, the best one shown and the others a tap away: time-synced lines from YouTube Music itself and LRCLIB (opt-in), and word-by-word karaoke timing from [Better Lyrics](https://better-lyrics.boidu.dev/) and NetEase (opt-in).
 * Crossfade (on the phone too), gapless albums, a 10-band equalizer (on the phone too) with your own presets and per-song settings, choice of audio output.
 * Backups of the whole library to one file (plain by default, encrypted with a recovery key if you choose), opened by the phone and the computer.
 * Import from Telegram (covers are found automatically), Spotify links, CSV/Excel and YouTube Music.

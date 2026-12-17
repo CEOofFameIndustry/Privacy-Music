@@ -1,8 +1,10 @@
-//! Lyrics: YouTube Music (plain text) and, if the user opts in, timed lyrics from other services:
+//! Lyrics from every source at once, best first (all()):
+//!  - YouTube Music itself: each line's time (Musixmatch's, for this very recording) as its app gets them, else plain
+//!    text — always, YouTube already knows what plays;
 //!  - word by word: Better Lyrics (api.betterlyrics.org, Apple Music's timing for every word; free for apps to use)
 //!    and NetEase Cloud Music (its "yrc" word timing) — the "word_lyrics" switch;
 //!  - line by line: LRCLIB (lrclib.net) — the "lrclib" switch.
-//! Same rules as the phone: only title, artist, album and length are ever sent.
+//! Same rules as the phone: only title, artist, album and length are ever sent to the opt-in ones.
 use crate::model::Song;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
@@ -15,27 +17,75 @@ pub struct SyncedLine { pub time: i64, pub text: String, pub marks: Vec<(i64, us
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lyrics { pub text: String, pub source: String, pub synced: Option<Vec<SyncedLine>> }
 
-static CACHE: Lazy<Mutex<HashMap<(String, bool, bool), Option<Lyrics>>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+static CACHE: Lazy<Mutex<HashMap<(String, bool, bool), Vec<Lyrics>>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 pub fn clear() { CACHE.lock().clear() }
 
-pub async fn get(song: &Song) -> anyhow::Result<Option<Lyrics>> {
+/// The best lyrics of the song (the first of all()).
+pub async fn get(song: &Song) -> anyhow::Result<Option<Lyrics>> { Ok(all(song).await?.into_iter().next()) }
+
+/// Every source that has the song's lyrics, all asked at once, best first: word by word, then timed lines, then
+/// plain text — and within each, Better Lyrics, NetEase, YouTube Music, LRCLIB.
+pub async fn all(song: &Song) -> anyhow::Result<Vec<Lyrics>> {
     let s = crate::settings::get();
     let key = (song.id.clone(), s.lrclib, s.word_lyrics);
     if let Some(l) = CACHE.lock().get(&key) { return Ok(l.clone()) }
-    let mut out = None;
-    if s.word_lyrics {
-        // Better Lyrics has some songs only line by line: NetEase may have those word by word.
-        out = better_lyrics(song).await;
-        if !out.as_ref().is_some_and(by_word) { out = netease(song).await.or(out) }
-    }
-    if out.is_none() && s.lrclib { out = lrclib(song).await }
-    if out.is_none() {
-        out = crate::yt::lyrics(&song.id).await?.map(|(body, footer)| Lyrics {
-            text: body, source: footer.trim_start_matches("Source: ").trim_start_matches("Джерело: ").to_string(), synced: None,
-        });
-    }
+    let ((bl, ne), lr, yt) = tokio::join!(
+        async { if s.word_lyrics { tokio::join!(better_lyrics(song), netease(song)) } else { (None, None) } },
+        async { if s.lrclib { lrclib(song).await } else { None } },
+        youtube(song),
+    );
+    let (timed, plain) = match yt {
+        Ok(y) => y,
+        Err(e) if bl.is_none() && ne.is_none() && lr.is_none() => return Err(e),
+        Err(_) => (None, None),
+    };
+    let mut out: Vec<Lyrics> = [bl, ne, timed, lr, plain].into_iter().flatten().collect();
+    out.sort_by_key(|l| if by_word(l) { 0 } else if l.synced.is_some() { 1 } else { 2 });
     CACHE.lock().insert(key, out.clone());
     Ok(out)
+}
+
+/// "Source: Musixmatch" (in any language) -> "YouTube Music (Musixmatch)".
+fn youtube_source(footer: &str) -> String {
+    let p = footer.rsplit([':', '：']).next().unwrap_or("").trim();
+    if p.is_empty() || p == "YouTube Music" { "YouTube Music".into() } else { format!("YouTube Music ({p})") }
+}
+
+/// YouTube Music's lyrics of this recording: timed lines when it has them, else the plain text.
+async fn youtube(song: &Song) -> anyhow::Result<(Option<Lyrics>, Option<Lyrics>)> {
+    let Some(id) = crate::yt::lyrics_id(&song.id).await? else { return Ok((None, None)) };
+    if let Some(l) = youtube_timed(&id).await { return Ok((Some(l), None)) }
+    let (text, footer) = crate::yt::lyrics_by_id(&id).await?;
+    Ok((None, Some(Lyrics { text, source: youtube_source(&footer), synced: None })))
+}
+
+/// The lyrics tab as the YouTube Music app asks for it: its answer has each line's time. No session or account.
+async fn youtube_timed(lyrics_id: &str) -> Option<Lyrics> {
+    let body = serde_json::json!({ "context": { "client": { "clientName": "ANDROID_MUSIC", "clientVersion": "7.21.50", "hl": "en" } }, "browseId": lyrics_id });
+    let o: serde_json::Value = crate::firewall::HTTP.post("https://music.youtube.com/youtubei/v1/browse?prettyPrint=false")
+        .json(&body).timeout(WAIT).send().await.ok()?.json().await.ok()?;
+    youtube_lines(&o)
+}
+
+fn find<'a>(v: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+    match v {
+        serde_json::Value::Object(m) => m.get(key).or_else(|| m.values().find_map(|x| find(x, key))),
+        serde_json::Value::Array(a) => a.iter().find_map(|x| find(x, key)),
+        _ => None,
+    }
+}
+
+/// timedLyricsData: [{ lyricLine, cueRange: { startTimeMilliseconds } }]; "♪" marks a part with no singing.
+fn youtube_lines(o: &serde_json::Value) -> Option<Lyrics> {
+    let lines: Vec<SyncedLine> = find(o, "timedLyricsData")?.as_array()?.iter().filter_map(|l| {
+        let time = l["cueRange"]["startTimeMilliseconds"].as_str()?.parse().ok()?;
+        let text = l["lyricLine"].as_str()?.split_whitespace().collect::<Vec<_>>().join(" ");
+        Some(SyncedLine { time, text: if text == "♪" { String::new() } else { text }, marks: Vec::new() })
+    }).collect();
+    let text = lines.iter().map(|l| l.text.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+    if text.lines().count() < 3 { return None }
+    let source = youtube_source(find(o, "sourceMessage").and_then(|v| v.as_str()).unwrap_or(""));
+    Some(Lyrics { text, source, synced: Some(lines) })
 }
 
 fn clean(s: &str) -> String {
@@ -87,7 +137,8 @@ fn word_timed(lrc: &str, source: &str) -> Option<Lyrics> {
     Some(Lyrics { text, source: source.into(), synced: Some(lines) })
 }
 
-fn by_word(l: &Lyrics) -> bool {
+/// Most lines are timed word by word.
+pub fn by_word(l: &Lyrics) -> bool {
     l.synced.as_ref().is_some_and(|s| s.iter().filter(|x| !x.marks.is_empty()).count() * 2 >= s.len())
 }
 
@@ -406,6 +457,21 @@ mod tests {
         assert_eq!(l[0].marks, vec![(7926, 0), (8342, 6), (8826, 12), (9000, 13), (9318, 18)]);
         assert_eq!(l[1].text, "Believer's");
         assert!(l[2].marks.is_empty());
+    }
+    #[test] fn youtube_timed_lines() {
+        let o: serde_json::Value = serde_json::from_str(r#"{"contents":{"x":[{"timedLyricsModel":{"lyricsData":{"timedLyricsData":[
+            {"lyricLine":"♪","cueRange":{"startTimeMilliseconds":"0","endTimeMilliseconds":"14550"}},
+            {"lyricLine":"Коли настане  день","cueRange":{"startTimeMilliseconds":"14550","endTimeMilliseconds":"21110"}},
+            {"lyricLine":"Закінчиться війна","cueRange":{"startTimeMilliseconds":"21110"}},
+            {"lyricLine":"Там загубив себе","cueRange":{"startTimeMilliseconds":"27470"}}],
+            "sourceMessage":"Source: Musixmatch"}}}]}}"#).unwrap();
+        let l = youtube_lines(&o).unwrap();
+        assert_eq!(l.source, "YouTube Music (Musixmatch)");
+        assert_eq!(l.text, "Коли настане день\nЗакінчиться війна\nТам загубив себе");
+        let s = l.synced.unwrap();
+        assert_eq!((s[0].time, s[0].text.as_str()), (0, ""));
+        assert_eq!((s[1].time, s[1].text.as_str()), (14550, "Коли настане день"));
+        assert_eq!(youtube_source("Джерело: LyricFind"), "YouTube Music (LyricFind)");
     }
     #[test] fn netease_yrc() {
         let yrc = "{\"t\":0,\"c\":[{\"tx\":\"作词: \"}]}\n[7850,1560](7850,510,0)First (8360,450,0)things (8810,600,0)first";
