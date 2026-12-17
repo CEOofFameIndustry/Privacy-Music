@@ -528,7 +528,7 @@
  "en": "Progressive",
  "eo": "By lines",
  "ep": "On: the line fills as it's sung. Off: the whole line lights up at once",
- "eq": "This turns off:\n• synced lyrics (LRCLIB)\n• suggestions while searching\n• listening and search history\n• statistics\n• remembering the queue between launches\n• personal home and sending actions to your account (if signed in)\n\n",
+ "eq": "This turns off:\n• synced lyrics (LRCLIB, Better Lyrics, NetEase)\n• suggestions while searching\n• listening and search history\n• statistics\n• remembering the queue between launches\n• personal home and sending actions to your account (if signed in)\n\n",
  "er": "Don't show again",
  "es": "Off: YouTube gets your query only after you press Search, not every letter you type",
  "et": "Turn off everything optional in one tap",
@@ -1202,5 +1202,9 @@
  "xd": "The computer doesn't answer. Check that Privacy Music is open on it with “Devices nearby” on, and that the phone is on the same Wi‑Fi (not a guest network).",
  "xe": "The computer refused the connection: “Devices nearby” is off there, or Privacy Music is closed.",
  "xf": "YouTube asks to confirm you're not a bot. This happens with VPNs: try another VPN server or turn the VPN off.",
- "xg": "Opens a page with the song list and an “Open in Privacy Music” button (phone and computer). Without Privacy Music the songs can be played in YouTube Music."
+ "xg": "Opens a page with the song list and an “Open in Privacy Music” button (phone and computer). Without Privacy Music the songs can be played in YouTube Music.",
+ "xh": "Word-by-word lyrics (Better Lyrics, NetEase)",
+ "xi": "The timing of every word, as in Apple Music. On: the song's title, artist, album and length are sent to api.betterlyrics.org and music.163.com",
+ "xj": "Better Lyrics and NetEase (word-by-word lyrics): receive the title, artist, album and length of the song whose lyrics you open.",
+ "xk": "Word-by-word lyrics are off, so there are no requests to Better Lyrics or NetEase."
 }

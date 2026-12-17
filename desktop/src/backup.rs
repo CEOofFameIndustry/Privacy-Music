@@ -84,7 +84,7 @@ pub fn create(encrypt: bool) -> Result<(Vec<u8>, Option<String>)> {
     }
     let st = crate::settings::get();
     let payload = serde_json::json!({ "format": 1, "source": "desktop", "created": crate::db::now_ms(), "library": lib,
-        "settings": { "history_enabled": st.history, "search_history_enabled": st.search_history, "lrclib": st.lrclib, "autoplay": st.autoplay,
+        "settings": { "history_enabled": st.history, "search_history_enabled": st.search_history, "lrclib": st.lrclib, "word_lyrics": st.word_lyrics, "autoplay": st.autoplay,
             "stats_enabled": st.stats, "lyrics_flow": st.lyrics_flow, "search_suggestions": st.search_suggestions, "hl": st.hl, "gl": st.gl,
             "ui_lang": st.ui_language, "theme_bg": st.theme_bg, "theme_accent": st.theme_accent } });
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
@@ -225,7 +225,7 @@ pub fn restore(payload: &Value) -> Result<Summary> {
     crate::settings::update(|s| {
         let b = |k: &str, d: bool| st[k].as_bool().unwrap_or(d);
         s.history = b("history_enabled", s.history); s.search_history = b("search_history_enabled", s.search_history);
-        s.lrclib = b("lrclib", s.lrclib); s.autoplay = b("autoplay", s.autoplay); s.stats = b("stats_enabled", s.stats);
+        s.lrclib = b("lrclib", s.lrclib); s.word_lyrics = b("word_lyrics", s.word_lyrics); s.autoplay = b("autoplay", s.autoplay); s.stats = b("stats_enabled", s.stats);
         s.lyrics_flow = b("lyrics_flow", s.lyrics_flow); s.search_suggestions = b("search_suggestions", s.search_suggestions);
         if let Some(v) = st["hl"].as_str() { s.hl = v.into() }
         if let Some(v) = st["gl"].as_str() { s.gl = v.into() }

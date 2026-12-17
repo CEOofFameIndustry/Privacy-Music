@@ -286,6 +286,7 @@ pub fn App() -> Element {
             let mut settings_v = crate::settings::version();
             loop {
                 sleep_ms(250).await;
+                crate::diag::ui_beat();
                 // Settings changed outside the window (the phone changed what is synced, the volume…).
                 let v = crate::settings::version();
                 if v != settings_v { settings_v = v; let s = crate::settings::get(); if *SETTINGS.peek() != s { *SETTINGS.write() = s } }

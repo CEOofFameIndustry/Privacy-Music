@@ -528,7 +528,7 @@
  "en": "Kademeli",
  "eo": "Satır satır",
  "ep": "Açık: satır söylendikçe dolar. Kapalı: satırın tamamı bir anda yanar",
- "eq": "Kapatılacaklar:\n• senkronize şarkı sözleri (LRCLIB)\n• arama sırasında öneriler\n• dinleme ve arama geçmişi\n• istatistikler\n• kuyruğu açılışlar arasında hatırlama\n• kişisel ana sayfa ve hesaba işlem gönderme (giriş yaptıysanız)\n\n",
+ "eq": "Kapatılacaklar:\n• senkronize şarkı sözleri (LRCLIB, Better Lyrics, NetEase)\n• arama sırasında öneriler\n• dinleme ve arama geçmişi\n• istatistikler\n• kuyruğu açılışlar arasında hatırlama\n• kişisel ana sayfa ve hesaba işlem gönderme (giriş yaptıysanız)\n\n",
  "er": "Bir daha gösterme",
  "es": "Kapalı: YouTube aramayı yalnızca Ara'ya bastığınızda alır, yazdığınız her harfi değil",
  "et": "İsteğe bağlı her şeyi tek dokunuşla kapat",
@@ -1202,5 +1202,9 @@
  "xd": "Bilgisayar yanıt vermiyor. Üzerinde Privacy Music'in “Yakındaki cihazlar” açık şekilde çalıştığını ve telefonun aynı Wi‑Fi'de (misafir ağı değil) olduğunu kontrol edin.",
  "xe": "Bilgisayar bağlantıyı reddetti: orada “Yakındaki cihazlar” kapalı ya da Privacy Music kapalı.",
  "xf": "YouTube bot olmadığınızı doğrulamanızı istiyor. Bu VPN'lerle olur: başka bir VPN sunucusu deneyin veya VPN'i kapatın.",
- "xg": "Şarkı listesini ve “Privacy Music'te aç” düğmesini içeren bir sayfa açar (telefon ve bilgisayar). Privacy Music olmadan şarkılar YouTube Music'te dinlenebilir."
+ "xg": "Şarkı listesini ve “Privacy Music'te aç” düğmesini içeren bir sayfa açar (telefon ve bilgisayar). Privacy Music olmadan şarkılar YouTube Music'te dinlenebilir.",
+ "xh": "Kelime kelime şarkı sözleri (Better Lyrics, NetEase)",
+ "xi": "Her kelimenin zamanlaması, Apple Music'teki gibi. Açık: şarkının adı, sanatçısı, albümü ve süresi api.betterlyrics.org ve music.163.com adreslerine gönderilir",
+ "xj": "Better Lyrics ve NetEase (kelime kelime sözler): sözlerini açtığınız şarkının adını, sanatçısını, albümünü ve süresini alır.",
+ "xk": "Kelime kelime sözler kapalı, bu yüzden Better Lyrics'e veya NetEase'e istek yok."
 }

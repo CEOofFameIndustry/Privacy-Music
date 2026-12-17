@@ -19,6 +19,7 @@ mod sys;
 mod outputs;
 mod yt;
 mod share;
+mod diag;
 
 /// Render node and kernel driver of the GPU that drives a connected display (e.g. "/dev/dri/renderD129", "i915").
 #[cfg(target_os = "linux")]
@@ -64,6 +65,11 @@ fn main() -> anyhow::Result<()> {
         // Otherwise the window is a native Wayland one, drawn by the GPU with no extra copy per frame.
         if settings::get().gpu == "off" && std::env::var_os("GDK_BACKEND").is_none() { std::env::set_var("GDK_BACKEND", "x11") }
     }
+    diag::init();
+    // Size notes of yt-dlp downloads that were stopped half-way (they used to pile up in the cache).
+    if let Ok(rd) = std::fs::read_dir(settings::cache_dir()) {
+        for e in rd.flatten() { if e.path().extension().is_some_and(|x| x == "size") { let _ = std::fs::remove_file(e.path()); } }
+    }
     let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
     i18n::set_language(&settings::get().ui_language);
     rt.block_on(firewall::start())?;
@@ -82,12 +88,13 @@ fn main() -> anyhow::Result<()> {
             let songs = yt::search_songs(&q).await?;
             let s = songs.first().ok_or_else(|| anyhow::anyhow!("no results"))?;
             println!("song: {} — {} ({:?}s)", s.title, s.artist_text(), s.duration);
+            let l = lyrics::get(s).await?;
+            println!("lyrics: {}", l.map(|l| format!("{} ({} chars, {} timed lines, {} timed word by word)", l.source, l.text.len(),
+                l.synced.as_ref().map_or(0, |s| s.len()), l.synced.as_ref().map_or(0, |s| s.iter().filter(|x| !x.marks.is_empty()).count()))).unwrap_or("none".into()));
             let src = audio::Source::YtDlp { video_id: s.id.clone(), economy: false, cache_to: None };
             let t0 = std::time::Instant::now();
             let secs = tokio::task::spawn_blocking(move || audio::decode_test(src, 10_000.0)).await??;
             println!("decoded {secs:.1}s in {:.1}s OK", t0.elapsed().as_secs_f64());
-            let l = lyrics::get(s).await?;
-            println!("lyrics: {}", l.map(|l| format!("{} ({} chars)", l.source, l.text.len())).unwrap_or("none".into()));
             println!("firewall: allowed tunnels {}, blocked {:?}", firewall::ALLOWED.load(std::sync::atomic::Ordering::Relaxed), *firewall::BLOCKED.lock());
             Ok(())
         });

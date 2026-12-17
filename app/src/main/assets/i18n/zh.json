@@ -528,7 +528,7 @@
  "en": "逐字",
  "eo": "按行",
  "ep": "开启：歌词随演唱逐渐填充。关闭：整行同时高亮",
- "eq": "将关闭：\n• 同步歌词（LRCLIB）\n• 搜索时的建议\n• 播放和搜索记录\n• 统计\n• 在启动之间保留播放队列\n• 个性化首页和向账号发送操作（如已登录）\n\n",
+ "eq": "将关闭：\n• 同步歌词（LRCLIB、Better Lyrics、NetEase）\n• 搜索时的建议\n• 播放和搜索记录\n• 统计\n• 在启动之间保留播放队列\n• 个性化首页和向账号发送操作（如已登录）\n\n",
  "er": "不再显示",
  "es": "关闭：只有点击搜索后 YouTube 才会收到查询，而不是你输入的每个字",
  "et": "一键关闭所有可选功能",
@@ -1202,5 +1202,9 @@
  "xd": "电脑没有响应。请确认电脑上已打开 Privacy Music 并开启“附近的设备”，且手机连着同一个 Wi‑Fi（不是访客网络）。",
  "xe": "电脑拒绝了连接：电脑上未开启“附近的设备”，或 Privacy Music 已关闭。",
  "xf": "YouTube 要求确认你不是机器人。使用 VPN 时会这样：试试另一个 VPN 服务器，或关闭 VPN。",
- "xg": "打开一个列出歌曲并带有“在 Privacy Music 中打开”按钮的页面（手机和电脑）。没有 Privacy Music 时，可以在 YouTube Music 中收听这些歌曲。"
+ "xg": "打开一个列出歌曲并带有“在 Privacy Music 中打开”按钮的页面（手机和电脑）。没有 Privacy Music 时，可以在 YouTube Music 中收听这些歌曲。",
+ "xh": "逐字歌词（Better Lyrics、NetEase）",
+ "xi": "每个词的时间，与 Apple Music 相同。开启后：歌曲的标题、艺人、专辑和时长会发送到 api.betterlyrics.org 和 music.163.com",
+ "xj": "Better Lyrics 和 NetEase（逐字歌词）：会收到你打开歌词的那首歌的标题、艺人、专辑和时长。",
+ "xk": "逐字歌词已关闭，因此不会向 Better Lyrics 或 NetEase 发送请求。"
 }

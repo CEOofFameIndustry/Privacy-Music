@@ -31,6 +31,15 @@ fn SyncedLyricsSetting(enabled: bool) -> Element {
 }
 
 #[component]
+fn WordLyricsSetting(enabled: bool) -> Element {
+    rsx! {
+        Toggle { icon: "lyrics", title: tr!("Текст слово в слово (Better Lyrics, NetEase)"),
+            sub: Some(tr!("Час кожного слова, як в Apple Music. Увімкнено: назва, виконавець, альбом і тривалість пісні надсилаються на api.betterlyrics.org і music.163.com")),
+            on: enabled, onchange: move |v| { crate::lyrics::clear(); set(|s| s.word_lyrics = v) } }
+    }
+}
+
+#[component]
 fn Link(icon: &'static str, #[props(default = "")] color: &'static str, title: String, sub: Option<String>, onclick: EventHandler<()>) -> Element {
     rsx! { button { class: "set-row", onclick: move |_| onclick.call(()), Ic { name: icon, color } div { class: "grow", div { "{title}" } if let Some(s) = sub { div { class: "dim small", "{s}" } } } span { class: "chev", Icon { name: "chevron_right" } } } }
 }
@@ -115,7 +124,8 @@ pub fn Settings() -> Element {
                                 Toggle { icon: "data_saver_on", title: tr!("Економна якість"), sub: Some(tr!("Менший бітрейт, щоб заощадити трафік")), on: s.economy, onchange: move |v| set(|s| s.economy = v) }
                                 Toggle { icon: "queue_music", title: tr!("Пам'ятати чергу"), sub: Some(tr!("Зберігати поточну чергу на пристрої між запусками")), on: s.persist_queue, onchange: move |v| { set(|s| s.persist_queue = v); if !v { playback::forget_queue_file() } } }
                                 SyncedLyricsSetting { enabled: s.lrclib }
-                                if s.lrclib {
+                                WordLyricsSetting { enabled: s.word_lyrics }
+                                if s.lrclib || s.word_lyrics {
                                     Toggle { icon: "format_quote", title: tr!("Поступове заповнення тексту"), sub: Some(tr!("Увімкнено: рядок заповнюється так, як його співають. Вимкнено: рядок підсвічується цілком")), on: s.lyrics_flow, onchange: move |v| set(|s| s.lyrics_flow = v) }
                                 }
                             }
@@ -150,6 +160,7 @@ pub fn Settings() -> Element {
                                 Toggle { icon: "search", title: tr!("Історія пошуку"), sub: Some(tr!("Записується тільки на цьому пристрої")), on: s.search_history, onchange: move |v| set(|s| s.search_history = v) }
                                 Toggle { icon: "image_search", title: tr!("Обкладинки для імпортованих файлів"), sub: Some(tr!("Після імпорту з Telegram шукати кожну пісню на YouTube Music за назвою й виконавцем і брати її обкладинку")), on: s.auto_covers, onchange: move |v| set(|s| s.auto_covers = v) }
                                 SyncedLyricsSetting { enabled: s.lrclib }
+                                WordLyricsSetting { enabled: s.word_lyrics }
                                 Link { icon: "delete_sweep", title: tr!("Очистити історію прослуховування"), sub: None, onclick: move |_| { db::clear_history(); toast(tr!("Історію очищено")) } }
                                 Link { icon: "search_off", title: tr!("Очистити історію пошуку"), sub: None, onclick: move |_| { db::clear_searches(); toast(tr!("Історію пошуку очищено")) } }
                             }
@@ -193,10 +204,10 @@ pub fn Settings() -> Element {
             div { class: "dialog",
                 if c == "max" {
                     h3 { {tr!("Максимальна приватність")} }
-                    p { class: "pre", {tr!("Буде вимкнено:\n• тексти в такт (LRCLIB)\n• підказки під час пошуку\n• історію прослуховування й пошуку\n• статистику\n• збереження черги між запусками\n• персональну головну й надсилання дій в акаунт (якщо ви увійшли)\n\n")} {tr!("Також: перевірку оновлень і пошук обкладинок для імпортованих файлів.")} " " {tr!("Ще більше: офлайн-режим (нуль запитів, грають лише завантаження), не входити в акаунт і VPN, щоб YouTube не бачив вашу IP-адресу.")} }
+                    p { class: "pre", {tr!("Буде вимкнено:\n• тексти в такт (LRCLIB, Better Lyrics, NetEase)\n• підказки під час пошуку\n• історію прослуховування й пошуку\n• статистику\n• збереження черги між запусками\n• персональну головну й надсилання дій в акаунт (якщо ви увійшли)\n\n")} {tr!("Також: перевірку оновлень і пошук обкладинок для імпортованих файлів.")} " " {tr!("Ще більше: офлайн-режим (нуль запитів, грають лише завантаження), не входити в акаунт і VPN, щоб YouTube не бачив вашу IP-адресу.")} }
                     div { class: "pills",
                         button { class: "btn", onclick: move |_| confirm.set(None), {tr!("Скасувати")} }
-                        button { class: "btn accent", onclick: move |_| { set(|s| { s.lrclib = false; s.search_suggestions = false; s.history = false; s.search_history = false; s.stats = false; s.persist_queue = false; s.update_check = false; s.auto_covers = false }); playback::forget_queue_file(); confirm.set(None); toast(tr!("Максимальну приватність увімкнено")) }, {tr!("Увімкнути")} }
+                        button { class: "btn accent", onclick: move |_| { set(|s| { s.lrclib = false; s.word_lyrics = false; s.search_suggestions = false; s.history = false; s.search_history = false; s.stats = false; s.persist_queue = false; s.update_check = false; s.auto_covers = false }); playback::forget_queue_file(); confirm.set(None); toast(tr!("Максимальну приватність увімкнено")) }, {tr!("Увімкнути")} }
                     }
                 } else {
                     h3 { {tr!("Стерти всі дані?")} }
@@ -352,6 +363,7 @@ pub fn Privacy() -> Element {
                 b { {tr!("Інші сервіси")} }
                 ul {
                     li { if s.lrclib { {tr!("LRCLIB (тексти в такт): отримує назву, виконавця й тривалість пісні, текст якої ви відкриваєте.")} } else { {tr!("LRCLIB (тексти в такт) вимкнено, тож запитів туди немає.")} } }
+                    li { if s.word_lyrics { {tr!("Better Lyrics і NetEase (текст слово в слово): отримують назву, виконавця, альбом і тривалість пісні, текст якої ви відкриваєте.")} } else { {tr!("Текст слово в слово вимкнено, тож запитів до Better Lyrics і NetEase немає.")} } }
                     li { {tr!("Spotify: лише під час імпорту за посиланням — відкривається публічна сторінка плейлиста, без входу.")} }
                     if s.update_check { li { {tr!("GitHub (api.github.com): двічі на день — лише запит про номер нової версії. Вимикається в налаштуваннях.")} } }
                     if s.auto_covers { li { {tr!("Обкладинки для файлів з Telegram: назва й виконавець шукаються на YouTube Music, як звичайний пошук.")} } }

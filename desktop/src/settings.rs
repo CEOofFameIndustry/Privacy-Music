@@ -16,6 +16,8 @@ pub struct Settings {
     pub search_history: bool,
     pub search_suggestions: bool,
     pub lrclib: bool,
+    /// Word-by-word lyrics from Better Lyrics and NetEase (title, artist, album and length are sent to them).
+    pub word_lyrics: bool,
     pub lrclib_hint_hidden: bool,
     pub lyrics_flow: bool,
     pub offline: bool,
@@ -143,7 +145,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             ui_language: "system".into(), ui_style: "ytm".into(), theme_bg: 0x000000, theme_accent: 0x1ed760,
-            history: true, search_history: true, search_suggestions: true, lrclib: false, lrclib_hint_hidden: false,
+            history: true, search_history: true, search_suggestions: true, lrclib: false, word_lyrics: false, lrclib_hint_hidden: false,
             lyrics_flow: true, offline: false, stats: true, autoplay: true, persist_queue: true, volume: 0.8, ui_scale: 100, theme_image: false, theme_dim: 55, theme_image_v: 0, close_to_tray: true, gpu: "auto".into(), economy: false, dl_economy: false, dl_dir: String::new(), linux_sink: String::new(), volume_boost: false, volume_unmute: 0.8, eq_presets: Vec::new(), mono: false, album_gapless: true, library_width: 300, library_collapsed: false, library_sort: String::new(), library_view: String::new(), autostart: false,
             hl: crate::i18n::system_lang(), gl: "US".into(),
             layout_home: String::new(), layout_library: String::new(), layout_search: String::new(), layout_tabs: String::new(), link: false, link_sync: true, link_dirs: Default::default(), link_dirs_at: 0, link_control: true, link_single: true, lyrics_offsets: Default::default(), crossfade_secs: 4, eq_on: false, eq_gains: [0.0; 10], eq_songs: Default::default(), version: 2,

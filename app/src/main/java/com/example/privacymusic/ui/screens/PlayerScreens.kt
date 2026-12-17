@@ -665,10 +665,11 @@ private fun LyricsControls() {
 @Composable
 private fun LyricsPane(song: Song) {
     val lrclib by Settings.lrclib.state.collectAsState()
+    val wordLyrics by Settings.wordLyrics.state.collectAsState()
     val hintHidden by Settings.lrclibHintHidden.state.collectAsState()
-    var lyrics by remember(song.id, lrclib) { mutableStateOf<Lyrics?>(null) }
-    var state by remember(song.id, lrclib) { mutableStateOf("loading") }
-    LaunchedEffect(song.id, lrclib) {
+    var lyrics by remember(song.id, lrclib, wordLyrics) { mutableStateOf<Lyrics?>(null) }
+    var state by remember(song.id, lrclib, wordLyrics) { mutableStateOf("loading") }
+    LaunchedEffect(song.id, lrclib, wordLyrics) {
         try { lyrics = LyricsRepo.get(song); state = if (lyrics == null) "none" else "ok" }
         catch (e: CancellationException) { throw e } catch (_: Exception) { state = "error" }
     }
@@ -676,7 +677,7 @@ private fun LyricsPane(song: Song) {
     val synced = l?.synced
     Column(Modifier.fillMaxSize()) {
         // One tap to get live lyrics: it's opt-in because it needs one request to lrclib.net.
-        if (!lrclib && !hintHidden && !song.isLocal && state != "loading") Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), colors = CardDefaults.cardColors(containerColor = Pal.card.copy(alpha = .9f))) {
+        if (!lrclib && !wordLyrics && !hintHidden && !song.isLocal && state != "loading") Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), colors = CardDefaults.cardColors(containerColor = Pal.card.copy(alpha = .9f))) {
             Column(Modifier.padding(14.dp)) {
                 Text(T("Текст у такт музиці"), fontWeight = FontWeight.Bold)
                 Text(T("Щоб рядки підсвічувалися в момент виконання, як у Spotify, потрібен запит до відкритої бази LRCLIB (lrclib.net): ") +

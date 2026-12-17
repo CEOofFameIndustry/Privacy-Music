@@ -195,6 +195,7 @@ fun SettingsScreen() {
             item { Toggle(Icons.Rounded.History, T("Історія прослуховування"), T("Записується тільки на цьому пристрої"), Settings.history) }
             item { Toggle(Icons.Rounded.ManageSearch, T("Історія пошуку"), T("Записується тільки на цьому пристрої"), Settings.searchHistory) }
             item { Toggle(Icons.Rounded.Lyrics, T("Синхронізовані тексти (LRCLIB)"), T("Вимкнено: тексти лише з YouTube Music. Увімкнено: назва й виконавець надсилаються на lrclib.net"), Settings.lrclib) }
+            item { Toggle(Icons.Rounded.Lyrics, T("Текст слово в слово (Better Lyrics, NetEase)"), T("Час кожного слова, як в Apple Music. Увімкнено: назва, виконавець, альбом і тривалість пісні надсилаються на api.betterlyrics.org і music.163.com"), Settings.wordLyrics) }
             item { Toggle(Icons.Rounded.Lyrics, T("Поступове заповнення тексту"), T("Увімкнено: рядок заповнюється так, як його співають. Вимкнено: рядок підсвічується цілком"), Settings.lyricsFlow) }
             item { SettingRow(Icons.Rounded.DeleteSweep, T("Очистити історію прослуховування"), null, { dialog = "clear_history" }) }
             item { SettingRow(Icons.Rounded.SearchOff, T("Очистити історію пошуку"), null, { app.scope.launch(Dispatchers.IO) { Library.clearSearches() }; app.toast(T("Історію пошуку очищено")) }) }
@@ -258,13 +259,13 @@ fun SettingsScreen() {
             dismissButton = { TextButton(onClick = { dialog = null }) { Text(T("Скасувати")) } })
         "max_privacy" -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text(T("Максимальна приватність")) }, text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text(T("Буде вимкнено:\n• тексти в такт (LRCLIB)\n• підказки під час пошуку\n• історію прослуховування й пошуку\n• статистику\n• збереження черги між запусками\n• персональну головну й надсилання дій в акаунт (якщо ви увійшли)\n\n") +
+                Text(T("Буде вимкнено:\n• тексти в такт (LRCLIB, Better Lyrics, NetEase)\n• підказки під час пошуку\n• історію прослуховування й пошуку\n• статистику\n• збереження черги між запусками\n• персональну головну й надсилання дій в акаунт (якщо ви увійшли)\n\n") +
                     T("Після цього в мережу йдуть лише запити, без яких музика не грає: пошук, сторінки й аудіопотік. Ви завжди можете ввімкнути будь-що назад.\n\n") +
                     T("Ще більше: офлайн-режим (нуль запитів, грають лише завантаження), не входити в акаунт і VPN, щоб YouTube не бачив вашу IP-адресу."), fontSize = 14.sp)
             }
         }, confirmButton = { TextButton(onClick = {
             dialog = null
-            Settings.lrclib.set(false); Settings.searchSuggestions.set(false); Settings.history.set(false); Settings.searchHistory.set(false)
+            Settings.lrclib.set(false); Settings.wordLyrics.set(false); Settings.searchSuggestions.set(false); Settings.history.set(false); Settings.searchHistory.set(false)
             Settings.stats.set(false); Settings.persistQueue.set(false); Playback.forgetQueueFile()
             Settings.accountHome.set(false); Settings.accountSync.set(false); YouTubeMusic.resetSession()
             app.toast(T("Максимальну приватність увімкнено"))
@@ -313,6 +314,7 @@ fun PrivacyScreen() {
         LazyColumn(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp)) {
             item {
                 val lrclib by Settings.lrclib.state.collectAsState()
+                val wordLyrics by Settings.wordLyrics.state.collectAsState()
                 PrivacyBlock(T("Що бачить YouTube"), Icons.Rounded.Visibility, buildList {
                     add(T("IP-адресу пристрою — як і будь-який сайт. Щоб приховати її, використовуйте VPN або Tor (Orbot) на рівні системи."))
                     add(T("Те, що ви шукаєте й відкриваєте: пошуковий запит, сторінку альбому, виконавця чи плейлиста та ID пісні, яку вмикаєте. Без цього музику не отримати."))
@@ -333,6 +335,7 @@ fun PrivacyScreen() {
                 Spacer(Modifier.height(14.dp))
                 PrivacyBlock(T("Інші сервіси"), Icons.Rounded.Public, buildList {
                     add(if (lrclib) T("LRCLIB (тексти в такт): отримує назву, виконавця й тривалість пісні, текст якої ви відкриваєте.") else T("LRCLIB (тексти в такт) вимкнено, тож запитів туди немає."))
+                    add(if (wordLyrics) T("Better Lyrics і NetEase (текст слово в слово): отримують назву, виконавця, альбом і тривалість пісні, текст якої ви відкриваєте.") else T("Текст слово в слово вимкнено, тож запитів до Better Lyrics і NetEase немає."))
                     add(T("Spotify: лише під час імпорту за посиланням — відкривається публічна сторінка плейлиста, без входу."))
                     add(T("Сервери обкладинок Google (i.ytimg.com, googleusercontent.com): бачать IP-адресу, коли завантажується картинка."))
                 })

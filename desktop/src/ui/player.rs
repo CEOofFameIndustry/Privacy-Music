@@ -28,13 +28,17 @@ pub fn lyrics_offset() -> i32 {
     SETTINGS.peek().lyrics_offsets.get(&out).copied().unwrap_or(if is_bluetooth(&out) { 200 } else { 0 })
 }
 
-/// Pushes the playback clock to the lyrics script (it extrapolates smoothly between pushes).
-fn sync_lyrics_clock() { push_lyrics_clock(false) }
-fn push_lyrics_clock(snap: bool) {
+/// The playback clock for the lyrics script: (position ms, running).
+fn lyrics_clock() -> (i64, bool) {
     let sh = playback::shared();
     use std::sync::atomic::Ordering::Relaxed;
     let pos = (sh.position_ms() as i64 - lyrics_offset() as i64).max(0);
-    let playing = PSTATE.peek().playing && sh.loaded.load(Relaxed) && !sh.paused.load(Relaxed) && !sh.buffering.load(Relaxed);
+    (pos, PSTATE.peek().playing && sh.loaded.load(Relaxed) && !sh.paused.load(Relaxed) && !sh.buffering.load(Relaxed))
+}
+/// Pushes the clock once, re-centring the lines (after the offset changed). The regular pushes go through the
+/// lyrics view's own channel (TimedLines), not a new script each time.
+fn push_lyrics_clock(snap: bool) {
+    let (pos, playing) = lyrics_clock();
     document::eval(&format!("window.pmSync && window.pmSync({pos}, {playing}, {snap})"));
 }
 
@@ -251,8 +255,12 @@ fn OutputsList() -> Element {
     let mut ver = use_signal(|| 0u32);
     let list = use_resource(move || { let _ = ver.read(); async move { bg(async { tokio::task::spawn_blocking(crate::outputs::list).await.unwrap_or_default() }).await } });
     let mut cur = use_signal(crate::outputs::current);
-    let airplay_ok = crate::outputs::airplay_supported();
-    let mut airplay = use_signal(crate::outputs::airplay_on);
+    // `pactl` runs in the background: called while drawing, a slow sound server (e.g. while Bluetooth reconnects)
+    // froze the whole window.
+    let airplay_ok = use_resource(|| async { bg(async { tokio::task::spawn_blocking(crate::outputs::airplay_supported).await.unwrap_or(false) }).await });
+    let airplay_ok = airplay_ok.read().unwrap_or(false);
+    let mut airplay = use_signal(|| false);
+    use_future(move || async move { let on = bg(async { tokio::task::spawn_blocking(crate::outputs::airplay_on).await.unwrap_or(false) }).await; airplay.set(on) });
     let outs = list.read().clone().unwrap_or_default();
     let mut pick = move |id: String| {
         cur.set(id.clone());
@@ -532,16 +540,16 @@ fn QueueView() -> Element {
     }
 }
 
-/// Lyrics: timed lines (LRCLIB, opt-in) fill as they're sung — or light up whole lines; plain text otherwise.
+/// Lyrics: timed lines (Better Lyrics, NetEase, LRCLIB — opt-in) fill as they're sung — or light up whole lines; plain text otherwise.
 #[component]
 fn LyricsView(song: Song) -> Element {
     let s = SETTINGS.read().clone();
     let sid = song.clone();
-    let lrclib = use_memo(|| SETTINGS.read().lrclib);
+    let lrclib = use_memo(|| { let s = SETTINGS.read(); (s.lrclib, s.word_lyrics) });
     let lyrics = use_resource(move || { let song = sid.clone(); let _ = lrclib.read(); async move { bg(async move { crate::lyrics::get(&song).await }).await } });
     let flow = s.lyrics_flow;
     let consent = rsx! {
-        if !s.lrclib {
+        if !s.lrclib && !s.word_lyrics {
             details { class: "card-note lyrics-consent", open: !s.lrclib_hint_hidden,
                 summary { {tr!("Текст у такт музиці")} }
                 p { class: "dim", {tr!("Щоб рядки підсвічувалися в момент виконання, як у Spotify, потрібен запит до відкритої бази LRCLIB (lrclib.net): ")} {tr!("надсилаються лише назва, виконавець і тривалість — без акаунта й ідентифікаторів.")} }
@@ -571,7 +579,7 @@ fn LyricsView(song: Song) -> Element {
                     }
                     div { class: "lyr-scroll",
                         {consent}
-                        if s.lrclib && l.synced.is_none() {
+                        if (s.lrclib || s.word_lyrics) && l.synced.is_none() {
                             div { class: "dim small", {tr!("Текст у такт музиці")} " · " {tr!("Нічого не знайдено")} }
                         }
                         SyncedOrPlain { lyrics: l.clone(), flow }
@@ -596,13 +604,19 @@ fn SyncedOrPlain(lyrics: Lyrics, flow: bool) -> Element {
 
 #[component]
 fn TimedLines(lines: Vec<crate::lyrics::SyncedLine>, source: String) -> Element {
-    use_future(|| async {
+    // One script for as long as the lyrics are shown, fed the clock 5× a second through its channel. (A new script
+    // per update — compiled each time by the web view — made a steady stream of work and garbage.)
+    let clock = use_hook(|| std::rc::Rc::new(document::eval(
+        "for (;;) { const m = await dioxus.recv(); if (m === null) break; window.pmSync && window.pmSync(m[0], m[1], false); }")));
+    let c2 = clock.clone();
+    use_future(move || { let clock = c2.clone(); async move {
         loop {
-            sync_lyrics_clock();
+            let (pos, playing) = lyrics_clock();
+            if clock.send(serde_json::json!([pos, playing])).is_err() { break }
             sleep_ms(200).await;
         }
-    });
-    use_drop(|| { document::eval("window.pmReleaseLyrics()"); });
+    } });
+    use_drop(move || { let _ = clock.send(serde_json::Value::Null); document::eval("window.pmReleaseLyrics()"); });
     let pace = karaoke::pace(&lines);
     rsx! {
         for (i, l) in lines.iter().enumerate() {

@@ -237,7 +237,7 @@ impl RemoteSource {
         });
         // Wait (briefly) for the size so the reader can be opened with it.
         let t0 = std::time::Instant::now();
-        while known.load(Relaxed) == 0 && t0.elapsed() < Duration::from_secs(60) {
+        while known.load(Relaxed) == 0 && t0.elapsed() < Duration::from_secs(60) && !cancel.load(Relaxed) {
             let g = buf.0.lock(); if g.failed.is_some() || g.done { break } drop(g);
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -299,8 +299,9 @@ struct Track {
     len_ms: Option<u64>,
 }
 
-fn open(src: Source) -> anyhow::Result<Track> {
-    let cancel = Arc::new(AtomicBool::new(false));
+fn open(src: Source) -> anyhow::Result<Track> { open_cancellable(src, Arc::new(AtomicBool::new(false))) }
+/// Like open(); setting `cancel` stops the download (and yt-dlp) of a song nobody waits for any more.
+fn open_cancellable(src: Source, cancel: Arc<AtomicBool>) -> anyhow::Result<Track> {
     let mut hint = Hint::new();
     // When a download fails (e.g. YouTube refuses the song), the format probe only sees a cut-off file and reports
     // "no suitable format reader"; keep the download's own error to report that instead.
@@ -634,9 +635,18 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
     // Ring frame index where the next song starts being heard (then the UI moves on).
     let mut marker: Option<u64> = None;
     let mut first_sound = false;
+    // A song being opened for Cmd::Load, on a helper thread: meanwhile the engine still answers pause, seek and the
+    // next click (opening a stream can take seconds — a minute through a slow VPN — and used to freeze all controls).
+    let mut opening: Option<(Receiver<anyhow::Result<Track>>, u64)> = None;
+    let mut opening_cancel = Arc::new(AtomicBool::new(false));
+    // The next song, still opening when the current one ended (the old song's tail plays out meanwhile).
+    let mut awaiting: Option<(Next, std::time::Instant)> = None;
+    // The wait for it failed: report the end once what is buffered has played.
+    let mut end_when_drained = false;
     // Where the next song's own clock starts when it becomes the one heard (ms of skipped leading silence).
     let mut next_start_ms: u64 = 0;
     loop {
+        crate::diag::audio_beat();
         // Once a second (or at once after an error / a new choice): follow the output device.
         if sh.dead.load(Relaxed) || checked.elapsed() > Duration::from_millis(1500) {
             checked = std::time::Instant::now();
@@ -678,19 +688,19 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
                     timing(match &src { Source::File(_) => "load: local file", Source::Remote { .. } => "load: resolved stream", Source::YtDlp { .. } => "load: yt-dlp" });
                     first_sound = true;
                     track = None; ring.clear(); finished = false; fade = None; preload = None; marker = None; pushed = 0;
+                    awaiting = None; end_when_drained = false;
                     sh.frames.store(0, Relaxed); sh.base_ms.store(0, Relaxed); sh.loaded.store(false, Relaxed);
                     sh.buffering.store(true, Relaxed);
-                    match open(src) {
-                        Ok(mut t) => {
-                            let at = if start_ms > 0 { t.seek(start_ms) } else { 0 };
-                            sh.base_ms.store(at, Relaxed); cur_base = at; dec_frames = 0;
-                            sh.duration_ms.store(t.len_ms.unwrap_or(0), Relaxed);
-                            track = Some(t); sh.loaded.store(true, Relaxed); timing("source open");
-                        }
-                        Err(e) => { sh.buffering.store(false, Relaxed); let _ = events.send(Event::Error(e.to_string())); }
-                    }
+                    // A song still opening for an earlier click is simply dropped (its result is thrown away).
+                    opening_cancel.store(true, Relaxed);
+                    opening_cancel = Arc::new(AtomicBool::new(false));
+                    let (tx, rx, cancel) = { let (tx, rx) = crossbeam_channel::bounded(1); (tx, rx, opening_cancel.clone()) };
+                    let _ = std::thread::Builder::new().name("audio-open".into()).spawn(move || { let _ = tx.send(open_cancellable(src, cancel)); });
+                    opening = Some((rx, start_ms));
                 }
                 Cmd::Pause(p) => sh.paused.store(p, Relaxed),
+                // Still opening: start there once it is open.
+                Cmd::Seek(ms) if opening.is_some() => { if let Some(o) = opening.as_mut() { o.1 = ms } sh.base_ms.store(ms, Relaxed) }
                 Cmd::Seek(ms) => {
                     // Which song is the user looking at? The new one is shown from the moment it is heard (`marker`),
                     // while the decoder runs ~2 s ahead of the speakers:
@@ -711,13 +721,48 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
                         }
                     }
                 },
-                Cmd::Stop => { track = None; ring.clear(); fade = None; preload = None; marker = None; pushed = 0; sh.loaded.store(false, Relaxed); sh.frames.store(0, Relaxed); sh.base_ms.store(0, Relaxed) }
+                Cmd::Stop => { opening_cancel.store(true, Relaxed); opening = None; awaiting = None; end_when_drained = false; track = None; ring.clear(); fade = None; preload = None; marker = None; pushed = 0; sh.loaded.store(false, Relaxed); sh.frames.store(0, Relaxed); sh.base_ms.store(0, Relaxed) }
                 Cmd::Preload { src, end_ms, fade_ms } => if fade.is_none() { timing(&format!("preload, fade {fade_ms} ms")); preload = Some((Next::open(src), end_ms, fade_ms)) },
                 Cmd::ClearPreload => if fade.is_none() { preload = None },
                 Cmd::Device => checked = std::time::Instant::now() - Duration::from_secs(10),
             }
             continue;
         }
+        // The song asked for is open (or failed to open).
+        if let Some((rx, _)) = opening.as_ref() {
+            match rx.try_recv() {
+                Ok(r) => {
+                    let start_ms = opening.take().map_or(0, |o| o.1);
+                    match r {
+                        Ok(mut t) => {
+                            let at = if start_ms > 0 { t.seek(start_ms) } else { 0 };
+                            sh.base_ms.store(at, Relaxed); cur_base = at; dec_frames = 0;
+                            sh.duration_ms.store(t.len_ms.unwrap_or(0), Relaxed);
+                            track = Some(t); sh.loaded.store(true, Relaxed); timing("source open");
+                        }
+                        Err(e) => { sh.buffering.store(false, Relaxed); let _ = events.send(Event::Error(e.to_string())); }
+                    }
+                }
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    opening = None; sh.buffering.store(false, Relaxed);
+                    let _ = events.send(Event::Error("the song could not be opened".into()));
+                }
+                Err(_) => {}
+            }
+        }
+        // The next song finished opening after the current one ended: it plays as soon as the old tail is heard.
+        if let Some((next, since)) = awaiting.as_mut() {
+            if next.ready() || since.elapsed() > Duration::from_secs(12) {
+                match awaiting.take().and_then(|(n, _)| n.take()) {
+                    Some(t) => {
+                        sh.duration_ms.store(t.len_ms.unwrap_or(0), Relaxed);
+                        track = Some(t); cur_base = 0; dec_frames = 0; finished = false; marker = Some(pushed); next_start_ms = 0;
+                    }
+                    None => end_when_drained = true,
+                }
+            }
+        }
+        if end_when_drained && ring.is_empty() { end_when_drained = false; sh.loaded.store(false, Relaxed); let _ = events.send(Event::Ended); }
         if track.is_none() { continue }
         if finished {
             if ring.is_empty() { track = None; sh.loaded.store(false, Relaxed); let _ = events.send(Event::Ended); }
@@ -796,9 +841,15 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
         if !ended { continue }
         // The current song is over (or fully blended out): continue with the next one, if it is ready.
         if fade.is_none() {
-            if let Some((next, _, _)) = preload.take() {
-                // Still opening (a slow stream): wait for it a little; the old song is over, nothing else plays meanwhile.
-                if let Some(next) = next.wait(Duration::from_secs(12)) { fade = Some(Fade { next, len: 0, done: 0, buf: VecDeque::new(), next_dec: 0, next_eof: false, quiet: 0, lead_in: false, attack: 0, dropped: 0 }); marker = Some(pushed); next_start_ms = 0 }
+            if let Some((mut next, _, _)) = preload.take() {
+                if !next.ready() {
+                    // Still opening (a slow stream): the old song's tail plays out while the engine keeps answering;
+                    // the next song starts the moment it is open (at most 12 s later).
+                    awaiting = Some((next, std::time::Instant::now()));
+                    track = None;
+                    continue;
+                }
+                if let Some(next) = next.take() { fade = Some(Fade { next, len: 0, done: 0, buf: VecDeque::new(), next_dec: 0, next_eof: false, quiet: 0, lead_in: false, attack: 0, dropped: 0 }); marker = Some(pushed); next_start_ms = 0 }
             }
         }
         match fade.take() {
@@ -853,7 +904,6 @@ impl Next {
         true
     }
     fn take(self) -> Option<Track> { match self { Next::Ready(t) => t, Next::Opening(rx) => rx.try_recv().ok().and_then(|r| r.ok()) } }
-    fn wait(self, max: Duration) -> Option<Track> { match self { Next::Ready(t) => t, Next::Opening(rx) => rx.recv_timeout(max).ok().and_then(|r| r.ok()) } }
 }
 
 /// Below this a sample counts as silence (about −50 dBFS).

@@ -528,7 +528,7 @@
  "en": "Progresivo",
  "eo": "Por líneas",
  "ep": "Activado: la línea se rellena a medida que se canta. Desactivado: la línea entera se ilumina a la vez",
- "eq": "Se desactivará:\n• letras sincronizadas (LRCLIB)\n• sugerencias al buscar\n• historial de escucha y de búsqueda\n• estadísticas\n• guardar la cola entre inicios\n• inicio personal y envío de acciones a la cuenta (si has iniciado sesión)\n\n",
+ "eq": "Se desactivará:\n• letras sincronizadas (LRCLIB, Better Lyrics, NetEase)\n• sugerencias al buscar\n• historial de escucha y de búsqueda\n• estadísticas\n• guardar la cola entre inicios\n• inicio personal y envío de acciones a la cuenta (si has iniciado sesión)\n\n",
  "er": "No volver a mostrar",
  "es": "Desactivado: YouTube recibe la búsqueda solo al pulsar Buscar, no cada letra que escribes",
  "et": "Desactivar todo lo opcional con un toque",
@@ -1202,5 +1202,9 @@
  "xd": "El ordenador no responde. Comprueba que Privacy Music está abierto en él con «Dispositivos cercanos» activado y que el teléfono está en la misma Wi‑Fi (no en una de invitados).",
  "xe": "El ordenador rechazó la conexión: «Dispositivos cercanos» está desactivado o Privacy Music está cerrado.",
  "xf": "YouTube pide confirmar que no eres un bot. Pasa con las VPN: prueba otro servidor de la VPN o desactívala.",
- "xg": "Abre una página con la lista de canciones y un botón «Abrir en Privacy Music» (teléfono y ordenador). Sin Privacy Music, las canciones se pueden escuchar en YouTube Music."
+ "xg": "Abre una página con la lista de canciones y un botón «Abrir en Privacy Music» (teléfono y ordenador). Sin Privacy Music, las canciones se pueden escuchar en YouTube Music.",
+ "xh": "Letra palabra por palabra (Better Lyrics, NetEase)",
+ "xi": "El momento de cada palabra, como en Apple Music. Activado: el título, el artista, el álbum y la duración de la canción se envían a api.betterlyrics.org y music.163.com",
+ "xj": "Better Lyrics y NetEase (letra palabra por palabra): reciben el título, el artista, el álbum y la duración de la canción cuya letra abres.",
+ "xk": "La letra palabra por palabra está desactivada, así que no hay solicitudes a Better Lyrics ni a NetEase."
 }

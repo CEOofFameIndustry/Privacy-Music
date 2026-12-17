@@ -528,7 +528,7 @@
  "en": "Fortlaufend",
  "eo": "Zeilenweise",
  "ep": "An: Die Zeile füllt sich, während sie gesungen wird. Aus: Die ganze Zeile leuchtet auf einmal auf",
- "eq": "Ausgeschaltet werden:\n• synchronisierte Songtexte (LRCLIB)\n• Vorschläge bei der Suche\n• Hör- und Suchverlauf\n• Statistik\n• Warteschlange zwischen Starts merken\n• persönliche Startseite und Aktionen ans Konto senden (falls angemeldet)\n\n",
+ "eq": "Ausgeschaltet werden:\n• synchronisierte Songtexte (LRCLIB, Better Lyrics, NetEase)\n• Vorschläge bei der Suche\n• Hör- und Suchverlauf\n• Statistik\n• Warteschlange zwischen Starts merken\n• persönliche Startseite und Aktionen ans Konto senden (falls angemeldet)\n\n",
  "er": "Nicht mehr anzeigen",
  "es": "Aus: YouTube erhält die Suche erst, wenn du auf Suchen tippst, nicht jeden getippten Buchstaben",
  "et": "Alles Optionale mit einem Tipp ausschalten",
@@ -1202,5 +1202,9 @@
  "xd": "Der Computer antwortet nicht. Prüfe, dass dort Privacy Music mit „Geräte in der Nähe“ geöffnet ist und das Handy im selben WLAN ist (nicht im Gastnetz).",
  "xe": "Der Computer hat die Verbindung abgelehnt: „Geräte in der Nähe“ ist dort aus oder Privacy Music ist geschlossen.",
  "xf": "YouTube möchte bestätigt haben, dass du kein Bot bist. Das passiert mit VPNs: Versuche einen anderen VPN-Server oder schalte das VPN aus.",
- "xg": "Öffnet eine Seite mit der Songliste und der Schaltfläche „In Privacy Music öffnen“ (Handy und Computer). Ohne Privacy Music lassen sich die Songs in YouTube Music abspielen."
+ "xg": "Öffnet eine Seite mit der Songliste und der Schaltfläche „In Privacy Music öffnen“ (Handy und Computer). Ohne Privacy Music lassen sich die Songs in YouTube Music abspielen.",
+ "xh": "Liedtext Wort für Wort (Better Lyrics, NetEase)",
+ "xi": "Das Timing jedes Wortes, wie bei Apple Music. An: Titel, Interpret, Album und Länge des Songs werden an api.betterlyrics.org und music.163.com gesendet",
+ "xj": "Better Lyrics und NetEase (Liedtext Wort für Wort): erhalten Titel, Interpret, Album und Länge des Songs, dessen Text du öffnest.",
+ "xk": "Liedtext Wort für Wort ist aus, daher gibt es keine Anfragen an Better Lyrics oder NetEase."
 }

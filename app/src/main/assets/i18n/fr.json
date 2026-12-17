@@ -528,7 +528,7 @@
  "en": "Progressif",
  "eo": "Par lignes",
  "ep": "Activé : la ligne se remplit au fil du chant. Désactivé : toute la ligne s'allume d'un coup",
- "eq": "Seront désactivés :\n• paroles synchronisées (LRCLIB)\n• suggestions pendant la recherche\n• historique d'écoute et de recherche\n• statistiques\n• mémorisation de la file entre les lancements\n• accueil personnel et envoi d'actions au compte (si connecté)\n\n",
+ "eq": "Seront désactivés :\n• paroles synchronisées (LRCLIB, Better Lyrics, NetEase)\n• suggestions pendant la recherche\n• historique d'écoute et de recherche\n• statistiques\n• mémorisation de la file entre les lancements\n• accueil personnel et envoi d'actions au compte (si connecté)\n\n",
  "er": "Ne plus afficher",
  "es": "Désactivé : YouTube reçoit la requête seulement quand vous appuyez sur Rechercher, pas chaque lettre tapée",
  "et": "Désactiver tout ce qui est facultatif en un geste",
@@ -1202,5 +1202,9 @@
  "xd": "L'ordinateur ne répond pas. Vérifiez que Privacy Music y est ouvert avec « Appareils à proximité » activé et que le téléphone est sur le même Wi‑Fi (pas un réseau invité).",
  "xe": "L'ordinateur a refusé la connexion : « Appareils à proximité » y est désactivé ou Privacy Music est fermé.",
  "xf": "YouTube demande de confirmer que vous n'êtes pas un robot. Cela arrive avec les VPN : essayez un autre serveur VPN ou désactivez-le.",
- "xg": "Ouvre une page avec la liste des titres et un bouton « Ouvrir dans Privacy Music » (téléphone et ordinateur). Sans Privacy Music, les titres s'écoutent dans YouTube Music."
+ "xg": "Ouvre une page avec la liste des titres et un bouton « Ouvrir dans Privacy Music » (téléphone et ordinateur). Sans Privacy Music, les titres s'écoutent dans YouTube Music.",
+ "xh": "Paroles mot à mot (Better Lyrics, NetEase)",
+ "xi": "Le moment de chaque mot, comme dans Apple Music. Activé : le titre, l'artiste, l'album et la durée du morceau sont envoyés à api.betterlyrics.org et music.163.com",
+ "xj": "Better Lyrics et NetEase (paroles mot à mot) : reçoivent le titre, l'artiste, l'album et la durée du morceau dont vous ouvrez les paroles.",
+ "xk": "Les paroles mot à mot sont désactivées : aucune requête vers Better Lyrics ni NetEase."
 }

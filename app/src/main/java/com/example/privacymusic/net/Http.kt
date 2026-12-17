@@ -68,6 +68,9 @@ object Firewall {
             host.endsWith(".googlevideo.com") -> (method == "GET" || method == "POST") && path == "/videoplayback"
             imageHosts.matches(host) -> method == "GET"
             host == "lrclib.net" -> method == "GET" && Settings.lrclib.value && path.startsWith("/api/")
+            host == "api.betterlyrics.org" -> method == "GET" && Settings.wordLyrics.value && path == "/getLyrics"
+            host == "music.163.com" -> method == "GET" && Settings.wordLyrics.value &&
+                (path == "/api/cloudsearch/pc" || path == "/api/song/lyric/v1")
             // Only used when the user imports a Spotify link: the public embed page lists the tracks, no account needed.
             host == "open.spotify.com" -> method == "GET" && path.startsWith("/embed/")
             // "Check for updates" (Settings): only this project's release info and files, only while checking.

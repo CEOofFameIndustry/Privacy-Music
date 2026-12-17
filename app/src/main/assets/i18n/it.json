@@ -528,7 +528,7 @@
  "en": "Progressivo",
  "eo": "Per righe",
  "ep": "Attivo: la riga si riempie mentre viene cantata. Disattivo: l'intera riga si illumina subito",
- "eq": "Verranno disattivati:\n• testi sincronizzati (LRCLIB)\n• suggerimenti durante la ricerca\n• cronologia di ascolto e di ricerca\n• statistiche\n• memorizzazione della coda tra gli avvii\n• home personale e invio di azioni all'account (se hai effettuato l'accesso)\n\n",
+ "eq": "Verranno disattivati:\n• testi sincronizzati (LRCLIB, Better Lyrics, NetEase)\n• suggerimenti durante la ricerca\n• cronologia di ascolto e di ricerca\n• statistiche\n• memorizzazione della coda tra gli avvii\n• home personale e invio di azioni all'account (se hai effettuato l'accesso)\n\n",
  "er": "Non mostrare più",
  "es": "Disattivato: YouTube riceve la ricerca solo quando premi Cerca, non ogni lettera digitata",
  "et": "Disattiva tutto ciò che è facoltativo con un tocco",
@@ -1202,5 +1202,9 @@
  "xd": "Il computer non risponde. Controlla che Privacy Music sia aperto con «Dispositivi nelle vicinanze» attivo e che il telefono sia sulla stessa Wi‑Fi (non una rete ospiti).",
  "xe": "Il computer ha rifiutato la connessione: «Dispositivi nelle vicinanze» è disattivato o Privacy Music è chiuso.",
  "xf": "YouTube chiede di confermare che non sei un bot. Succede con le VPN: prova un altro server VPN o disattivala.",
- "xg": "Apre una pagina con l'elenco dei brani e un pulsante «Apri in Privacy Music» (telefono e computer). Senza Privacy Music i brani si possono ascoltare in YouTube Music."
+ "xg": "Apre una pagina con l'elenco dei brani e un pulsante «Apri in Privacy Music» (telefono e computer). Senza Privacy Music i brani si possono ascoltare in YouTube Music.",
+ "xh": "Testo parola per parola (Better Lyrics, NetEase)",
+ "xi": "Il tempo di ogni parola, come in Apple Music. Attivo: titolo, artista, album e durata del brano vengono inviati a api.betterlyrics.org e music.163.com",
+ "xj": "Better Lyrics e NetEase (testo parola per parola): ricevono titolo, artista, album e durata del brano di cui apri il testo.",
+ "xk": "Il testo parola per parola è disattivato, quindi non ci sono richieste a Better Lyrics né a NetEase."
 }

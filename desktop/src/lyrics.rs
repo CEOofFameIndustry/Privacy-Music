@@ -1,5 +1,8 @@
-//! Lyrics: YouTube Music (plain text) and, if the user opts in, LRCLIB (timed lines, Spotify-style).
-//! Same rules as the phone: only title, artist, album and length are ever sent to lrclib.net.
+//! Lyrics: YouTube Music (plain text) and, if the user opts in, timed lyrics from other services:
+//!  - word by word: Better Lyrics (api.betterlyrics.org, Apple Music's timing for every word; free for apps to use)
+//!    and NetEase Cloud Music (its "yrc" word timing) — the "word_lyrics" switch;
+//!  - line by line: LRCLIB (lrclib.net) — the "lrclib" switch.
+//! Same rules as the phone: only title, artist, album and length are ever sent.
 use crate::model::Song;
 use once_cell::sync::Lazy;
 use parking_lot::Mutex;
@@ -12,15 +15,20 @@ pub struct SyncedLine { pub time: i64, pub text: String, pub marks: Vec<(i64, us
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lyrics { pub text: String, pub source: String, pub synced: Option<Vec<SyncedLine>> }
 
-static CACHE: Lazy<Mutex<HashMap<(String, bool), Option<Lyrics>>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+static CACHE: Lazy<Mutex<HashMap<(String, bool, bool), Option<Lyrics>>>> = Lazy::new(|| Mutex::new(HashMap::new()));
 pub fn clear() { CACHE.lock().clear() }
 
 pub async fn get(song: &Song) -> anyhow::Result<Option<Lyrics>> {
-    let sync_enabled = crate::settings::get().lrclib;
-    let key = (song.id.clone(), sync_enabled);
+    let s = crate::settings::get();
+    let key = (song.id.clone(), s.lrclib, s.word_lyrics);
     if let Some(l) = CACHE.lock().get(&key) { return Ok(l.clone()) }
     let mut out = None;
-    if sync_enabled { out = lrclib(song).await }
+    if s.word_lyrics {
+        // Better Lyrics has some songs only line by line: NetEase may have those word by word.
+        out = better_lyrics(song).await;
+        if !out.as_ref().is_some_and(by_word) { out = netease(song).await.or(out) }
+    }
+    if out.is_none() && s.lrclib { out = lrclib(song).await }
     if out.is_none() {
         out = crate::yt::lyrics(&song.id).await?.map(|(body, footer)| Lyrics {
             text: body, source: footer.trim_start_matches("Source: ").trim_start_matches("Джерело: ").to_string(), synced: None,
@@ -67,6 +75,202 @@ async fn lrclib(song: &Song) -> Option<Lyrics> {
         })
         .or_else(|| hits.iter().find(|o| o["plainLyrics"].as_str().is_some_and(|s| !s.is_empty()) && close(o)))?;
     to_lyrics(best)
+}
+
+const WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Timed rows (word by word where the service has it).
+fn word_timed(lrc: &str, source: &str) -> Option<Lyrics> {
+    let lines: Vec<SyncedLine> = parse_lrc(lrc).into_iter().filter(|l| !l.text.is_empty()).collect();
+    if lines.len() < 3 { return None }
+    let text = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
+    Some(Lyrics { text, source: source.into(), synced: Some(lines) })
+}
+
+fn by_word(l: &Lyrics) -> bool {
+    l.synced.as_ref().is_some_and(|s| s.iter().filter(|x| !x.marks.is_empty()).count() * 2 >= s.len())
+}
+
+/// Better Lyrics keeps what its YouTube Music extension has played, under the title, artist, album and length
+/// YouTube Music shows — which is what we have, so the first question usually hits.
+async fn better_lyrics(song: &Song) -> Option<Lyrics> {
+    let http = &*crate::firewall::HTTP;
+    let title = song.title.trim().to_string();
+    let artists = song.artist_text();
+    let first = song.artists.first()?.name.clone();
+    let album = song.album.as_ref().map(|a| a.name.clone()).unwrap_or_default();
+    let mut asks = vec![(artists.clone(), album.clone())];
+    if !album.is_empty() { asks.push((artists.clone(), String::new())) }
+    if first != artists { asks.push((first, album)) }
+    for (artist, album) in asks {
+        let mut q = vec![("s", title.clone()), ("a", artist), ("al", album)];
+        if let Some(d) = song.duration { q.push(("d", d.to_string())) }
+        let r = http.get("https://api.betterlyrics.org/getLyrics").query(&q).timeout(WAIT).send().await.ok()?;
+        match r.status().as_u16() {
+            200 => {}
+            401 | 404 => continue, // not kept under this name
+            _ => return None,       // busy or down: the next service
+        }
+        let o: serde_json::Value = r.json().await.ok()?;
+        if o["score"].as_f64().is_some_and(|s| s < 0.6) { continue }
+        if let Some(l) = o["ttml"].as_str().and_then(|t| word_timed(&ttml_to_lrc(t), "Better Lyrics")) { return Some(l) }
+    }
+    None
+}
+
+/// Letters and digits only, lower case: "Don't Stop (Remastered)" and "dont stop" compare equal after clean().
+fn squash(s: &str) -> String { clean(s).chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() }
+
+/// NetEase Cloud Music: the song with this title, by this artist, of this length (±3 s), and its word timing.
+async fn netease(song: &Song) -> Option<Lyrics> {
+    let http = &*crate::firewall::HTTP;
+    let artist = song.artists.first()?.name.clone();
+    let title = clean(&song.title);
+    let o: serde_json::Value = http.get("https://music.163.com/api/cloudsearch/pc")
+        .query(&[("type", "1"), ("offset", "0"), ("limit", "10"), ("s", &format!("{artist} {title}"))])
+        .header("Referer", "https://music.163.com/").timeout(WAIT).send().await.ok()?.json().await.ok()?;
+    let (want, who) = (squash(&title), squash(&artist));
+    let off = |s: &serde_json::Value| song.duration.map(|d| (s["dt"].as_f64().unwrap_or(0.0) / 1000.0 - d as f64).abs()).unwrap_or(0.0);
+    let best = o["result"]["songs"].as_array()?.iter()
+        .filter(|s| squash(s["name"].as_str().unwrap_or("")) == want && off(s) <= 3.0)
+        .filter(|s| s["ar"].as_array().is_some_and(|a| a.iter().any(|x| squash(x["name"].as_str().unwrap_or("")) == who)))
+        .min_by(|a, b| off(a).total_cmp(&off(b)))?;
+    let id = best["id"].as_i64()?.to_string();
+    let l: serde_json::Value = http.get("https://music.163.com/api/song/lyric/v1")
+        .query(&[("id", id.as_str()), ("lv", "-1"), ("kv", "-1"), ("tv", "-1"), ("rv", "-1"), ("yv", "-1"), ("ytv", "-1"), ("yrv", "-1")])
+        .header("Referer", "https://music.163.com/").timeout(WAIT).send().await.ok()?.json().await.ok()?;
+    let yrc = l["yrc"]["lyric"].as_str()?;
+    if rushed(yrc) { return None }
+    let mut out = word_timed(&yrc_to_lrc(yrc), "NetEase")?;
+    // A row that only names the song ("Обійми - Океан Ельзи") is not sung.
+    let names = [format!("{want}{who}"), format!("{who}{want}")];
+    let lines = out.synced.as_mut()?;
+    lines.retain(|x| !names.contains(&squash(&x.text)));
+    out.text = lines.iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join("\n");
+    Some(out)
+}
+
+/// NetEase times some songs it has no real timing for by giving letters a few hundredths of a second each — worse
+/// than no word timing at all. Real timing has almost no pieces that short.
+fn rushed(yrc: &str) -> bool {
+    static PIECE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\((\d+),(\d+),-?\d+\)([^(]*)").unwrap());
+    let d: Vec<u64> = PIECE.captures_iter(yrc).filter(|c| !c[3].trim().is_empty()).filter_map(|c| c[2].parse().ok()).collect();
+    d.iter().filter(|&&x| x < 60).count() * 5 > d.len()
+}
+
+fn stamp(ms: i64) -> String {
+    let ms = ms.max(0);
+    format!("{:02}:{:02}.{:03}", ms / 60_000, ms / 1000 % 60, ms % 1000)
+}
+
+/// Timed pieces of one line — (start ms, end ms, text), where a piece that is only a space is the space between
+/// two words — as an enhanced-LRC row: "[start]<t>word <t>word<end>". A word sung to its end before the next one
+/// starts gets an end tag too, so the fill waits in the space instead of creeping through the word.
+fn word_row(pieces: &[(i64, i64, String)]) -> Option<String> {
+    let mut out = String::new();
+    let mut last_end: Option<i64> = None;
+    let mut first = None;
+    let mut space = false;
+    for (t, e, text) in pieces {
+        let text = text.replace(['\r', '\n'], " ");
+        let word = text.trim();
+        if word.is_empty() { space |= !text.is_empty(); continue }
+        space |= text.starts_with(char::is_whitespace);
+        if let Some(le) = last_end {
+            if space {
+                if le < *t { out += &format!("<{}>", stamp(le)) }
+                out.push(' ');
+            }
+        }
+        first.get_or_insert(*t);
+        out += &format!("<{}>{}", stamp(*t), word);
+        space = text.ends_with(char::is_whitespace);
+        last_end = Some((*e).max(*t));
+    }
+    Some(format!("[{}]{}<{}>", stamp(first?), out, stamp(last_end?)))
+}
+
+/// NetEase "yrc": "[line start,length](start,length,0)word(start,length,0)word …" (ms). Its credit lines are JSON
+/// and are left out.
+pub fn yrc_to_lrc(yrc: &str) -> String {
+    static HEAD: Lazy<Regex> = Lazy::new(|| Regex::new(r"^\s*\[(\d+),(\d+)](.*)$").unwrap());
+    static PIECE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\((\d+),(\d+),-?\d+\)").unwrap());
+    yrc.lines().filter_map(|line| {
+        let body = HEAD.captures(line)?.get(3)?.as_str().to_string();
+        let tags: Vec<_> = PIECE.captures_iter(&body).map(|c| {
+            let m = c.get(0).unwrap();
+            (m.start(), m.end(), c[1].parse::<i64>().unwrap_or(0), c[2].parse::<i64>().unwrap_or(0))
+        }).collect();
+        let pieces: Vec<_> = tags.iter().enumerate().map(|(k, &(_, end, t, d))| {
+            let to = tags.get(k + 1).map(|n| n.0).unwrap_or(body.len());
+            (t, t + d, body[end..to].to_string())
+        }).collect();
+        word_row(&pieces)
+    }).collect::<Vec<_>>().join("\n")
+}
+
+fn ttml_time(s: &str) -> Option<i64> {
+    let s = s.trim();
+    if let Some(sec) = s.strip_suffix('s') { return sec.parse::<f64>().ok().map(|v| (v * 1000.0).round() as i64) }
+    let mut v = 0.0;
+    for part in s.split(':') { v = v * 60.0 + part.parse::<f64>().ok().filter(|n| *n >= 0.0)? }
+    Some((v * 1000.0).round() as i64)
+}
+
+fn attr(tag: &str, name: &str) -> Option<String> {
+    static ATTR: Lazy<Regex> = Lazy::new(|| Regex::new(r#"([\w:.\-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap());
+    ATTR.captures_iter(tag).find(|c| &c[1] == name).and_then(|c| Some(c.get(2).or(c.get(3))?.as_str().to_string()))
+}
+
+fn unescape(s: &str) -> String {
+    static ENT: Lazy<Regex> = Lazy::new(|| Regex::new(r"&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);").unwrap());
+    ENT.replace_all(s, |c: &regex::Captures| match &c[1] {
+        "amp" => "&".into(), "lt" => "<".into(), "gt" => ">".into(), "quot" => "\"".into(), "apos" => "'".into(),
+        n if n.starts_with("#x") => u32::from_str_radix(&n[2..], 16).ok().and_then(char::from_u32).map(String::from).unwrap_or_default(),
+        n => n[1..].parse::<u32>().ok().and_then(char::from_u32).map(String::from).unwrap_or_default(),
+    }).into_owned()
+}
+
+/// Better Lyrics answers with TTML, Apple Music's format: a <p begin end> is a line, a <span begin end> inside it
+/// a word or a syllable, and the text between two spans is the space between them. Spans with a role (backing
+/// voices, translations, romanizations) are left out. A line with no timed spans keeps its line timing.
+pub fn ttml_to_lrc(ttml: &str) -> String {
+    static P: Lazy<Regex> = Lazy::new(|| Regex::new(r"(?s)<p\b([^>]*)>(.*?)</p>").unwrap());
+    static TAG: Lazy<Regex> = Lazy::new(|| Regex::new(r"<(/?)([A-Za-z][\w:.\-]*)([^>]*?)(/?)>|([^<]+)").unwrap());
+    struct Span { skip: bool, time: Option<(i64, i64)>, text: String }
+    let mut rows = Vec::new();
+    for p in P.captures_iter(ttml) {
+        let mut stack: Vec<Span> = Vec::new();
+        let mut pieces: Vec<(i64, i64, String)> = Vec::new();
+        let mut plain = String::new();
+        for t in TAG.captures_iter(&p[2]) {
+            if let Some(text) = t.get(5) {
+                if stack.iter().any(|s| s.skip) { continue }
+                let text = unescape(text.as_str());
+                if let Some(s) = stack.iter_mut().rev().find(|s| s.time.is_some()) { s.text += &text }
+                else if text.trim().is_empty() { pieces.push((0, 0, " ".into())) }
+                else { plain += &text }
+                continue;
+            }
+            let name = t[2].to_ascii_lowercase();
+            if name == "br" { pieces.push((0, 0, " ".into())); continue }
+            if name != "span" || &t[4] == "/" { continue }
+            if &t[1] == "/" {
+                if let Some(Span { skip: false, time: Some((b, e)), text }) = stack.pop() { pieces.push((b, e, text)) }
+                continue;
+            }
+            let skip = attr(&t[3], "ttm:role").is_some() || stack.last().is_some_and(|s| s.skip);
+            let time = attr(&t[3], "begin").and_then(|b| ttml_time(&b))
+                .map(|b| (b, attr(&t[3], "end").and_then(|e| ttml_time(&e)).unwrap_or(b).max(b)));
+            stack.push(Span { skip, time, text: String::new() });
+        }
+        if let Some(row) = word_row(&pieces) { rows.push(row) }
+        else if let Some(b) = attr(&p[1], "begin").and_then(|b| ttml_time(&b)) {
+            let words = plain.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !words.is_empty() { rows.push(format!("[{}]{}", stamp(b), words)) }
+        }
+    }
+    rows.join("\n")
 }
 
 fn ms(min: &str, sec: &str, frac: &str) -> i64 {
@@ -189,6 +393,25 @@ mod tests {
         assert!((position(&karaoke::timeline(&l, 2, pace), 2_500) - 6.0).abs() < 0.01);
         assert!((position(&karaoke::timeline(&l, 2, pace), 3_000) - 11.0).abs() < 0.01);
         assert!((position(&karaoke::timeline(&l, 0, pace), 460) - 6.0).abs() < 0.01);
+    }
+    #[test] fn better_lyrics_ttml() {
+        let ttml = r#"<tt><head><metadata><ttm:agent xml:id="v1"/></metadata></head><body><div>
+<p begin="7.926" end="9.318"><span begin="7.926" end="8.342">First</span> <span begin="8.342" end="8.826">things</span> <span begin="9.0" end="9.318">first</span></p>
+<p begin="00:01:02.500" end="00:01:04.000"><span begin="1:02.500" end="1:03.000">Be</span><span begin="1:03.000" end="1:03.400">liev</span><span begin="1:03.400" end="1:04.000">er&apos;s</span><span ttm:role="x-bg" begin="1:03.5" end="1:04"><span begin="1:03.5" end="1:04">(ooh)</span></span></p>
+<p begin="70.0" end="72.0">Just a line</p></div></body></tt>"#;
+        let lrc = ttml_to_lrc(ttml);
+        assert_eq!(lrc, "[00:07.926]<00:07.926>First <00:08.342>things<00:08.826> <00:09.000>first<00:09.318>\n[01:02.500]<01:02.500>Be<01:03.000>liev<01:03.400>er's<01:04.000>\n[01:10.000]Just a line");
+        let l = parse_lrc(&lrc);
+        assert_eq!(l[0].text, "First things first");
+        assert_eq!(l[0].marks, vec![(7926, 0), (8342, 6), (8826, 12), (9000, 13), (9318, 18)]);
+        assert_eq!(l[1].text, "Believer's");
+        assert!(l[2].marks.is_empty());
+    }
+    #[test] fn netease_yrc() {
+        let yrc = "{\"t\":0,\"c\":[{\"tx\":\"作词: \"}]}\n[7850,1560](7850,510,0)First (8360,450,0)things (8810,600,0)first";
+        assert_eq!(yrc_to_lrc(yrc), "[00:07.850]<00:07.850>First <00:08.360>things <00:08.810>first<00:09.410>");
+        assert!(!rushed(yrc));
+        assert!(rushed("[21469,1637](21469,500,0)З(21969,34,0)а(22003,34,0)к(22037,33,0)і(22070,34,0)н"));
     }
     #[test] fn word_timings() {
         let l = parse_lrc("[00:01.00]<00:01.00>Hello <00:01.50>bright <00:03.50>world<00:04.00>\n[00:06.00]x");

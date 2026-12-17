@@ -528,7 +528,7 @@
  "en": "Stopniowo",
  "eo": "Wierszami",
  "ep": "Włączone: wiersz wypełnia się w miarę śpiewania. Wyłączone: cały wiersz podświetla się naraz",
- "eq": "Zostanie wyłączone:\n• teksty zsynchronizowane (LRCLIB)\n• podpowiedzi podczas wyszukiwania\n• historia słuchania i wyszukiwania\n• statystyki\n• zapamiętywanie kolejki między uruchomieniami\n• osobista strona główna i wysyłanie działań na konto (jeśli zalogowano)\n\n",
+ "eq": "Zostanie wyłączone:\n• teksty zsynchronizowane (LRCLIB, Better Lyrics, NetEase)\n• podpowiedzi podczas wyszukiwania\n• historia słuchania i wyszukiwania\n• statystyki\n• zapamiętywanie kolejki między uruchomieniami\n• osobista strona główna i wysyłanie działań na konto (jeśli zalogowano)\n\n",
  "er": "Nie pokazuj więcej",
  "es": "Wyłączone: YouTube dostaje zapytanie dopiero po naciśnięciu Szukaj, a nie każdą wpisaną literę",
  "et": "Wyłącz wszystko, co opcjonalne, jednym dotknięciem",
@@ -1202,5 +1202,9 @@
  "xd": "Komputer nie odpowiada. Sprawdź, czy jest na nim otwarty Privacy Music z włączonymi „Urządzeniami w pobliżu” i czy telefon jest w tej samej sieci Wi‑Fi (nie gościnnej).",
  "xe": "Komputer odrzucił połączenie: „Urządzenia w pobliżu” są na nim wyłączone albo Privacy Music jest zamknięty.",
  "xf": "YouTube prosi o potwierdzenie, że nie jesteś botem. Tak bywa przy VPN: spróbuj innego serwera VPN albo go wyłącz.",
- "xg": "Otwiera stronę z listą utworów i przyciskiem „Otwórz w Privacy Music” (telefon i komputer). Bez Privacy Music utworów można słuchać w YouTube Music."
+ "xg": "Otwiera stronę z listą utworów i przyciskiem „Otwórz w Privacy Music” (telefon i komputer). Bez Privacy Music utworów można słuchać w YouTube Music.",
+ "xh": "Tekst słowo po słowie (Better Lyrics, NetEase)",
+ "xi": "Czas każdego słowa, jak w Apple Music. Włączone: tytuł, wykonawca, album i długość utworu są wysyłane do api.betterlyrics.org i music.163.com",
+ "xj": "Better Lyrics i NetEase (tekst słowo po słowie): otrzymują tytuł, wykonawcę, album i długość utworu, którego tekst otwierasz.",
+ "xk": "Tekst słowo po słowie jest wyłączony, więc nie ma żadnych zapytań do Better Lyrics ani NetEase."
 }

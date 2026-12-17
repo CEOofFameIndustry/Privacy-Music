@@ -54,6 +54,8 @@ object Settings {
     val history = pref("history_enabled", true)
     val searchHistory = pref("search_history_enabled", true)
     val lrclib = pref("lrclib", false)
+    /** Word-by-word lyrics from Better Lyrics and NetEase (title, artist, album and length are sent to them). */
+    val wordLyrics = pref("word_lyrics", false)
     /** Lyrics: true = the line fills progressively as it is sung, false = the whole line lights at once. */
     val lyricsFlow = pref("lyrics_flow", true)
     /** The "turn on synced lyrics" card in the lyrics panel was dismissed for good. */
