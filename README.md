@@ -24,7 +24,7 @@ irm https://raw.githubusercontent.com/CEOofFameIndustry/Privacy-Music/main/insta
 
 No administrator rights needed. If Privacy Music is already installed (or running from a folder you unpacked earlier),
 that copy is updated in place; otherwise it goes to `%LOCALAPPDATA%\Programs\Privacy Music` with a Start menu shortcut.
-Run the same command to update. Manual download: [PrivacyMusic-windows-x64.zip](https://github.com/CEOofFameIndustry/Privacy-Music/releases/latest/download/PrivacyMusic-windows-x64.zip) — unpack it and start `privacy-music.exe`.
+Run the same command to update. The newest Windows version is 3.4.0. Manual download: [PrivacyMusic-windows-x64.zip](https://github.com/CEOofFameIndustry/Privacy-Music/releases/download/v3.4.0/PrivacyMusic-windows-x64.zip) — unpack it and start `privacy-music.exe`.
 
 ### 🍏 macOS 11 or newer (Apple Silicon and Intel)
 
@@ -36,7 +36,7 @@ curl -fsSL https://raw.githubusercontent.com/CEOofFameIndustry/Privacy-Music/mai
 
 It puts **Privacy Music** into Applications (yt-dlp and deno are inside the app) and opens it. Run the same command to update.
 
-Manual download: [PrivacyMusic-macos.dmg](https://github.com/CEOofFameIndustry/Privacy-Music/releases/latest/download/PrivacyMusic-macos.dmg) — drag the app to Applications.
+The newest macOS version is 3.3.1. Manual download: [PrivacyMusic-macos.dmg](https://github.com/CEOofFameIndustry/Privacy-Music/releases/download/v3.3.1/PrivacyMusic-macos.dmg) — drag the app to Applications.
 The app isn't notarized by Apple (that needs a paid developer account), so the first time macOS says it “can't be opened”:
 open **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to Privacy Music
 (on macOS 14 and older you can also right-click the app → **Open**). Only once; the Terminal command above avoids this step.
@@ -62,7 +62,7 @@ Your data stays where it is on every install and update: `~/.local/share/privacy
 open the latest successful run on `main` and download `PrivacyMusic-ios-<number>` under **Artifacts** (a ZIP with the
 IPA inside, kept for 30 days). This build has not been tested on a physical device yet.
 
-The [IPA in the latest release](https://github.com/CEOofFameIndustry/Privacy-Music/releases/latest/download/PrivacyMusic-iOS.ipa) is an older version.
+The [IPA in release 3.3.1](https://github.com/CEOofFameIndustry/Privacy-Music/releases/download/v3.3.1/PrivacyMusic-iOS.ipa) is an older version.
 
 Not in the App Store: install it from a Windows PC or a Mac with the free tool [Sideloadly](https://sideloadly.io) and
 your own Apple ID (a free Apple ID re-signs every 7 days; your data stays).

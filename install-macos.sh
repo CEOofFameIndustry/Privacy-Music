@@ -5,7 +5,9 @@
 # without admin rights. Your library and settings (~/Library/Application Support/privacy-music) are never touched.
 set -euo pipefail
 REPO="CEOofFameIndustry/Privacy-Music"
-BASE="https://github.com/$REPO/releases/latest/download"
+# The newest release with macOS files (later ones are for Android and Linux): change it when a new one is published.
+VERSION="3.3.1"
+BASE="https://github.com/$REPO/releases/download/v$VERSION"
 say() { printf '\033[1;35m==>\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
 [ "$(uname -s)" = "Darwin" ] || die "this installer is for macOS (on Linux use install.sh)."

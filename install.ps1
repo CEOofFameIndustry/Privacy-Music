@@ -6,7 +6,9 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'   # Invoke-WebRequest is many times faster without the progress bar
 $repo = 'CEOofFameIndustry/Privacy-Music'
-$url  = "https://github.com/$repo/releases/latest/download/PrivacyMusic-windows-x64.zip"
+# The newest release with a Windows file (later ones are for Android and Linux): change it when a new one is published.
+$version = '3.4.0'
+$url  = "https://github.com/$repo/releases/download/v$version/PrivacyMusic-windows-x64.zip"
 $dest = Join-Path $env:LOCALAPPDATA 'Programs\Privacy Music'
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Privacy Music.lnk'
 $shell = New-Object -ComObject WScript.Shell
