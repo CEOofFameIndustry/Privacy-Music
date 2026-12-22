@@ -10,8 +10,10 @@ import android.database.sqlite.SQLiteOpenHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import org.json.JSONObject
 
 data class LocalPlaylist(val id: Long, val name: String, val count: Int, val thumbnail: String?, val created: Long, val description: String = "", val source: String? = null, val customCover: Boolean = false)
@@ -27,8 +29,13 @@ data class Download(val song: Song, val path: String, val size: Long, val done: 
 object Library {
     private lateinit var db: SQLiteDatabase
     private val version = MutableStateFlow(0L)
+    /** Changes with history and statistics too. Those are written all the time while music plays, so only the few screens
+     *  that show them follow this one; the lists of songs and playlists are not read again every half a minute. */
+    private val listening = MutableStateFlow(0L)
 
-    private class Helper(context: Context) : SQLiteOpenHelper(context, "library.db", null, 5) {
+    private class Helper(context: Context) : SQLiteOpenHelper(context, "library.db", null, 6) {
+        // Reading does not wait for writing (and the other way round), and a write costs one small append.
+        init { setWriteAheadLoggingEnabled(true) }
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE songs(id TEXT PRIMARY KEY, json TEXT NOT NULL, liked_at INTEGER, disliked INTEGER NOT NULL DEFAULT 0, play_count INTEGER NOT NULL DEFAULT 0, last_played INTEGER, local INTEGER NOT NULL DEFAULT 0)")
             db.execSQL("CREATE TABLE history(id INTEGER PRIMARY KEY AUTOINCREMENT, song_id TEXT NOT NULL, played_at INTEGER NOT NULL)")
@@ -39,9 +46,16 @@ object Library {
             db.execSQL("CREATE TABLE saved(kind TEXT NOT NULL, id TEXT NOT NULL, title TEXT NOT NULL, subtitle TEXT NOT NULL, thumbnail TEXT, playlist_id TEXT, saved_at INTEGER NOT NULL, PRIMARY KEY(kind, id))")
             db.execSQL("CREATE TABLE searches(query TEXT PRIMARY KEY, at INTEGER NOT NULL)")
             db.execSQL("CREATE TABLE downloads(song_id TEXT PRIMARY KEY, path TEXT NOT NULL, size INTEGER NOT NULL, done INTEGER NOT NULL, at INTEGER NOT NULL)")
-            v2(db); v3(db); v4(db); v5(db)
+            v2(db); v3(db); v4(db); v5(db); v6(db)
         }
-        override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { if (old < 2) v2(db); if (old < 3) v3(db); if (old < 4) v4(db); if (old < 5) v5(db) }
+        override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) { if (old < 2) v2(db); if (old < 3) v3(db); if (old < 4) v4(db); if (old < 5) v5(db); if (old < 6) v6(db) }
+        /** Looking songs up in history, statistics and playlists without reading those tables whole. */
+        private fun v6(db: SQLiteDatabase) {
+            db.execSQL("CREATE INDEX IF NOT EXISTS history_song ON history(song_id, played_at)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS plays_song ON plays(song_id, started_at)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS playlist_songs_song ON playlist_songs(song_id)")
+            db.execSQL("CREATE INDEX IF NOT EXISTS songs_liked ON songs(liked_at) WHERE liked_at IS NOT NULL")
+        }
         /** Library sync with the computer: a stable id + change time per playlist, and remembered removals. */
         private fun v5(db: SQLiteDatabase) {
             db.execSQL("ALTER TABLE playlists ADD COLUMN uid TEXT")
@@ -66,11 +80,19 @@ object Library {
         db = Helper(context.applicationContext).writableDatabase
         fillSyncIds()
         // The pre-2.0 build kept a Room database with seeded/demo data; it is not migrated on purpose.
-        context.deleteDatabase("music.db")
-        context.getSharedPreferences("library", Context.MODE_PRIVATE).edit().clear().apply()
+        kotlin.concurrent.thread(name = "cleanup") {
+            context.deleteDatabase("music.db")
+            context.getSharedPreferences("library", Context.MODE_PRIVATE).edit().clear().apply()
+        }
     }
 
-    private fun changed() { version.value++ }
+    private fun changed() { version.update { it + 1 }; listened() }
+    private fun listened() { listening.update { it + 1 } }
+    /** Several changes written at once: one disk write instead of one per song. */
+    private inline fun <T> batch(block: () -> T): T {
+        db.beginTransaction()
+        try { return block().also { db.setTransactionSuccessful() } } finally { db.endTransaction() }
+    }
     /** Playlists without a sync id (older versions, restored backups) get one. */
     private fun fillSyncIds() {
         db.execSQL("UPDATE playlists SET uid=lower(hex(randomblob(16))) WHERE uid IS NULL")
@@ -82,16 +104,26 @@ object Library {
     private fun untomb(kind: String, key: String) = db.execSQL("DELETE FROM tombstones WHERE kind=? AND key=?", arrayOf(kind, key))
     private fun tombAt(kind: String, key: String): Long? = q("SELECT at FROM tombstones WHERE kind=? AND key=?", kind, key).use { if (it.moveToFirst()) it.getLong(0) else null }
     private fun touch(playlistId: Long) = db.execSQL("UPDATE playlists SET modified=? WHERE id=?", arrayOf<Any>(now(), playlistId))
-    fun <T> observe(block: () -> T): Flow<T> = version.map { block() }.flowOn(Dispatchers.IO)
+    /** What [block] reads, again after every change of the library; the screen hears only about real differences. */
+    fun <T> observe(block: () -> T): Flow<T> = version.map { block() }.distinctUntilChanged().flowOn(Dispatchers.IO)
+    /** The same for history and statistics. */
+    fun <T> observeListening(block: () -> T): Flow<T> = listening.map { block() }.distinctUntilChanged().flowOn(Dispatchers.IO)
+    /** A tick after every change of the library itself. */
+    val changes: Flow<Unit> get() = version.map { }
 
     private inline fun <T> Cursor.list(row: Cursor.() -> T): List<T> = use { buildList { while (moveToNext()) add(row()) } }
     private fun q(sql: String, vararg args: Any?): Cursor = db.rawQuery(sql, args.map { it?.toString() }.toTypedArray())
     private fun Cursor.song(i: Int = 0) = Song.fromJson(JSONObject(getString(i)))
 
     // ---------- songs ----------
-    fun upsert(song: Song) {
-        val v = ContentValues().apply { put("id", song.id); put("json", song.toJson().toString()); put("local", if (song.isLocal) 1 else 0) }
-        if (db.update("songs", v, "id=?", arrayOf(song.id)) == 0) db.insert("songs", null, v)
+    /** Writes the song only if it is new or its details changed. True if a known song got other details. */
+    fun upsert(song: Song): Boolean {
+        val json = song.toJson().toString()
+        val old = q("SELECT json FROM songs WHERE id=?", song.id).use { if (it.moveToFirst()) it.getString(0) else null }
+        if (old == json) return false
+        val v = ContentValues().apply { put("id", song.id); put("json", json); put("local", if (song.isLocal) 1 else 0) }
+        if (old == null) db.insert("songs", null, v) else db.update("songs", v, "id=?", arrayOf(song.id))
+        return old != null
     }
 
     fun song(id: String): Song? = q("SELECT json FROM songs WHERE id=?", id).list { song() }.firstOrNull()
@@ -114,29 +146,35 @@ object Library {
     }
 
     fun likedSongs(): List<Song> = q("SELECT json FROM songs WHERE liked_at IS NOT NULL ORDER BY liked_at DESC").list { song() }
+    fun likedSongs(limit: Int): List<Song> = q("SELECT json FROM songs WHERE liked_at IS NOT NULL ORDER BY liked_at DESC LIMIT ?", limit).list { song() }
+    fun likedCount(): Int = count("SELECT COUNT(*) FROM songs WHERE liked_at IS NOT NULL")
+    private fun count(sql: String): Int = q(sql).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
     // ---------- history (only written when the user keeps history on) ----------
     fun recordPlay(song: Song) {
         if (!Settings.history.value || song.id.isEmpty()) return
-        upsert(song)
         val now = System.currentTimeMillis()
-        db.execSQL("UPDATE songs SET play_count=play_count+1, last_played=? WHERE id=?", arrayOf<Any>(now, song.id))
-        db.execSQL("INSERT INTO history(song_id, played_at) VALUES(?,?)", arrayOf<Any>(song.id, now))
-        db.execSQL("DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY played_at DESC LIMIT 2000)")
-        changed()
+        val altered = batch {
+            val altered = upsert(song)
+            db.execSQL("UPDATE songs SET play_count=play_count+1, last_played=? WHERE id=?", arrayOf<Any>(now, song.id))
+            db.execSQL("INSERT INTO history(song_id, played_at) VALUES(?,?)", arrayOf<Any>(song.id, now))
+            // The newest 2000 stay.
+            db.execSQL("DELETE FROM history WHERE played_at < (SELECT played_at FROM history ORDER BY played_at DESC LIMIT 1 OFFSET 1999)")
+            altered
+        }
+        if (altered) changed() else listened()
     }
 
     fun history(): List<HistoryEntry> = q("SELECT s.json, h.played_at FROM history h JOIN songs s ON s.id=h.song_id ORDER BY h.played_at DESC LIMIT 500")
         .list { HistoryEntry(song(0), getLong(1)) }
 
-    fun removeHistory(song: Song, playedAt: Long) { db.execSQL("DELETE FROM history WHERE song_id=? AND played_at=?", arrayOf<Any>(song.id, playedAt)); changed() }
+    fun removeHistory(song: Song, playedAt: Long) { db.execSQL("DELETE FROM history WHERE song_id=? AND played_at=?", arrayOf<Any>(song.id, playedAt)); listened() }
 
     fun mostPlayed(limit: Int = 50): List<Song> = q("SELECT json FROM songs WHERE play_count>0 ORDER BY play_count DESC, last_played DESC LIMIT ?", limit).list { song() }
 
     fun clearHistory() {
-        db.execSQL("DELETE FROM history")
-        db.execSQL("UPDATE songs SET play_count=0, last_played=NULL")
-        changed()
+        batch { db.execSQL("DELETE FROM history"); db.execSQL("UPDATE songs SET play_count=0, last_played=NULL") }
+        listened()
     }
 
     // ---------- searches ----------
@@ -152,22 +190,23 @@ object Library {
     fun clearSearches() { db.execSQL("DELETE FROM searches"); changed() }
 
     // ---------- playlists ----------
-    fun playlists(): List<LocalPlaylist> = q("""
+    fun playlists(): List<LocalPlaylist> = playlists(null)
+    private fun playlists(id: Long?): List<LocalPlaylist> = q("""
         SELECT p.id, p.name, (SELECT COUNT(*) FROM playlist_songs ps WHERE ps.playlist_id=p.id),
           (SELECT s.json FROM playlist_songs ps JOIN songs s ON s.id=ps.song_id WHERE ps.playlist_id=p.id ORDER BY ps.position LIMIT 1), p.created_at,
           p.description, p.source, p.cover
-        FROM playlists p ORDER BY p.created_at DESC""").list {
+        FROM playlists p ${if (id != null) "WHERE p.id=${id}" else ""} ORDER BY p.created_at DESC""").list {
         val cover = getString(7)?.takeIf { java.io.File(it).exists() }?.let { "file://${it}" }
         LocalPlaylist(getLong(0), getString(1), getInt(2), cover ?: getString(3)?.let { Song.fromJson(JSONObject(it)).thumbnail }, getLong(4), getString(5).orEmpty(), getString(6), cover != null)
     }
     fun setPlaylistCover(id: Long, path: String?) { db.execSQL("UPDATE playlists SET cover=? WHERE id=?", arrayOf<Any?>(path, id)); changed() }
     fun coverPath(id: Long): String? = q("SELECT cover FROM playlists WHERE id=?", id).use { if (it.moveToFirst()) it.getString(0) else null }
     fun setPlaylistDescription(id: Long, text: String) { db.execSQL("UPDATE playlists SET description=?, modified=? WHERE id=?", arrayOf<Any>(text.trim(), now(), id)); changed() }
-    fun playlist(id: Long): LocalPlaylist? = playlists().firstOrNull { it.id == id }
+    fun playlist(id: Long): LocalPlaylist? = playlists(id).firstOrNull()
     fun createPlaylist(name: String, songs: List<Song> = emptyList(), source: String? = null): Long {
-        val id = db.insert("playlists", null, ContentValues().apply { put("name", name.trim()); put("created_at", now()); put("source", source)
+        val id = batch { val id = db.insert("playlists", null, ContentValues().apply { put("name", name.trim()); put("created_at", now()); put("source", source)
             put("uid", java.util.UUID.randomUUID().toString().replace("-", "")); put("modified", now()) })
-        songs.forEach { addToPlaylist(id, it, notify = false) }
+        append(id, songs); id }
         changed(); return id
     }
     fun renamePlaylist(id: Long, name: String) { db.execSQL("UPDATE playlists SET name=?, modified=? WHERE id=?", arrayOf<Any>(name.trim(), now(), id)); changed() }
@@ -178,15 +217,13 @@ object Library {
         db.execSQL("DELETE FROM playlists WHERE id=?", arrayOf<Any>(id)); changed()
     }
     fun playlistSongs(id: Long): List<Song> = q("SELECT s.json FROM playlist_songs ps JOIN songs s ON s.id=ps.song_id WHERE ps.playlist_id=? ORDER BY ps.position", id).list { song() }
-    fun addToPlaylist(id: Long, song: Song, notify: Boolean = true) {
-        upsert(song)
+    fun addToPlaylist(id: Long, songs: List<Song>) { batch { append(id, songs); touch(id) }; changed() }
+    private fun append(id: Long, songs: List<Song>) {
         val pos = q("SELECT COALESCE(MAX(position),-1)+1 FROM playlist_songs WHERE playlist_id=?", id).use { it.moveToFirst(); it.getInt(0) }
-        db.execSQL("INSERT INTO playlist_songs(playlist_id, position, song_id) VALUES(?,?,?)", arrayOf<Any>(id, pos, song.id))
-        touch(id)
-        if (notify) changed()
+        songs.forEachIndexed { i, s -> upsert(s); db.execSQL("INSERT INTO playlist_songs(playlist_id, position, song_id) VALUES(?,?,?)", arrayOf<Any>(id, pos + i, s.id)) }
     }
     fun playlistContains(id: Long, songId: String) = q("SELECT 1 FROM playlist_songs WHERE playlist_id=? AND song_id=?", id, songId).use { it.moveToFirst() }
-    fun replacePlaylistSongs(id: Long, songs: List<Song>) { songs.forEach(::upsert); rewrite(id, songs) }
+    fun replacePlaylistSongs(id: Long, songs: List<Song>) { batch { songs.forEach(::upsert) }; rewrite(id, songs) }
     fun removeFromPlaylist(id: Long, index: Int) {
         val songs = playlistSongs(id).toMutableList(); if (index !in songs.indices) return
         songs.removeAt(index); rewrite(id, songs)
@@ -196,13 +233,11 @@ object Library {
         songs.add(to, songs.removeAt(from)); rewrite(id, songs)
     }
     private fun rewrite(id: Long, songs: List<Song>) {
-        db.beginTransaction()
-        try {
+        batch {
             db.execSQL("DELETE FROM playlist_songs WHERE playlist_id=?", arrayOf<Any>(id))
             songs.forEachIndexed { i, s -> db.execSQL("INSERT INTO playlist_songs(playlist_id, position, song_id) VALUES(?,?,?)", arrayOf<Any>(id, i, s.id)) }
             touch(id)
-            db.setTransactionSuccessful()
-        } finally { db.endTransaction() }
+        }
         changed()
     }
 
@@ -245,6 +280,7 @@ object Library {
     fun removeDownload(id: String) { db.execSQL("DELETE FROM downloads WHERE song_id=?", arrayOf(id)); changed() }
     fun downloads(): List<Download> = q("SELECT s.json, d.path, d.size, d.done FROM downloads d JOIN songs s ON s.id=d.song_id ORDER BY d.at DESC")
         .list { Download(song(0), getString(1), getLong(2), getInt(3) == 1) }
+    fun downloadsCount(): Int = count("SELECT COUNT(*) FROM downloads d JOIN songs s ON s.id=d.song_id WHERE d.done=1")
     fun downloadPath(id: String): String? = q("SELECT path FROM downloads WHERE song_id=? AND done=1", id).use { if (it.moveToFirst()) it.getString(0) else null }
 
     // ---------- statistics (only written when the user keeps statistics on) ----------
@@ -254,7 +290,7 @@ object Library {
     }
     fun updatePlay(rowId: Long, listenedMs: Long, skipped: Boolean) {
         db.execSQL("UPDATE plays SET listened_ms=?, skipped=? WHERE id=?", arrayOf<Any>(listenedMs, if (skipped) 1 else 0, rowId))
-        changed()
+        listened()
     }
     fun plays(since: Long): List<PlayRow> = q("SELECT s.json, p.started_at, p.listened_ms, p.skipped FROM plays p JOIN songs s ON s.id=p.song_id WHERE p.started_at>=? AND p.listened_ms>0 ORDER BY p.started_at", since)
         .list { PlayRow(song(0), getLong(1), getLong(2), getInt(3) == 1) }
@@ -266,7 +302,7 @@ object Library {
     }
     fun artistImages(): Map<String, String> = q("SELECT id, url FROM artist_images").list { getString(0) to getString(1) }.toMap()
     fun putArtistImage(id: String, url: String) {
-        db.execSQL("INSERT OR REPLACE INTO artist_images(id, url) VALUES(?,?)", arrayOf(id, url)); changed()
+        db.execSQL("INSERT OR REPLACE INTO artist_images(id, url) VALUES(?,?)", arrayOf(id, url)); listened()
     }
     // ---------- inputs for the on-device personal home page ----------
     /** Distinct songs heard recently (history, or listening sessions if history is off). */
@@ -290,7 +326,7 @@ object Library {
     fun recentlyPlayedIds(since: Long): Set<String> =
         q("SELECT song_id FROM history WHERE played_at>=? UNION SELECT song_id FROM plays WHERE started_at>=?", since, since).list { getString(0) }.toSet()
 
-    fun clearStats() { db.execSQL("DELETE FROM plays"); changed() }
+    fun clearStats() { db.execSQL("DELETE FROM plays"); listened() }
 
     // ---------- pins ("Закріплене" on the home screen, like YouTube Music's speed dial) ----------
     fun pin(item: YTItem, pin: Boolean) {

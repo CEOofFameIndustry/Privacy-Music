@@ -9,6 +9,7 @@ import com.example.privacymusic.data.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -47,6 +48,8 @@ internal object Crossfade {
         this.scope = scope
         scope.launch {
             while (isActive) {
+                // Nothing to blend while paused: wait for the music instead of waking the phone five times a second.
+                if (tail == null && job == null && !Playback.isPlaying.value) Playback.isPlaying.first { it }
                 runCatching { tick() }
                 delay(if (tail != null && job == null) 20 else 200)
             }

@@ -207,8 +207,8 @@ private fun CollectionRow(title: String, subtitle: String, icon: ImageVector, th
 private fun PlaylistsTab(onCreate: () -> Unit, onDownloads: () -> Unit) {
     val app = LocalApp.current
     val playlists by remember { Library.observe { Library.playlists() } }.collectAsState(emptyList())
-    val liked by remember { Library.observe { Library.likedSongs().size } }.collectAsState(0)
-    val downloads by remember { Library.observe { Library.downloads().count { it.done } } }.collectAsState(0)
+    val liked by remember { Library.observe { Library.likedCount() } }.collectAsState(0)
+    val downloads by remember { Library.observe { Library.downloadsCount() } }.collectAsState(0)
     val saved by remember { Library.observe { Library.saved("playlist") } }.collectAsState(emptyList())
     LazyColumn(Modifier.fillMaxSize()) {
         item { CollectionRow(T("Створити плейлист"), T("Зберігається лише на пристрої"), Icons.Rounded.Add, gradient = listOf(Pal.line, Pal.line), onClick = onCreate) }
@@ -292,10 +292,12 @@ private fun SavedTab(kind: String, icon: ImageVector, emptyTitle: String, emptyT
 private fun DownloadsTab() {
     val app = LocalApp.current
     val downloads by remember { Library.observe { Library.downloads() } }.collectAsState(emptyList())
+    // Read by the rows' own progress rings: a downloading song does not redraw the list several times a second.
     val progress by Downloads.progress.collectAsState()
-    val songs = downloads.filter { it.done }.map { it.song }
+    val busy by remember { derivedStateOf { progress.isNotEmpty() } }
+    val songs = remember(downloads) { downloads.filter { it.done }.map { it.song } }
     LazyColumn(Modifier.fillMaxSize()) {
-        if (downloads.isEmpty() && progress.isEmpty()) item {
+        if (downloads.isEmpty() && !busy) item {
             EmptyState(Icons.Rounded.DownloadForOffline, T("Немає завантажень"), T("Завантажені треки зберігаються в приватній пам'яті застосунку й грають без мережі."))
         } else item {
             PlayAllRow(songs, T("Завантажено"))
@@ -312,7 +314,11 @@ private fun DownloadsTab() {
 private fun HistoryTab() {
     val app = LocalApp.current
     val enabled by Settings.history.state.collectAsState()
-    val history by remember { Library.observe { Library.history() } }.collectAsState(emptyList())
+    val history by remember { Library.observeListening { Library.history() } }.collectAsState(emptyList())
+    val groups = remember(history, com.example.privacymusic.i18n.I18n.current()) {
+        val month = java.text.SimpleDateFormat("LLLL yyyy", com.example.privacymusic.i18n.I18n.locale())
+        history.groupBy { dayLabel(it.playedAt, month) }
+    }
     LazyColumn(Modifier.fillMaxSize()) {
         if (!enabled) item {
             Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(containerColor = Pal.card)) {
@@ -323,7 +329,6 @@ private fun HistoryTab() {
             }
         }
         if (history.isEmpty()) item { EmptyState(Icons.Rounded.History, T("Історія порожня"), T("Тут з'являтимуться пісні, які ви слухали. Історія зберігається тільки на цьому пристрої і нікуди не надсилається.")) }
-        val groups = history.groupBy { dayLabel(it.playedAt) }
         groups.forEach { (label, entries) ->
             item(key = "g${label}") { ShelfHeader(label) }
             items(entries, key = { "${it.song.id}@${it.playedAt}" }) { e ->
@@ -333,11 +338,11 @@ private fun HistoryTab() {
     }
 }
 
-private fun dayLabel(t: Long): String = when {
+private fun dayLabel(t: Long, month: java.text.SimpleDateFormat): String = when {
     DateUtils.isToday(t) -> T("Сьогодні")
     DateUtils.isToday(t + DateUtils.DAY_IN_MILLIS) -> T("Учора")
     System.currentTimeMillis() - t < 7 * DateUtils.DAY_IN_MILLIS -> T("Цього тижня")
-    else -> java.text.SimpleDateFormat("LLLL yyyy", com.example.privacymusic.i18n.I18n.locale()).format(java.util.Date(t)).replaceFirstChar { it.uppercase() }
+    else -> month.format(java.util.Date(t)).replaceFirstChar { it.uppercase() }
 }
 
 @Composable

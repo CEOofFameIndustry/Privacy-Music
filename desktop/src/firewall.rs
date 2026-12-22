@@ -20,8 +20,8 @@ pub fn permitted(host: &str) -> bool {
     let s = crate::settings::get();
     if s.offline { return false; }
     let img = |h: &str| {
-        let re = regex::Regex::new(r"^(i\d?\.ytimg\.com|lh\d\.googleusercontent\.com|yt\d\.googleusercontent\.com|yt\d\.ggpht\.com|lh\d\.ggpht\.com)$").unwrap();
-        re.is_match(h)
+        static RE: Lazy<regex::Regex> = Lazy::new(|| regex::Regex::new(r"^(i\d?\.ytimg\.com|lh\d\.googleusercontent\.com|yt\d\.googleusercontent\.com|yt\d\.ggpht\.com|lh\d\.ggpht\.com)$").unwrap());
+        RE.is_match(h)
     };
     match host {
         "music.youtube.com" | "www.youtube.com" | "youtubei.googleapis.com" => true,

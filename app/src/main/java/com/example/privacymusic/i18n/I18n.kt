@@ -21,11 +21,14 @@ object I18n {
     private val supported = languages.map { it.first }.toSet()
     private lateinit var app: Context
     private val tables = ConcurrentHashMap<String, Map<String, String>>()
-    @Volatile private var ids: Map<String, String> = emptyMap()
+    /** Text -> id, read when a language other than Ukrainian first needs it. */
+    private val ids: Map<String, String> by lazy { load("source").entries.associate { (id, uk) -> uk to id } }
 
     fun init(context: Context) {
         app = context.applicationContext
-        ids = load("source").entries.associate { (id, uk) -> uk to id }
+        // The files are read in the background while the app starts; Ukrainian needs none of them.
+        val lang = current()
+        if (lang != "uk") kotlin.concurrent.thread(name = "i18n") { lookup(lang, "") }
     }
 
     private fun load(name: String): Map<String, String> = runCatching {
@@ -42,8 +45,8 @@ object I18n {
 
     fun lookup(lang: String, source: String): String? {
         if (!::app.isInitialized) return null
-        val id = ids[source] ?: return null
-        return tables.getOrPut(lang) { load(lang) }[id]
+        val table = tables.computeIfAbsent(lang) { load(it) }
+        return table[ids[source] ?: return null]
     }
 }
 

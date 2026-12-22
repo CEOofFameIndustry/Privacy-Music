@@ -50,6 +50,12 @@
     document.addEventListener('mouseout', e => { if (!e.relatedTarget) hide(); }, true);
     for (const ev of ['mousedown', 'wheel', 'keydown']) document.addEventListener(ev, hide, {capture: true, passive: true});
 
+    // ---------- a new page opens at its top ----------
+    // All pages share one scrolling area, so the next page used to open as far down as the previous one was left.
+    // Runs right after the page is swapped, before anything is painted.
+    new MutationObserver(ms => { for (const m of ms) if (m.target.dataset.page !== m.oldValue) m.target.scrollTop = 0; })
+        .observe(document, {subtree: true, attributes: true, attributeFilter: ['data-page'], attributeOldValue: true});
+
     // ---------- FLIP: rows glide to their new place ----------
     // A list marked data-flip whose children carry data-key: when the children are reordered (drag and drop,
     // sorting, a song moved in the queue), each row starts where it was and slides to where it is now.
@@ -86,7 +92,42 @@
         const lists = new Set();
         for (const m of muts) if (m.type === 'childList' && m.target.dataset && m.target.dataset.flip !== undefined) lists.add(m.target);
         for (const c of lists) flip(c);
+        watchLists();
     }).observe(document.documentElement, {childList: true, subtree: true});
+
+    // ---------- long lists ----------
+    // A long list ([data-rows] = its length) has only the rows data-from…data-to in the page. When the visible part
+    // comes near the end of those, the app is told which rows to draw next, through a hidden input.
+    const AHEAD = 50, NEAR = 25;
+    function checkRows(l) {
+        const total = +l.dataset.rows, sink = l.querySelector(':scope > .rows-sink');
+        if (!sink || total <= 120 || !l.offsetParent) return;
+        const from = +l.dataset.from, to = +l.dataset.to;
+        const drawn = l.querySelectorAll(':scope > [data-key]');
+        if (drawn.length < 2) return;
+        const a = drawn[0].getBoundingClientRect().top, b = drawn[drawn.length - 1].getBoundingClientRect().top;
+        let h = (b - a) / (drawn.length - 1);
+        if (!(h > 8)) return;
+        // While a row glides to its new place the measure is off: keep the known height unless it clearly changed.
+        if (Math.abs(h - l.dataset.h) < .05) h = +l.dataset.h;
+        const box = l.closest('.full-body, .sp-body, .content').getBoundingClientRect(), top = l.getBoundingClientRect().top;
+        const first = Math.floor((box.top - top) / h), last = Math.ceil((box.bottom - top) / h);
+        const clamp = n => Math.max(0, Math.min(total, n));
+        const short = clamp(first - NEAR) < from || clamp(last + NEAR) > to;
+        if (!short && h === +l.dataset.h) return;
+        const f = clamp(Math.min(first, total - 60) - AHEAD), t = clamp(Math.max(last, 60) + AHEAD);
+        const v = f + ',' + t + ',' + Math.round(h * 1000) / 1000;
+        if (sink.dataset.sent === v && !short) return;
+        sink.dataset.sent = sink.value = v;
+        sink.dispatchEvent(new Event('input', {bubbles: true}));
+    }
+    const sized = new WeakSet();
+    const sizes = new ResizeObserver(es => { for (const e of es) if (e.target.isConnected) checkRows(e.target); });
+    function watchLists() {
+        for (const l of document.querySelectorAll('[data-rows]')) { if (!sized.has(l)) { sized.add(l); sizes.observe(l); } checkRows(l); }
+    }
+    document.addEventListener('scroll', e => { if (e.target.querySelectorAll) for (const l of e.target.querySelectorAll('[data-rows]')) checkRows(l); }, {capture: true, passive: true});
+    window.addEventListener('resize', watchLists);
 
     // ---------- context menu placement ----------
     // A menu opens at the pointer; near the right / bottom edge it moves left / opens upwards, and a menu taller than

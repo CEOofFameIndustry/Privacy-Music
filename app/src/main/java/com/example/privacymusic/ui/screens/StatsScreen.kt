@@ -70,7 +70,7 @@ fun StatsScreen() {
     var range by remember { mutableStateOf(Range.MONTH) }
     // Recomputed when the library changes (every half minute while music plays), but only a real change reaches the
     // screen: identical numbers don't recompose the cards.
-    val stats by remember(range) { Library.observe { compute(range) }.distinctUntilChanged(::sameStats) }.collectAsState(null)
+    val stats by remember(range) { Library.observeListening { compute(range) }.distinctUntilChanged(::sameStats) }.collectAsState(null)
     var confirm by remember { mutableStateOf(false) }
     var story by remember { mutableStateOf(false) }
     // Real artist photos instead of album covers: fetched once per artist, then cached in the local database.

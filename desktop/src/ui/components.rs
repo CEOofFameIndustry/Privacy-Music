@@ -60,9 +60,15 @@ pub fn TopNav() -> Element {
 /// its cover. Its width is dragged at the right edge; it folds to covers only (button, or a narrow window).
 #[component]
 pub fn Sidebar() -> Element {
-    let _ = LIBV.read();
+    // Read again only when the library changes, not on every settings change (dragging the volume is dozens a second).
+    let lib = use_memo(|| { let _ = LIBV.read(); (db::liked_count(), db::downloads_count(), db::playlists(), db::saved("playlist"), db::saved("album"), db::saved("artist")) });
+    let lib = lib.read();
+    let (liked, downloads, playlists, s_playlists, s_albums, s_artists) = &*lib;
     let r = route();
-    let st = SETTINGS.read().clone();
+    #[derive(Clone, PartialEq)]
+    struct View { library_view: String, library_sort: String, library_collapsed: bool, library_width: u32 }
+    let st = use_memo(|| { let s = SETTINGS.read(); View { library_view: s.library_view.clone(), library_sort: s.library_sort.clone(), library_collapsed: s.library_collapsed, library_width: s.library_width } });
+    let st = st.read().clone();
     let mut filter = use_signal(|| "");
     let mut search = use_signal(|| None::<String>);
     let mut menu = use_signal(|| None::<&'static str>);
@@ -71,35 +77,33 @@ pub fn Sidebar() -> Element {
     let view = if st.library_view.is_empty() { "list" } else { st.library_view.as_str() }.to_string();
     let sort = if st.library_sort.is_empty() { "recent" } else { st.library_sort.as_str() }.to_string();
     let collapsed = st.library_collapsed;
-    let liked = db::liked().len();
-    let downloads = db::downloads().len();
     let dl_active = super::dl::DOWNLOADS.read().iter().filter(|e| e.1 != super::dl::DlState::Failed).count();
     // Everything as plain entries first, so search / sort / view work the same for every kind.
     struct Entry { key: String, to: Route, cover: Element, title: String, sub: String, creator: String, menu: Option<Item> }
     let mut entries: Vec<Entry> = Vec::new();
     if f.is_empty() || f == "playlists" {
-        for p in db::playlists() {
+        for p in playlists.iter() {
             let it = Item::Local { id: p.id, title: p.name.clone(), count: p.count, thumbnail: p.thumbnail.clone() };
             entries.push(Entry { key: format!("pl{}", p.id), to: Route::Local(p.id), cover: rsx! { PlaylistCover { pl: p.clone(), class: "yl-cover".to_string() } },
                 title: p.name.clone(), sub: tr!("Плейлист • {0} пісень", p.count), creator: String::new(), menu: Some(it) });
         }
-        for it in db::saved("playlist") {
-            let Item::Playlist { id, title, subtitle, .. } = &it else { continue };
+        for it in s_playlists.iter() {
+            let Item::Playlist { id, title, subtitle, .. } = it else { continue };
             entries.push(Entry { key: format!("sp{id}"), to: Route::Playlist(id.clone()), cover: rsx! { Thumb { url: it.thumbnail().map(String::from), class: "yl-cover".to_string(), round: false, fallback: "queue_music" } },
                 title: title.clone(), sub: if subtitle.is_empty() { tr!("Плейлист") } else { tr!("Плейлист • {0}", subtitle) }, creator: subtitle.clone(), menu: Some(it.clone()) });
         }
     }
     if f.is_empty() || f == "albums" {
-        for it in db::saved("album") {
-            let Item::Album { id, title, artists, .. } = &it else { continue };
+        for it in s_albums.iter() {
+            let Item::Album { id, title, artists, .. } = it else { continue };
             let who = artists.iter().map(|a| a.name.clone()).collect::<Vec<_>>().join(", ");
             entries.push(Entry { key: format!("al{id}"), to: Route::Album(id.clone()), cover: rsx! { Thumb { url: it.thumbnail().map(String::from), class: "yl-cover".to_string(), round: false, fallback: "album" } },
                 title: title.clone(), sub: tr!("Альбом • {0}", who), creator: who, menu: Some(it.clone()) });
         }
     }
     if f.is_empty() || f == "artists" {
-        for it in db::saved("artist") {
-            let Item::Artist { id, name, .. } = &it else { continue };
+        for it in s_artists.iter() {
+            let Item::Artist { id, name, .. } = it else { continue };
             entries.push(Entry { key: format!("ar{id}"), to: Route::Artist(id.clone()), cover: rsx! { Thumb { url: it.thumbnail().map(String::from), class: "yl-cover".to_string(), round: true, fallback: "person" } },
                 title: name.clone(), sub: tr!("Виконавець"), creator: name.clone(), menu: Some(it.clone()) });
         }
@@ -243,9 +247,17 @@ pub fn TopBar(title: String, children: Element) -> Element {
     }
 }
 
+/// The library panel shows a grid of covers (they are big there).
+static GRID_LIBRARY: GlobalMemo<bool> = Signal::global_memo(|| { let s = SETTINGS.read(); s.library_view == "grid" && !s.library_collapsed });
+
 #[component]
 pub fn Thumb(url: Option<String>, class: String, round: bool, #[props(default = "music_note".to_string())] fallback: String) -> Element {
-    let src = img(url.as_deref());
+    // Small places get a small copy (enough for a 2× screen); cards and big covers the full one.
+    let src = match class.as_str() {
+        "t40" | "t44" | "t48" | "t56" => img_small(url.as_deref(), 120),
+        "yl-cover" => img_small(url.as_deref(), if *GRID_LIBRARY.read() { 400 } else { 120 }),
+        _ => img(url.as_deref()),
+    };
     let r = if round { "round" } else { "" };
     rsx! {
         div { class: "thumb {class} {r}",
@@ -285,15 +297,19 @@ static HOVER: GlobalSignal<String> = Signal::global(String::new);
 
 #[component]
 pub fn ItemRow(item: Item, context: Option<RowQueue>, ctx_title: Option<String>, index: Option<usize>, queue_index: Option<usize>, local: Option<(i64, usize)>) -> Element {
-    let cur = PSTATE.read().current().map(|s| s.id.clone());
-    let playing = matches!(&item, Item::Song(s) if Some(&s.id) == cur.as_ref());
+    // Each row redraws only when its own state changes, not with every song or library change.
+    let sid = if let Item::Song(s) = &item { s.id.clone() } else { String::new() };
+    let playing = use_memo(use_reactive!(|sid| !sid.is_empty() && *CURRENT.read() == sid));
+    let playing = *playing.read();
     let (it, it2, it3) = (item.clone(), item.clone(), item.clone());
     let cls = if playing { "row playing" } else { "row" };
     let dur = if let Item::Song(s) = &item { s.duration.map(fmt_dur).unwrap_or_default() } else { String::new() };
     let sub = match &item { Item::Song(s) => s.artist_text() + &s.album.as_ref().map(|a| format!(" — {}", a.name)).unwrap_or_default(), _ => item.subtitle() };
     // Songs get a ♥ that shows on hover (and stays lit when liked), like Spotify / Apple Music.
     let like_song = if let Item::Song(s) = &item { (!s.id.starts_with("file:")).then(|| s.clone()) } else { None };
-    let liked = { let _ = LIBV.read(); like_song.as_ref().map_or(false, |s| db::is_liked(&s.id)) };
+    let like_id = like_song.as_ref().map(|s| s.id.clone());
+    let liked = use_memo(use_reactive!(|like_id| { let _ = LIBV.read(); like_id.is_some_and(|id| db::is_liked(&id)) }));
+    let liked = *liked.read();
     let warm_id = if let Item::Song(s) = &item { s.id.clone() } else { String::new() };
     let warm_id2 = warm_id.clone();
     rsx! {
@@ -787,10 +803,71 @@ pub fn PlaylistCover(pl: crate::db::Playlist, class: String) -> Element {
     if pl.custom_cover || pl.covers.len() < 4 {
         return rsx! { Thumb { url: pl.thumbnail.clone(), class: class, round: false, fallback: "queue_music" } };
     }
+    let px = if class == "yl-cover" && !*GRID_LIBRARY.read() { 120 } else { 226 };
     rsx! {
         div { class: "thumb mosaic {class}",
-            for u in pl.covers.iter().take(4) { img { key: "{u}", src: "{img(Some(&crate::yt::resize(u, 226)))}", loading: "lazy", decoding: "async", draggable: "false" } }
+            for u in pl.covers.iter().take(4) { img { key: "{u}", src: "{img_small(Some(u), px)}", loading: "lazy", decoding: "async", draggable: "false" } }
         }
+    }
+}
+
+// ---------- long lists: only the rows near the screen are in the page ----------
+/// A list of thousands of rows took seconds of layout and hundreds of megabytes. Now a list draws the rows around the
+/// visible part, with an empty space of the right height above and below; assets/ui.js reports what is visible.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Rows { pub from: usize, pub to: usize, /** Height of one row in px. */ pub h: f64 }
+/// Lists up to this long are drawn whole.
+const WHOLE: usize = 120;
+/// Rows drawn before the page has reported what it shows.
+const FIRST: usize = 60;
+/// Last measured row height (normal, compact), so the next list starts with the right one.
+static ROW_H: parking_lot::Mutex<[f64; 2]> = parking_lot::Mutex::new([56.0, 45.0]);
+
+/// The drawn part of a list, starting around row `at`.
+pub fn use_rows(at: usize, compact: bool) -> Signal<Rows> {
+    use_signal(move || { let from = at.saturating_sub(FIRST / 3); Rows { from, to: from + FIRST, h: ROW_H.lock()[compact as usize] } })
+}
+impl Rows {
+    /// What to draw of a list that has `len` rows now (it may have become shorter than when this was reported).
+    pub fn of(self, len: usize) -> Rows {
+        if len <= WHOLE { return Rows { from: 0, to: len, h: self.h } }
+        let to = self.to.clamp(FIRST, len);
+        Rows { from: self.from.min(to - FIRST), to, h: self.h }
+    }
+    fn parse(v: &str) -> Option<Rows> {
+        let mut p = v.split(',');
+        let r = Rows { from: p.next()?.parse().ok()?, to: p.next()?.parse().ok()?, h: p.next()?.parse().ok()? };
+        (r.from < r.to && r.h > 8.0 && r.h < 400.0).then_some(r)
+    }
+}
+/// The empty space before and after the drawn rows; the second one also carries the page's reports.
+#[component]
+pub fn RowsBefore(rows: Rows) -> Element { rsx! { if rows.from > 0 { div { class: "rows-pad", style: "height:{rows.from as f64 * rows.h}px" } } } }
+#[component]
+pub fn RowsAfter(rows: Rows, len: usize, compact: bool, state: Signal<Rows>) -> Element {
+    let mut state = state;
+    rsx! {
+        if rows.to < len { div { class: "rows-pad", style: "height:{(len - rows.to) as f64 * rows.h}px" } }
+        input { class: "rows-sink", r#type: "hidden", oninput: move |e| if let Some(r) = Rows::parse(&e.value()) {
+            ROW_H.lock()[compact as usize] = r.h;
+            if *state.peek() != r { state.set(r) }
+        } }
+    }
+}
+
+/// Songs of a list as shown: sorted and filtered, with where each one is in the original list.
+#[derive(Clone)]
+pub struct Shown { pub order: std::rc::Rc<Vec<usize>>, pub songs: RowQueue, pub keys: std::rc::Rc<Vec<String>> }
+impl PartialEq for Shown { fn eq(&self, o: &Self) -> bool { self.songs == o.songs } }
+impl Shown {
+    pub fn new(all: &[Song], sort: &str, query: &str, newest_first: bool) -> Self {
+        let order = arrange_songs(all, sort, query, newest_first);
+        let songs = RowQueue::new(order.iter().map(|&i| all[i].clone()).collect());
+        Shown { keys: std::rc::Rc::new(stable_keys(&songs)), order: std::rc::Rc::new(order), songs }
+    }
+    /// (key, song, place in the original list) of the rows to draw.
+    pub fn rows(&self, r: Rows) -> impl Iterator<Item = (String, Song, usize)> + '_ {
+        (r.from..r.to.min(self.songs.len())).map(|n| (self.keys[n].clone(), self.songs[n].clone(), self.order[n]))
     }
 }
 
@@ -827,5 +904,31 @@ fn UpdateCard(rel: crate::update::Release) -> Element {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn drawn_rows_stay_inside_the_list() {
+        let r = |from, to| Rows { from, to, h: 56.0 };
+        assert_eq!(r(0, 60).of(20), r(0, 20));
+        assert_eq!(r(900, 1020).of(2000), r(900, 1020));
+        // The list got shorter (a search in it): still a full screen of existing rows.
+        assert_eq!(r(900, 1020).of(200), r(140, 200));
+        assert_eq!(r(900, 1020).of(1000), r(900, 1000));
+        assert_eq!(r(0, 60).of(0), r(0, 0));
+        assert_eq!(Rows::parse("40,160,56"), Some(r(40, 160)));
+        for bad in ["", "1,2", "9,3,56", "0,10,0", "0,10,NaN", "a,b,c"] { assert_eq!(Rows::parse(bad), None, "{bad}") }
+    }
+    #[test]
+    fn shown_keeps_the_original_places() {
+        let s = |id: &str, t: &str| Song { id: id.into(), title: t.into(), artists: vec![], album: None, duration: None, thumbnail: None };
+        let all = [s("1", "Б"), s("2", "А"), s("1", "Б")];
+        let v = Shown::new(&all, "title", "", false);
+        assert_eq!(v.rows(Rows { from: 0, to: 9, h: 56.0 }).map(|(k, s, i)| (k, s.title, i)).collect::<Vec<_>>(),
+            [("2".into(), "А".into(), 1), ("1".into(), "Б".into(), 0), ("1#1".into(), "Б".to_string(), 2)]);
+        assert_eq!(Shown::new(&all, "custom", "а", false).songs.len(), 1);
     }
 }

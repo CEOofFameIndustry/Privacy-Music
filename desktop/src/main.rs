@@ -188,6 +188,8 @@ pub(crate) async fn image(encoded: &str) -> Option<(Vec<u8>, &'static str)> {
         let ct = if b.starts_with(&[0x89, b'P']) { "image/png" } else if b.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" };
         return Some((b, ct));
     }
+    // "s<px>/<address>": the same cover as a small copy.
+    if let Some((px, rest)) = encoded.strip_prefix('s').and_then(|r| r.split_once('/')) { return small_image(px.parse().ok()?, rest).await }
     let url = urlencoding::decode(encoded).ok()?.into_owned();
     // A playlist cover the user picked (local file, never fetched): "local:cover-<id>-<version>".
     if let Some(rest) = url.strip_prefix("local:cover-") {
@@ -208,9 +210,52 @@ pub(crate) async fn image(encoded: &str) -> Option<(Vec<u8>, &'static str)> {
     Some((b, c))
 }
 
+/// A cover `px` wide for a thumbnail. Made here once from the full one if that is already on disk (nothing is asked
+/// from the network), otherwise the image server is asked for that size; both ways it is kept on disk.
+async fn small_image(px: u32, encoded: &str) -> Option<(Vec<u8>, &'static str)> {
+    use sha2::Digest;
+    let px = px.clamp(32, 800);
+    let url = urlencoding::decode(encoded).ok()?.into_owned();
+    let small = yt::resize(&url, px);
+    // An address without a size in it (video frames are small already).
+    if small == url { return Box::pin(image(encoded)).await }
+    let file = |u: &str| settings::cache_dir().join("img").join(format!("{:x}", sha2::Sha256::digest(u.as_bytes())));
+    let out = file(&small);
+    if !out.exists() {
+        if let Ok(full) = tokio::fs::read(file(&url)).await {
+            if let Some(made) = tokio::task::spawn_blocking(move || shrink(&full, px)).await.ok().flatten() {
+                let _ = tokio::fs::write(&out, &made).await;
+                return Some((made, "image/jpeg"));
+            }
+        }
+    }
+    Box::pin(image(&urlencoding::encode(&small))).await
+}
+fn shrink(bytes: &[u8], px: u32) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(bytes).ok()?;
+    if img.width() <= px { return None }
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 88).encode_image(&img.thumbnail(px, px).to_rgb8()).ok()?;
+    Some(out)
+}
+
 /// PM_SIZE=WxH opens the window at that size (tests of narrow windows on a virtual display).
 fn test_size() -> Option<dioxus::desktop::LogicalSize<f64>> {
     let v = std::env::var("PM_SIZE").ok()?;
     let (w, h) = v.split_once('x')?;
     Some(dioxus::desktop::LogicalSize::new(w.parse().ok()?, h.parse().ok()?))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn shrinks_covers() {
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::RgbImage::from_pixel(544, 544, image::Rgb([200, 30, 60])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let small = image::load_from_memory(&super::shrink(png.get_ref(), 120).unwrap()).unwrap().to_rgb8();
+        assert_eq!(small.dimensions(), (120, 120));
+        assert!(small.get_pixel(60, 60)[0] > 180);
+        assert!(super::shrink(png.get_ref(), 544).is_none(), "never made bigger");
+        assert!(super::shrink(b"not a picture", 120).is_none());
+    }
 }

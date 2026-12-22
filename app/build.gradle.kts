@@ -21,8 +21,8 @@ android {
         applicationId = "com.example.privacymusic"
         minSdk = 26
         targetSdk = 37
-        versionCode = 27
-        versionName = "3.4.3"
+        versionCode = 29
+        versionName = "3.4.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -53,7 +53,7 @@ android {
     }
     packaging {
         resources {
-            excludes += setOf("META-INF/*.kotlin_module", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*")
+            excludes += setOf("META-INF/*.kotlin_module", "META-INF/DEPENDENCIES", "META-INF/LICENSE*", "META-INF/NOTICE*", "**/*.proto")
         }
     }
     dependenciesInfo {

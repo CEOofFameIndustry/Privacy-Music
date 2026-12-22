@@ -67,6 +67,7 @@ import com.example.privacymusic.ui.AppController
 import com.example.privacymusic.ui.LocalApp
 import com.example.privacymusic.ui.components.*
 import com.example.privacymusic.ui.theme.Dim
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -75,17 +76,30 @@ import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun rememberProgress(): Pair<Long, Long> {
-    var pos by remember { mutableLongStateOf(0L) }
-    var dur by remember { mutableLongStateOf(0L) }
-    LaunchedEffect(Unit) {
-        while (isActive) {
-            pos = Playback.player.currentPosition
-            dur = Playback.player.duration.takeIf { it > 0 } ?: ((Playback.current.value?.duration ?: 0) * 1000L)
-            delay(400)
+private fun rememberProgress(): SongProgress {
+    val progress = remember { SongProgress() }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    // Only while the app is on the screen: with the phone in a pocket nobody sees the bar.
+    LaunchedEffect(owner) {
+        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (isActive) { progress.update(); delay(400) }
         }
     }
-    return pos to dur
+    return progress
+}
+
+/** Where the song is. Handed around as an object and read only by the bar and the clock themselves: the rest of the
+ *  player is not composed again two and a half times a second. */
+@Stable
+private class SongProgress {
+    var pos by mutableLongStateOf(0L); private set
+    var dur by mutableLongStateOf(0L); private set
+    val part: Float get() = if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
+    init { update() }
+    fun update() {
+        pos = Playback.player.currentPosition
+        dur = Playback.player.duration.takeIf { it > 0 } ?: ((Playback.current.value?.duration ?: 0) * 1000L)
+    }
 }
 
 private fun repeatLabel(mode: Int) = when (mode) { Player.REPEAT_MODE_ALL -> T("Повторювати чергу / плейлист"); Player.REPEAT_MODE_ONE -> T("Повторювати цей трек"); else -> T("Повтор вимкнено") }
@@ -97,7 +111,7 @@ fun MiniPlayer(onOpen: () -> Unit) {
     val song by Playback.current.collectAsState()
     val playing by Playback.isPlaying.collectAsState()
     val buffering by Playback.buffering.collectAsState()
-    val (pos, dur) = rememberProgress()
+    val progress = rememberProgress()
     val s = song ?: return
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
@@ -110,7 +124,7 @@ fun MiniPlayer(onOpen: () -> Unit) {
             swipe.animateTo(0f, tween(220))
         })
         .graphicsLayer { translationX = swipe.value / 3 }) {
-        if (!Pal.minimal) LinearProgressIndicator({ if (dur > 0) pos.toFloat() / dur else 0f }, Modifier.fillMaxWidth().height(2.dp), color = Pal.accent, trackColor = Pal.line, drawStopIndicator = {})
+        if (!Pal.minimal) LinearProgressIndicator({ progress.part }, Modifier.fillMaxWidth().height(2.dp), color = Pal.accent, trackColor = Pal.line, drawStopIndicator = {})
         Row(Modifier.fillMaxWidth().height(60.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Thumb(s.thumbnail, Modifier.size(44.dp), 160)
             Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
@@ -146,8 +160,7 @@ fun PlayerScreen(onClose: () -> Unit) {
     var tab by remember { mutableStateOf<PlayerTab?>(null) }
     var extras by remember { mutableStateOf(false) }
     var eqOpen by remember { mutableStateOf(false) }
-    val (pos, dur) = rememberProgress()
-    var seeking by remember { mutableStateOf<Float?>(null) }
+    val progress = rememberProgress()
 
     fun like(value: Boolean?) {
         app.scope.launch(Dispatchers.IO) {
@@ -160,7 +173,7 @@ fun PlayerScreen(onClose: () -> Unit) {
     }
 
     val dragScope = rememberCoroutineScope()
-    if (Pal.minimal) MinimalPlayer(s, playing, buffering, liked, pos, dur, onClose, like = { like(true) }, openTab = { tab = it }, openExtras = { extras = true })
+    if (Pal.minimal) MinimalPlayer(s, playing, buffering, liked, progress, onClose, like = { like(true) }, openTab = { tab = it }, openExtras = { extras = true })
     else Box(Modifier.fillMaxSize().background(Pal.bg).clickable(enabled = false) {}
         .draggable(rememberDraggableState { app.dragSheet(it) }, Orientation.Vertical, onDragStarted = { app.startSheetDrag() }, onDragStopped = { app.releaseSheet(it) })) {
         AsyncImage(Parser.resize(s.thumbnail, 60), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alpha = 0.55f)
@@ -210,13 +223,7 @@ fun PlayerScreen(onClose: () -> Unit) {
                 item { ActionChip(Icons.Rounded.Bedtime, T("Таймер сну")) { extras = true } }
             }
             Spacer(Modifier.height(6.dp))
-            Slider(value = seeking ?: if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
-                onValueChange = { seeking = it }, onValueChangeFinished = { seeking?.let { Playback.seek((it * dur).toLong()) }; seeking = null },
-                colors = SliderDefaults.colors(thumbColor = Pal.accent, activeTrackColor = Pal.accent, inactiveTrackColor = Color.White.copy(alpha = .25f)))
-            Row(Modifier.fillMaxWidth()) {
-                Text(time(seeking?.let { (it * dur).toLong() } ?: pos), color = Dim, fontSize = 12.sp)
-                Spacer(Modifier.weight(1f)); Text(time(dur), color = Dim, fontSize = 12.sp)
-            }
+            SeekBar(progress)
             Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { Playback.toggleShuffle(); app.toast(if (!shuffle) T("Перемішування увімкнено") else T("Перемішування вимкнено")) }) {
                     Icon(Icons.Rounded.Shuffle, T("Перемішати"), tint = if (shuffle) Pal.accent else Dim)
@@ -257,7 +264,7 @@ fun PlayerScreen(onClose: () -> Unit) {
 /** Minimal player: blurred artwork backdrop, artwork that settles back when paused, slim seek bar, plain controls.
  *  Shuffle / repeat live in the Up next panel; lyrics, timer and queue are the three icons at the bottom. */
 @Composable
-private fun MinimalPlayer(s: Song, playing: Boolean, buffering: Boolean, liked: Boolean, pos: Long, dur: Long, onClose: () -> Unit,
+private fun MinimalPlayer(s: Song, playing: Boolean, buffering: Boolean, liked: Boolean, progress: SongProgress, onClose: () -> Unit,
                           like: () -> Unit, openTab: (PlayerTab) -> Unit, openExtras: () -> Unit) {
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
@@ -293,7 +300,7 @@ private fun MinimalPlayer(s: Song, playing: Boolean, buffering: Boolean, liked: 
                 }
             }
             Spacer(Modifier.height(14.dp))
-            SlimSeekBar(pos, dur)
+            SlimSeekBar(progress)
             Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = Playback::previous, Modifier.size(64.dp)) { Icon(Icons.Rounded.FastRewind, T("Попередня"), Modifier.size(44.dp)) }
                 IconButton(onClick = Playback::toggle, Modifier.size(80.dp)) {
@@ -320,9 +327,25 @@ private fun MinimalPlayer(s: Song, playing: Boolean, buffering: Boolean, liked: 
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SeekBar(progress: SongProgress) {
+    var seeking by remember { mutableStateOf<Float?>(null) }
+    val dur = progress.dur
+    Slider(value = seeking ?: progress.part,
+        onValueChange = { seeking = it }, onValueChangeFinished = { seeking?.let { Playback.seek((it * dur).toLong()) }; seeking = null },
+        colors = SliderDefaults.colors(thumbColor = Pal.accent, activeTrackColor = Pal.accent, inactiveTrackColor = Color.White.copy(alpha = .25f)))
+    Row(Modifier.fillMaxWidth()) {
+        Text(time(seeking?.let { (it * dur).toLong() } ?: progress.pos), color = Dim, fontSize = 12.sp)
+        Spacer(Modifier.weight(1f)); Text(time(dur), color = Dim, fontSize = 12.sp)
+    }
+}
+
 /** Thin rounded seek bar that thickens while you drag it; tap anywhere to jump. */
 @Composable
-private fun SlimSeekBar(pos: Long, dur: Long) {
+private fun SlimSeekBar(progress: SongProgress) {
+    val pos = progress.pos
+    val dur = progress.dur
     var drag by remember { mutableStateOf<Float?>(null) }
     val frac = drag ?: if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
     val h by androidx.compose.animation.core.animateDpAsState(if (drag != null) 11.dp else 6.dp, label = "seek")
@@ -544,7 +567,7 @@ private fun NowPlayingPanel(song: Song, tab: PlayerTab, onTab: (PlayerTab) -> Un
     if (Pal.minimal) {
         // Minimal: same blurred backdrop as the player, a small header, and icon toggles at the bottom instead of tabs.
         val playing by Playback.isPlaying.collectAsState()
-        val (pos, dur) = rememberProgress()
+        val progress = rememberProgress()
         Box(Modifier.fillMaxSize().background(Pal.bg).clickable(enabled = false) {}) {
             AsyncImage(Parser.resize(song.thumbnail, 120), null, Modifier.fillMaxSize().blur(70.dp), contentScale = ContentScale.Crop, alpha = 0.9f)
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .4f), Color.Black.copy(alpha = .65f)))))
@@ -570,7 +593,7 @@ private fun NowPlayingPanel(song: Song, tab: PlayerTab, onTab: (PlayerTab) -> Un
                     }
                 }
                 Column(Modifier.padding(horizontal = 26.dp)) {
-                    SlimSeekBar(pos, dur)
+                    SlimSeekBar(progress)
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
                         IconButton(onClick = Playback::previous, Modifier.size(56.dp)) { Icon(Icons.Rounded.FastRewind, T("Попередня"), Modifier.size(38.dp)) }
                         IconButton(onClick = Playback::toggle, Modifier.size(64.dp)) { Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, T("Відтворити/пауза"), Modifier.size(48.dp)) }
@@ -643,7 +666,9 @@ private fun rememberPosition(): State<Long> = produceState(Playback.player.curre
 @Composable
 private fun LyricsControls() {
     val playing by Playback.isPlaying.collectAsState()
-    val (pos, dur) = rememberProgress()
+    val progress = rememberProgress()
+    val pos = progress.pos
+    val dur = progress.dur
     var seeking by remember { mutableStateOf<Float?>(null) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         Slider(value = seeking ?: if (dur > 0) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f,

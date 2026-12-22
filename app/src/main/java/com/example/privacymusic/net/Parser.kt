@@ -459,7 +459,8 @@ object Parser {
                 (endpoint(r.optJSONObject("navigationEndpoint")) as? SearchEndpoint)?.query?.let(queries::add)
             } ?: item(c, true)?.let(items::add)
         }
-        return queries to items
+        // The search page keys its rows by these texts, and Compose crashes on a repeated key.
+        return queries.distinct() to items.distinctBy { it.key }
     }
 
     fun watch(json: JSONObject): WatchQueue {
@@ -512,9 +513,9 @@ object Parser {
     }
 
     /** Request a bigger image from Google's image servers (same host, just a size suffix). */
+    private val sized = Regex("=w\\d+-h\\d+.*$")
     fun resize(url: String?, size: Int): String? {
         if (url == null) return null
-        val sized = Regex("=w\\d+-h\\d+.*$")
         return when {
             url.contains("googleusercontent.com") || url.contains("ggpht.com") ->
                 if (sized.containsMatchIn(url)) url.replace(sized, "=w${size}-h${size}-l90-rj") else if (!url.contains('=')) "${url}=w${size}-h${size}-l90-rj" else url

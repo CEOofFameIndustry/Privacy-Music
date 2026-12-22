@@ -6,7 +6,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Uri
-import android.os.Bundle
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
 import androidx.media3.common.*
@@ -71,6 +70,8 @@ object Playback {
 
     fun init(context: Context) {
         app = context.applicationContext
+        // Read while the player is being made (both take a moment), so the app opens sooner.
+        val saved = scope.async(Dispatchers.IO) { readQueue() }
         cache = SimpleCache(File(app.cacheDir, "audio"), LeastRecentlyUsedCacheEvictor(Settings.cacheMb.value * 1024L * 1024L), StandaloneDatabaseProvider(app))
         Eq.init()
         // The app's own equalizer sits in the audio chain (works on every phone, heard at once).
@@ -87,7 +88,7 @@ object Playback {
         player.addListener(listener)
         // Save listening progress periodically so statistics survive the process being killed mid-song.
         scope.launch { while (isActive) { delay(30_000); if (player.isPlaying) { tick(); persist(session, final = false) } } }
-        restoreQueue()
+        runBlocking { saved.await() }?.let(::restoreQueue)
         // Each song can have its own equalizer setting.
         scope.launch { current.collect { Eq.forSong(it?.id) } }
         Crossfade.start(scope)
@@ -207,7 +208,6 @@ object Playback {
         songs[song.id] = song
         val meta = MediaMetadata.Builder().setTitle(song.title).setArtist(song.artistText).setAlbumTitle(song.album?.name)
             .setArtworkUri(Parser.resize(song.thumbnail, 544)?.toUri())
-            .setExtras(Bundle().apply { putString("song", song.toJson().toString()) })
             .setIsPlayable(true).setIsBrowsable(false).setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build()
         val uri = if (song.isLocal) song.id.toUri() else "ytm://${song.id}".toUri()
         return MediaItem.Builder().setMediaId(song.id).setUri(uri).setCustomCacheKey(song.id).setMediaMetadata(meta).build()
@@ -215,7 +215,7 @@ object Playback {
 
     internal fun songAt(index: Int): Song? = if (index in 0 until player.mediaItemCount) songOf(player.getMediaItemAt(index)) else null
 
-    private fun songOf(item: MediaItem?): Song? = item?.let { songs[it.mediaId] ?: it.mediaMetadata.extras?.getString("song")?.let { j -> Song.fromJson(JSONObject(j)) } }
+    private fun songOf(item: MediaItem?): Song? = item?.let { songs[it.mediaId] }
 
     // ---------- queue control ----------
     fun playQueue(list: List<Song>, start: Int = 0, from: QueueSource? = null, title: String? = null, shuffled: Boolean = false) {
@@ -512,16 +512,19 @@ object Playback {
             if (!Settings.persistQueue.value) { file.delete(); return@launch }
             val json = JSONObject().put("index", player.currentMediaItemIndex).put("position", player.currentPosition)
                 .put("title", queueTitle.value)
-                .put("songs", JSONArray().apply { queue.value.take(300).forEach { put(it.toJson()) } })
-            withContext(Dispatchers.IO) { runCatching { file.writeText(json.toString()) } }
+            val list = queue.value.take(300)
+            withContext(Dispatchers.IO) { runCatching { file.writeText(json.put("songs", JSONArray().apply { list.forEach { put(it.toJson()) } }).toString()) } }
         }
     }
 
-    private fun restoreQueue() {
-        if (!Settings.persistQueue.value) return
-        val file = File(app.filesDir, "queue.json")
-        val json = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return
-        val list = json.optJSONArray("songs")?.let { a -> (0 until a.length()).map { Song.fromJson(a.getJSONObject(it)) } }.orEmpty()
+    private fun readQueue(): Pair<JSONObject, List<Song>>? = runCatching {
+        if (!Settings.persistQueue.value) return null
+        val json = JSONObject(File(app.filesDir, "queue.json").readText())
+        json to json.getJSONArray("songs").let { a -> (0 until a.length()).map { Song.fromJson(a.getJSONObject(it)) } }
+    }.getOrNull()
+
+    private fun restoreQueue(saved: Pair<JSONObject, List<Song>>) {
+        val (json, list) = saved
         if (list.isEmpty()) return
         queueTitle.value = json.optString("title").takeUnless { it.isEmpty() || it == "null" }
         // Not prepared on purpose: nothing is requested from YouTube until the user presses play.

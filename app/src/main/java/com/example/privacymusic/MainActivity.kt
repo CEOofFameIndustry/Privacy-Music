@@ -24,7 +24,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.BLACK))
+        // Both bars see-through: the bottom menu paints its own colour under the system's buttons. A black navigation bar
+        // showed as a strip of another colour below the menu (Android 14 and older, most visible with a coloured theme).
+        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         handle(intent)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
             getSharedPreferences("ui", MODE_PRIVATE).getBoolean("asked_notifications", false).not()) {

@@ -49,7 +49,7 @@ import com.example.privacymusic.ui.theme.Dim
 fun Thumb(url: String?, modifier: Modifier = Modifier, size: Int = 226, shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(Pal.corner), fallback: ImageVector = Icons.Rounded.MusicNote) {
     Box(modifier.clip(shape).background(Pal.chip), contentAlignment = Alignment.Center) {
         if (url == null) Icon(fallback, null, tint = Dim, modifier = Modifier.fillMaxSize(0.45f))
-        else AsyncImage(model = Parser.resize(url, size), contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+        else AsyncImage(model = remember(url, size) { Parser.resize(url, size) }, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
     }
 }
 
@@ -73,9 +73,11 @@ fun NowPlayingBars(modifier: Modifier = Modifier) {
 /** Standard list row used everywhere (songs, albums, artists, playlists). */
 @Composable
 fun ItemRow(item: YTItem, onClick: () -> Unit, onMenu: (() -> Unit)?, modifier: Modifier = Modifier, index: Int? = null, trailing: @Composable (() -> Unit)? = null) {
-    val current by Playback.current.collectAsState()
-    val downloading by Downloads.progress.collectAsState()
-    val playingThis = item is Song && current?.id == item.id
+    // The row is drawn again only when ITS state changes, not with every song or every step of any download.
+    val current = Playback.current.collectAsState()
+    val downloads = Downloads.progress.collectAsState()
+    val playingThis by remember(item) { derivedStateOf { item is Song && current.value?.id == item.id } }
+    val downloading by remember(item) { derivedStateOf { item is Song && downloads.value.containsKey(item.id) } }
     val minimal = Pal.minimal
     Column(modifier.fillMaxWidth()) {
     Row(
@@ -100,8 +102,8 @@ fun ItemRow(item: YTItem, onClick: () -> Unit, onMenu: (() -> Unit)?, modifier: 
                 color = if (minimal && playingThis) Pal.accent else Color.Unspecified)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if ((item as? Song)?.explicit == true || (item as? AlbumItem)?.explicit == true) ExplicitBadge()
-                if (item is Song && downloading.containsKey(item.id)) Icon(Icons.Rounded.Downloading, null, Modifier.size(14.dp).padding(end = 3.dp), tint = Dim)
-                Text(item.subtitleText(), maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dim, fontSize = 13.sp)
+                if (downloading) Icon(Icons.Rounded.Downloading, null, Modifier.size(14.dp).padding(end = 3.dp), tint = Dim)
+                Text(if (item is LocalPlaylistItem) item.subtitleText() else remember(item) { item.subtitleText() }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dim, fontSize = 13.sp)
             }
         }
         trailing?.invoke()

@@ -1,6 +1,6 @@
 # Build and install from this repository:  cd desktop/packaging && makepkg -si
 pkgname=privacy-music
-pkgver=3.4.3
+pkgver=3.4.5
 pkgrel=1
 pkgdesc="Private YouTube Music client: no account, no tracking, local library (desktop)"
 arch=('x86_64' 'aarch64')
@@ -11,7 +11,7 @@ makedepends=('cargo')
 optdepends=('pipewire-alsa: audio output on PipeWire systems')
 source=()
 # makepkg's C LTO (-flto=auto) turns the bundled SQLite / QuickJS into LTO bitcode that Rust's linker can't read.
-# Rust code still gets thin LTO from Cargo.toml's release profile.
+# Rust code still gets its own LTO from Cargo.toml's release profile.
 options=('!lto' '!debug')
 
 build() {

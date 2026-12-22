@@ -37,4 +37,17 @@ class ParserTest {
     @Test fun lyrics() { val l = Parser.lyrics(load("lyrics")); println(l?.source); assertNotNull(l) }
     @Test fun suggestions() { val (q, i) = Parser.suggestions(load("sugg")); println(q); println(i); assertTrue(q.isNotEmpty()) }
     @Test fun homeContinuation() { val c = Parser.continuation(load("homec2")); println(c.shelves.map { it.title to it.items.size }); assertTrue(c.shelves.isNotEmpty()) }
+
+    /** The search page keys its rows by the text: a repeated suggestion used to crash it. */
+    @Test fun repeatedSuggestionsAreDropped() {
+        fun query(q: String) = """{"searchSuggestionRenderer":{"navigationEndpoint":{"searchEndpoint":{"query":"$q"}}}}"""
+        fun song(id: String) = """{"musicResponsiveListItemRenderer":{"playlistItemData":{"videoId":"$id"},"flexColumns":[
+            {"musicResponsiveListItemFlexColumnRenderer":{"text":{"runs":[{"text":"Numb"}]}}}]}}"""
+        val json = JSONObject("""{"contents":[
+            {"searchSuggestionsSectionRenderer":{"contents":[${query("numb")},${query("numb encore")},${query("numb")}]}},
+            {"searchSuggestionsSectionRenderer":{"contents":[${song("kXYiU_JCYtU")},${song("kXYiU_JCYtU")}]}}]}""")
+        val (queries, items) = Parser.suggestions(json)
+        assertEquals(listOf("numb", "numb encore"), queries)
+        assertEquals(listOf("song:kXYiU_JCYtU"), items.map { it.key })
+    }
 }

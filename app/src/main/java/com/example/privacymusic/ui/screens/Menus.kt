@@ -151,8 +151,8 @@ fun ItemMenu(request: AppController.MenuRequest, onDismiss: () -> Unit) {
     if (dialog != null) return
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Pal.card,
-        modifier = if (Pal.minimal) Modifier.padding(horizontal = 8.dp) else Modifier,
-        shape = if (Pal.minimal) RoundedCornerShape(24.dp) else BottomSheetDefaults.ExpandedShape,
+        // Edge to edge like every other sheet: with side gaps and rounded lower corners the page showed around its bottom.
+        shape = if (Pal.minimal) RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) else BottomSheetDefaults.ExpandedShape,
         dragHandle = if (Pal.minimal) ({ Spacer(Modifier.height(14.dp)) }) else ({ BottomSheetDefaults.DragHandle() })) {
         LazyColumn(Modifier.padding(bottom = 16.dp)) {
             item {
@@ -297,7 +297,7 @@ fun AddToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit) {
             }
             items(playlists, key = { it.id }) { p ->
                 Row(Modifier.fillMaxWidth().clickable {
-                    app.scope.launch(Dispatchers.IO) { songs.forEach { s -> if (songs.size > 1 || !Library.playlistContains(p.id, s.id)) Library.addToPlaylist(p.id, s) } }
+                    app.scope.launch(Dispatchers.IO) { if (songs.size > 1 || songs.none { Library.playlistContains(p.id, it.id) }) Library.addToPlaylist(p.id, songs) }
                     app.toast(T("Збережено в «{0}»", p.name)); onDismiss()
                 }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Thumb(p.thumbnail, Modifier.size(40.dp), 120, fallback = Icons.AutoMirrored.Rounded.QueueMusic)

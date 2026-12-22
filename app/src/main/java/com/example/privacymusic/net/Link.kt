@@ -103,7 +103,7 @@ object Link {
             // Library changes (a like, a playlist edit…) reach the computer within a few seconds.
             launch(Dispatchers.IO) {
                 @OptIn(kotlinx.coroutines.FlowPreview::class)
-                Library.observe { Unit }.debounce(2000).collect {
+                Library.changes.debounce(2000).collect {
                     val fp = Library.syncFingerprint()
                     if (fp != lastFingerprint) { lastFingerprint = fp; if (sessions.isNotEmpty()) syncNow() }
                 }

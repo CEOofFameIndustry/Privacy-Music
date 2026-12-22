@@ -612,6 +612,9 @@ fn output_changed(cur: &Option<Output>, sh: &Shared) -> bool {
     } else { want != *name && output_devices().contains(&want) }
 }
 
+/// Silent for long enough to let the sound card go (short pauses keep it open, so they end without any delay).
+fn long_quiet(quiet: Option<Duration>) -> bool { quiet.is_some_and(|q| q > Duration::from_secs(10)) }
+
 fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
     let ring: Ring = Arc::new(SampleRing::new(RING_SAMPLES));
     let mut output = open_output(&crate::settings::get().audio_device, &ring, &sh);
@@ -645,10 +648,20 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
     let mut end_when_drained = false;
     // Where the next song's own clock starts when it becomes the one heard (ms of skipped leading silence).
     let mut next_start_ms: u64 = 0;
+    // Paused (or nothing to play) for a while: the sound card is let go, so an idle player costs no processor time and
+    // the card can sleep. It opens again before the next sound; what was decoded ahead stays in the ring.
+    let mut quiet_since: Option<std::time::Instant> = None;
+    let mut asleep = false;
     loop {
         crate::diag::audio_beat();
+        let quiet = sh.paused.load(Relaxed) || (track.is_none() && ring.is_empty() && opening.is_none() && awaiting.is_none());
+        if !quiet { quiet_since = None } else if quiet_since.is_none() { quiet_since = Some(std::time::Instant::now()) }
+        // With an output picked in the player it stays open: a reopened stream starts on the system default for a moment.
+        if !asleep && output.is_some() && long_quiet(quiet_since.map(|t| t.elapsed())) && crate::settings::get().linux_sink.is_empty() { output = None; asleep = true }
+        let woke = asleep && !quiet;
+        if woke { asleep = false }
         // Once a second (or at once after an error / a new choice): follow the output device.
-        if sh.dead.load(Relaxed) || checked.elapsed() > Duration::from_millis(1500) {
+        if !asleep && (woke || sh.dead.load(Relaxed) || checked.elapsed() > Duration::from_millis(1500)) {
             checked = std::time::Instant::now();
             if output_changed(&output, &sh) {
                 drop(output.take());
@@ -681,7 +694,7 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
             }
         }
         let busy = track.is_some() && !finished && ring.len() < high;
-        let cmd = if busy { rx.try_recv().ok() } else { rx.recv_timeout(Duration::from_millis(30)).ok() };
+        let cmd = if busy { rx.try_recv().ok() } else { rx.recv_timeout(Duration::from_millis(if asleep { 500 } else { 30 })).ok() };
         if let Some(cmd) = cmd {
             match cmd {
                 Cmd::Load(src, start_ms) => {

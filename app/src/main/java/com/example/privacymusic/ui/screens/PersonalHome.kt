@@ -48,7 +48,7 @@ class PersonalHomeModel : ViewModel() {
         val top = withContext(Dispatchers.IO) { Library.topSongs(now - 60 * day, 30) }
         val forgotten = withContext(Dispatchers.IO) { Library.forgottenLikes(12) }
         val recentIds = withContext(Dispatchers.IO) { Library.recentlyPlayedIds(now - 2 * day) }
-        val liked = withContext(Dispatchers.IO) { Library.likedSongs().take(40) }
+        val liked = withContext(Dispatchers.IO) { Library.likedSongs(40) }
         val favourites = (top + liked + recent).filterNot { it.isLocal }.distinctBy { it.id }
         empty = favourites.isEmpty() && recent.isEmpty()
 

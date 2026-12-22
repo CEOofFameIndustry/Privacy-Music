@@ -421,7 +421,8 @@ fn FullPlayer(mut tab: Signal<Tab>) -> Element {
     let liked = db::is_liked(&song.id);
     let downloaded = db::download_path(&song.id).is_some();
     let preview = img(song.thumbnail.as_deref());
-    let detail = crate::yt::hq(song.thumbnail.as_deref())
+    // The sharp 1200-px copy is fetched only once the page is open: most songs play without anyone looking at it.
+    let detail = if *FULL.read() { crate::yt::hq(song.thumbnail.as_deref()) } else { None }
         .filter(|url| Some(url) != song.thumbnail.as_ref()).map(|u| img(Some(&u)));
     // Which HQ cover has finished decoding (so a new song never flashes the previous one's sharp copy).
     let mut hq_ready = use_signal(String::new);
@@ -492,12 +493,17 @@ fn QueueView() -> Element {
     let autoplay = SETTINGS.read().autoplay;
     let mut drag = use_signal(|| None::<(usize, usize)>);
     let queue = &st.queue;
-    const PAGE_SIZE: usize = 16;
-    // Enough rows to include the playing song and what follows it; more load while scrolling.
-    let mut limit = use_signal(|| PSTATE.peek().index + PAGE_SIZE);
-    let shown = (*limit.read()).max(st.index + 8);
+    let mut state = use_rows(PSTATE.peek().index, false);
+    // The playing song is always among the drawn rows, so the list can be scrolled to it.
+    let mut rows = state.read().of(queue.len());
     // Opening the queue (or a new song) puts the playing song at the top, with what comes next below it.
     let cur_index = st.index;
+    let moved = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(cur_index)));
+    if moved.replace(cur_index) != cur_index && !(rows.from..rows.to).contains(&cur_index) {
+        let r = Rows { from: cur_index.saturating_sub(20), to: cur_index + 40, h: rows.h };
+        state.set(r);
+        rows = r.of(queue.len());
+    }
     let opened = *FULL.read();
     use_effect(use_reactive!(|cur_index, opened| { let _ = (cur_index, opened); document::eval("window.pmShowCurrent && window.pmShowCurrent()"); }));
     let keys = stable_keys(queue);
@@ -517,10 +523,11 @@ fn QueueView() -> Element {
             button { class: if st.repeat > 0 { "sq on" } else { "sq" }, title: tr!("Повтор"), onclick: move |_| playback::cycle_repeat(), Icon { name: if st.repeat == 2 { "repeat_one" } else { "repeat" } } }
             button { class: if autoplay { "sq on" } else { "sq" }, title: tr!("Автовідтворення"), onclick: move |_| set(|s| s.autoplay = !s.autoplay), Icon { name: "all_inclusive" } }
         }
-        div { "data-flip": "",
+        div { "data-flip": "", "data-rows": "{queue.len()}", "data-from": "{rows.from}", "data-to": "{rows.to}", "data-h": "{rows.h}",
             onmouseup: move |_| if let Some((f, t)) = reorder_end(drag) { playback::move_item(f, t) },
             onmouseleave: move |_| if let Some((f, t)) = reorder_end(drag) { playback::move_item(f, t) },
-        for (i, s) in queue.iter().take(shown).enumerate() {
+        RowsBefore { rows }
+        for (i, s) in queue.iter().enumerate().take(rows.to).skip(rows.from) {
             div { key: "{keys[i]}", "data-key": "{keys[i]}", class: reorder_class(*drag.read(), i, if i == st.index { "drag-wrap current" } else { "drag-wrap" }),
                 onmouseenter: move |_| { let d = *drag.peek(); if let Some((f, _)) = d { drag.set(Some((f, i))) } },
                 span { class: "handle", onmousedown: move |e| { e.prevent_default(); drag.set(Some((i, i))) }, Icon { name: "drag_indicator", size: 18 } }
@@ -528,14 +535,10 @@ fn QueueView() -> Element {
             }
         }
         }
-        if shown < queue.len() {
-            div { key: "more-{shown}", style: "height:1px", onvisible: move |e| {
-                if e.is_intersecting().unwrap_or(false) { limit.set(shown + PAGE_SIZE) }
-            } }
-        }
+        RowsAfter { rows, len: queue.len(), compact: false, state }
         div { class: "pills",
             button { class: "btn", onclick: move |_| playback::clear_upcoming(), {tr!("Очистити наступні")} }
-            button { class: "btn", onclick: move |_| *ADD_TO.write() = Some(PSTATE.read().queue.clone()), {tr!("Зберегти чергу як плейлист")} }
+            button { class: "btn", onclick: move |_| *ADD_TO.write() = Some(PSTATE.read().queue.to_vec()), {tr!("Зберегти чергу як плейлист")} }
         }
     }
 }

@@ -1,0 +1,4 @@
+# The app's own code, compiled to machine code when the app is installed or the phone is idle (libraries bring their own
+# lists): the first launch and the first scroll do not run interpreted.
+HSPLcom/example/privacymusic/**->**(**)**
+Lcom/example/privacymusic/**;

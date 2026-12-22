@@ -11,11 +11,18 @@ const MAX_BYTES: u64 = 256 << 10;
 fn now_ms() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64) }
 fn file() -> std::path::PathBuf { crate::settings::data_dir().join("diagnostics.log") }
 
+/// The lines after the middle. The middle byte may fall inside a letter (song titles in Cyrillic), so it moves on to
+/// the next whole one: slicing there panicked, and this also runs inside the panic handler.
+fn newer_half(t: &str) -> &str {
+    let mid = (t.len() / 2..=t.len()).find(|&i| t.is_char_boundary(i)).unwrap_or(t.len());
+    t[mid..].split_once('\n').map_or("", |x| x.1)
+}
+
 /// Appends one line (the file is kept under 256 KB: the older half is dropped).
 pub fn log(msg: &str) {
     let path = file();
     if std::fs::metadata(&path).map_or(0, |m| m.len()) > MAX_BYTES {
-        if let Ok(t) = std::fs::read_to_string(&path) { let _ = std::fs::write(&path, &t[t.len() / 2..].split_once('\n').map_or("", |x| x.1)); }
+        if let Ok(t) = std::fs::read_to_string(&path) { let _ = std::fs::write(&path, newer_half(&t)); }
     }
     let line = format!("{} {msg}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) { let _ = f.write_all(line.as_bytes()); }
@@ -56,4 +63,13 @@ pub fn init() {
             }
         }
     }).ok();
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn halves_cyrillic_logs() {
+        assert_eq!(super::newer_half("aї\nb\n"), "b\n");
+        for n in 1..9 { let t = format!("{}\nкінець", "ї".repeat(n)); super::newer_half(&t); super::newer_half(&format!("x{t}")); }
+    }
 }

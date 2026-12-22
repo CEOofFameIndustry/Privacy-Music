@@ -102,6 +102,14 @@ fn music_item(m: &MusicItem) -> Option<Item> {
     })
 }
 
+/// Keeps the first of every group with the same key. Lists are drawn keyed, and Dioxus panics ("invalid key") when a
+/// keyed list with a repeated key changes, so nothing from YouTube may reach the UI with repeats.
+fn unique<T, K: std::hash::Hash + Eq>(items: impl IntoIterator<Item = T>, key: impl Fn(&T) -> K) -> Vec<T> {
+    let mut seen = std::collections::HashSet::new();
+    items.into_iter().filter(|x| seen.insert(key(x))).collect()
+}
+fn unique_items(items: impl IntoIterator<Item = Item>) -> Vec<Item> { unique(items, Item::key) }
+
 pub fn compact(n: u64) -> String {
     match n { n if n >= 1_000_000 => format!("{:.1}M", n as f64 / 1e6), n if n >= 1_000 => format!("{:.0}K", n as f64 / 1e3), n => n.to_string() }
 }
@@ -120,10 +128,10 @@ async fn search_all_raw(q: &str) -> Result<Vec<Shelf>> {
     let r = rp();
     let (t, ar, al, pl) = tokio::join!(r.music_search_tracks(q), r.music_search_artists(q), r.music_search_albums(q), r.music_search_playlists(q, false));
     let mut out = Vec::new();
-    if let Ok(t) = t { if !t.items.items.is_empty() { out.push(Shelf { id: Some("songs".into()), title: tr!("Пісні"), items: t.items.items.iter().map(|x| Item::Song(song(x))).collect(), list: true }) } }
-    if let Ok(a) = ar { if !a.items.items.is_empty() { out.push(Shelf { id: Some("artists".into()), title: tr!("Виконавці"), items: a.items.items.iter().map(artist).collect(), list: false }) } }
-    if let Ok(a) = al { if !a.items.items.is_empty() { out.push(Shelf { id: Some("albums".into()), title: tr!("Альбоми"), items: a.items.items.iter().map(album).collect(), list: false }) } }
-    if let Ok(p) = pl { if !p.items.items.is_empty() { out.push(Shelf { id: Some("playlists".into()), title: tr!("Плейлисти"), items: p.items.items.iter().map(playlist).collect(), list: false }) } }
+    if let Ok(t) = t { if !t.items.items.is_empty() { out.push(Shelf { id: Some("songs".into()), title: tr!("Пісні"), items: unique_items(t.items.items.iter().map(|x| Item::Song(song(x)))), list: true }) } }
+    if let Ok(a) = ar { if !a.items.items.is_empty() { out.push(Shelf { id: Some("artists".into()), title: tr!("Виконавці"), items: unique_items(a.items.items.iter().map(artist)), list: false }) } }
+    if let Ok(a) = al { if !a.items.items.is_empty() { out.push(Shelf { id: Some("albums".into()), title: tr!("Альбоми"), items: unique_items(a.items.items.iter().map(album)), list: false }) } }
+    if let Ok(p) = pl { if !p.items.items.is_empty() { out.push(Shelf { id: Some("playlists".into()), title: tr!("Плейлисти"), items: unique_items(p.items.items.iter().map(playlist)), list: false }) } }
     if out.is_empty() { return Err(anyhow!(tr!("Нічого не знайдено"))) }
     Ok(out)
 }
@@ -132,14 +140,14 @@ pub async fn search_songs(q: &str) -> Result<Vec<Song>> { let q = q.to_string();
 async fn search_songs_raw(q: &str) -> Result<Vec<Song>> {
     offline()?;
     let r = rp().music_search_tracks(q).await?;
-    Ok(r.items.items.iter().map(song).collect())
+    Ok(unique(r.items.items.iter().map(song), |s| s.id.clone()))
 }
 
 pub async fn suggestions(q: &str) -> Result<(Vec<String>, Vec<Item>)> { let q = q.to_string(); guarded(async move { suggestions_raw(&q).await }).await }
 async fn suggestions_raw(q: &str) -> Result<(Vec<String>, Vec<Item>)> {
     offline()?;
     let s = rp().music_search_suggestion(q).await?;
-    Ok((s.terms, s.items.iter().filter_map(music_item).collect()))
+    Ok((unique(s.terms, String::clone), unique_items(s.items.iter().filter_map(music_item))))
 }
 
 /// "Explore": new releases, charts, moods & genres.
@@ -152,7 +160,7 @@ async fn explore_raw() -> Result<Vec<Shelf>> {
         shelves.push(Shelf { id: Some("new".into()), title: tr!("Нові альбоми й сингли"), items: albums.iter().map(album).collect(), list: false });
     }
     if let Ok(c) = q.music_charts(None).await {
-        if !c.top_tracks.is_empty() { shelves.push(Shelf { id: Some("top_tracks".into()), title: tr!("Топ треків"), items: c.top_tracks.iter().take(20).map(|t| Item::Song(song(t))).collect(), list: true }) }
+        if !c.top_tracks.is_empty() { shelves.push(Shelf { id: Some("top_tracks".into()), title: tr!("Топ треків"), items: unique_items(c.top_tracks.iter().take(20).map(|t| Item::Song(song(t)))), list: true }) }
         if !c.artists.is_empty() { shelves.push(Shelf { id: Some("top_artists".into()), title: tr!("Топ виконавців"), items: c.artists.iter().map(artist).collect(), list: false }) }
         if !c.playlists.is_empty() { shelves.push(Shelf { id: Some("charts".into()), title: tr!("Чарти"), items: c.playlists.iter().map(playlist).collect(), list: false }) }
     }
@@ -276,7 +284,7 @@ pub fn parse_link(text: &str) -> Option<(char, String)> {
 pub async fn genres() -> Result<Vec<(String, String, u32)>> {  guarded(async move { genres_raw().await }).await }
 async fn genres_raw() -> Result<Vec<(String, String, u32)>> {
     offline()?;
-    Ok(rp().music_genres().await?.into_iter().map(|g| (g.id, g.name, g.color)).collect())
+    Ok(unique(rp().music_genres().await?.into_iter().map(|g| (g.id, g.name, g.color)), |g| g.0.clone()))
 }
 /// A genre's page: its sections of playlists.
 pub async fn genre(id: &str) -> Result<Vec<Shelf>> { let id = id.to_string(); guarded(async move { genre_raw(&id).await }).await }
@@ -329,4 +337,16 @@ pub async fn artist_image(id: &str) -> Result<Option<String>> { let id = id.to_s
 async fn artist_image_raw(id: &str) -> Result<Option<String>> {
     offline()?;
     Ok(thumb(&rp().music_artist(id, false).await?.header_image, 544))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn repeated_results_are_dropped() {
+        assert_eq!(unique(["numb", "numb encore", "numb"].map(String::from), String::clone), ["numb", "numb encore"]);
+        let s = |id: &str, title: &str| Item::Song(Song { id: id.into(), title: title.into(), artists: vec![], album: None, duration: None, thumbnail: None });
+        let out = unique_items([s("a", "first"), s("b", "x"), s("a", "again")]);
+        assert_eq!(out.iter().map(|i| i.title()).collect::<Vec<_>>(), ["first", "x"]);
+    }
 }

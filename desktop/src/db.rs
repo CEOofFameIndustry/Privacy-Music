@@ -8,7 +8,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 static DB: Lazy<Mutex<Connection>> = Lazy::new(|| {
     let c = Connection::open(crate::settings::data_dir().join("library.db")).expect("open library.db");
     c.execute_batch(
+        // NORMAL: with WAL the file stays intact after a power cut, and a write no longer waits for the disk on the UI thread.
         "PRAGMA journal_mode=WAL;
+         PRAGMA synchronous=NORMAL;
          CREATE TABLE IF NOT EXISTS songs(id TEXT PRIMARY KEY, json TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS history(song_id TEXT NOT NULL, at INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS likes(song_id TEXT PRIMARY KEY, at INTEGER NOT NULL);
@@ -21,8 +23,12 @@ static DB: Lazy<Mutex<Connection>> = Lazy::new(|| {
          CREATE TABLE IF NOT EXISTS pins(key TEXT PRIMARY KEY, json TEXT NOT NULL, at INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS downloads(song_id TEXT PRIMARY KEY, path TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS list_order(list TEXT NOT NULL, song_id TEXT NOT NULL, pos INTEGER NOT NULL, PRIMARY KEY(list, song_id));
-         CREATE TABLE IF NOT EXISTS tombstones(kind TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(kind,key));",
+         CREATE TABLE IF NOT EXISTS tombstones(kind TEXT NOT NULL, key TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY(kind,key));
+         CREATE INDEX IF NOT EXISTS playlist_songs_order ON playlist_songs(playlist_id,pos);
+         CREATE INDEX IF NOT EXISTS history_song ON history(song_id,at);
+         CREATE INDEX IF NOT EXISTS plays_song ON plays(song_id,started);",
     ).expect("schema");
+    c.set_prepared_statement_cache_capacity(64);
     // Library sync with the phone: a stable id and a change time per playlist (ignored if the columns exist).
     let _ = c.execute("ALTER TABLE playlists ADD COLUMN uid TEXT", []);
     let _ = c.execute("ALTER TABLE playlists ADD COLUMN modified INTEGER NOT NULL DEFAULT 0", []);
@@ -37,19 +43,32 @@ static DB: Lazy<Mutex<Connection>> = Lazy::new(|| {
 pub static VERSION: Lazy<tokio::sync::watch::Sender<u64>> = Lazy::new(|| tokio::sync::watch::channel(0).0);
 fn changed() { VERSION.send_modify(|v| *v += 1) }
 pub fn bump() { changed() }
+/// The same for listening history alone: it changes with every song played, and only a few pages show it.
+pub static HISTORY_VERSION: Lazy<tokio::sync::watch::Sender<u64>> = Lazy::new(|| tokio::sync::watch::channel(0).0);
+fn history_changed() { HISTORY_VERSION.send_modify(|v| *v += 1) }
+/// Runs several writes as one: hundreds of songs are saved at once instead of one disk write each.
+fn batch(db: &Connection, f: impl FnOnce(&Connection)) {
+    match db.unchecked_transaction() { Ok(tx) => { f(&tx); let _ = tx.commit(); } Err(_) => f(db) }
+}
 /// Direct access for bulk operations (e.g. restoring a phone backup in one transaction).
 pub fn with<T>(f: impl FnOnce(&Connection) -> T) -> T { f(&DB.lock()) }
 
 pub fn now_ms() -> i64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0) }
 
-pub fn put_song(s: &Song) {
+fn exec(db: &Connection, sql: &str, p: impl rusqlite::Params) { if let Ok(mut st) = db.prepare_cached(sql) { let _ = st.execute(p); } }
+/// Returns whether a song already in the library got different details.
+fn put(db: &Connection, s: &Song) -> bool {
     let json = serde_json::to_string(s).unwrap_or_default();
-    let _ = DB.lock().execute("INSERT OR REPLACE INTO songs(id,json) VALUES(?,?)", params![s.id, json]);
+    let old: Option<String> = db.prepare_cached("SELECT json FROM songs WHERE id=?").ok().and_then(|mut st| st.query_row(params![s.id], |r| r.get(0)).optional().ok().flatten());
+    if old.as_ref() == Some(&json) { return false }
+    exec(db, "INSERT OR REPLACE INTO songs(id,json) VALUES(?,?)", params![s.id, json]);
+    old.is_some()
 }
+pub fn put_song(s: &Song) { put(&DB.lock(), s); }
 
 fn songs_q(sql: &str, p: impl rusqlite::Params) -> Vec<Song> {
     let db = DB.lock();
-    let Ok(mut st) = db.prepare(sql) else { return vec![] };
+    let Ok(mut st) = db.prepare_cached(sql) else { return vec![] };
     let rows = st.query_map(p, |r| r.get::<_, String>(0));
     rows.map(|it| it.filter_map(|r| r.ok()).filter_map(|j| serde_json::from_str(&j).ok()).collect()).unwrap_or_default()
 }
@@ -59,15 +78,18 @@ pub fn song(id: &str) -> Option<Song> { songs_q("SELECT json FROM songs WHERE id
 // ---------- history ----------
 pub fn add_history(s: &Song) {
     if !crate::settings::get().history { return }
-    put_song(s);
-    let _ = DB.lock().execute("INSERT INTO history(song_id,at) VALUES(?,?)", params![s.id, now_ms()]);
-    changed();
+    let db = DB.lock();
+    let mut altered = false;
+    batch(&db, |db| { altered = put(db, s); exec(db, "INSERT INTO history(song_id,at) VALUES(?,?)", params![s.id, now_ms()]) });
+    drop(db);
+    if altered { changed() }
+    history_changed();
 }
 pub fn history(limit: i64) -> Vec<Song> {
     songs_q("SELECT s.json FROM (SELECT song_id, MAX(at) m FROM history GROUP BY song_id) h JOIN songs s ON s.id=h.song_id ORDER BY h.m DESC LIMIT ?", params![limit])
 }
-pub fn remove_history(id: &str) { let _ = DB.lock().execute("DELETE FROM history WHERE song_id=?", params![id]); changed() }
-pub fn clear_history() { let _ = DB.lock().execute("DELETE FROM history", []); changed() }
+pub fn remove_history(id: &str) { let _ = DB.lock().execute("DELETE FROM history WHERE song_id=?", params![id]); history_changed() }
+pub fn clear_history() { let _ = DB.lock().execute("DELETE FROM history", []); history_changed() }
 /// Most played songs (by number of history entries) — used for the personal home page.
 pub fn top_songs(limit: i64) -> Vec<Song> {
     songs_q("SELECT s.json FROM (SELECT song_id, COUNT(*) c FROM history GROUP BY song_id) h JOIN songs s ON s.id=h.song_id ORDER BY h.c DESC LIMIT ?", params![limit])
@@ -81,7 +103,9 @@ pub fn set_liked(s: &Song, liked: bool) {
     else { let _ = db.execute("DELETE FROM likes WHERE song_id=?", params![s.id]); tomb(&db, "like", &s.id, now_ms()) }
     drop(db); changed();
 }
-pub fn is_liked(id: &str) -> bool { DB.lock().query_row("SELECT 1 FROM likes WHERE song_id=?", params![id], |_| Ok(())).optional().ok().flatten().is_some() }
+pub fn is_liked(id: &str) -> bool { DB.lock().prepare_cached("SELECT 1 FROM likes WHERE song_id=?").and_then(|mut st| st.exists(params![id])).unwrap_or(false) }
+pub fn liked_count() -> i64 { DB.lock().query_row("SELECT COUNT(*) FROM likes l JOIN songs s ON s.id=l.song_id", [], |r| r.get(0)).unwrap_or(0) }
+pub fn downloads_count() -> i64 { DB.lock().query_row("SELECT COUNT(*) FROM downloads d JOIN songs s ON s.id=d.song_id", [], |r| r.get(0)).unwrap_or(0) }
 pub fn liked() -> Vec<Song> { songs_q("SELECT s.json FROM likes l JOIN songs s ON s.id=l.song_id ORDER BY l.at DESC", []) }
 pub fn set_disliked(s: &Song, on: bool) {
     let db = DB.lock();
@@ -153,19 +177,22 @@ pub fn delete_playlist(id: i64) {
 }
 pub fn playlist_songs(id: i64) -> Vec<Song> { songs_q("SELECT s.json FROM playlist_songs ps JOIN songs s ON s.id=ps.song_id WHERE ps.playlist_id=? ORDER BY ps.pos", params![id]) }
 pub fn add_to_playlist(id: i64, songs: &[Song]) {
-    for s in songs { put_song(s) }
     let db = DB.lock();
     let start: i64 = db.query_row("SELECT COALESCE(MAX(pos),-1)+1 FROM playlist_songs WHERE playlist_id=?", params![id], |r| r.get(0)).unwrap_or(0);
-    for (i, s) in songs.iter().enumerate() { let _ = db.execute("INSERT INTO playlist_songs(playlist_id,pos,song_id) VALUES(?,?,?)", params![id, start + i as i64, s.id]); }
-    touch(&db, id);
+    batch(&db, |db| {
+        for (i, s) in songs.iter().enumerate() { put(db, s); exec(db, "INSERT INTO playlist_songs(playlist_id,pos,song_id) VALUES(?,?,?)", params![id, start + i as i64, s.id]) }
+        touch(db, id);
+    });
     drop(db); changed();
 }
 /// Replaces the whole order (used by the editor: reorder / remove).
 pub fn set_playlist_songs(id: i64, songs: &[Song]) {
     let db = DB.lock();
-    let _ = db.execute("DELETE FROM playlist_songs WHERE playlist_id=?", params![id]);
-    for (i, s) in songs.iter().enumerate() { let _ = db.execute("INSERT INTO playlist_songs(playlist_id,pos,song_id) VALUES(?,?,?)", params![id, i as i64, s.id]); }
-    touch(&db, id);
+    batch(&db, |db| {
+        exec(db, "DELETE FROM playlist_songs WHERE playlist_id=?", params![id]);
+        for (i, s) in songs.iter().enumerate() { exec(db, "INSERT INTO playlist_songs(playlist_id,pos,song_id) VALUES(?,?,?)", params![id, i as i64, s.id]) }
+        touch(db, id);
+    });
     drop(db); changed();
 }
 
@@ -210,9 +237,13 @@ pub fn update_play(id: i64, ms: i64) { let _ = DB.lock().execute("UPDATE plays S
 /// (song, started_ms, listened_ms) for every play.
 pub fn plays() -> Vec<(Song, i64, i64)> {
     let db = DB.lock();
-    let Ok(mut st) = db.prepare("SELECT s.json,p.started,p.ms FROM plays p JOIN songs s ON s.id=p.song_id ORDER BY p.started") else { return vec![] };
+    // Each song is read once, however many times it was played.
+    let Ok(mut st) = db.prepare("SELECT id,json FROM songs WHERE id IN (SELECT song_id FROM plays)") else { return vec![] };
+    let songs: std::collections::HashMap<String, Song> = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .map(|it| it.filter_map(|r| r.ok()).filter_map(|(id, j)| serde_json::from_str(&j).ok().map(|s| (id, s))).collect()).unwrap_or_default();
+    let Ok(mut st) = db.prepare("SELECT song_id,started,ms FROM plays ORDER BY started") else { return vec![] };
     st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))
-        .map(|it| it.filter_map(|r| r.ok()).filter_map(|(j, a, b)| serde_json::from_str(&j).ok().map(|s| (s, a, b))).collect()).unwrap_or_default()
+        .map(|it| it.filter_map(|r| r.ok()).filter_map(|(id, a, b)| songs.get(&id).map(|s| (s.clone(), a, b))).collect()).unwrap_or_default()
 }
 /// For sync: every play of a song that exists outside this computer (song id, start, ms heard).
 pub fn plays_for_sync() -> Vec<(Song, i64, i64)> { plays().into_iter().filter(|p| p.2 > 0 && !p.0.id.starts_with("file:")).collect() }
@@ -234,7 +265,7 @@ pub fn merge_plays(list: Vec<(Song, i64, i64)>) -> bool {
     }
     let _ = tx.commit();
     drop(db);
-    if any { changed() }
+    if any { changed(); history_changed() }
     any
 }
 pub fn clear_plays() { let _ = DB.lock().execute("DELETE FROM plays", []); changed() }
@@ -269,7 +300,7 @@ pub fn wipe_all() {
     let db = DB.lock();
     let _ = db.execute_batch("DELETE FROM history; DELETE FROM likes; DELETE FROM dislikes; DELETE FROM playlist_songs; DELETE FROM playlists;
         DELETE FROM saved; DELETE FROM searches; DELETE FROM plays; DELETE FROM pins; DELETE FROM downloads; DELETE FROM songs; DELETE FROM tombstones; DELETE FROM list_order;");
-    drop(db); changed();
+    drop(db); changed(); history_changed();
 }
 
 // ---------- library sync with the phone (see link.rs) ----------
@@ -408,8 +439,10 @@ pub fn custom_order(list: &str, songs: Vec<Song>) -> Vec<Song> {
 }
 pub fn set_custom_order(list: &str, songs: &[Song]) {
     let db = DB.lock();
-    let _ = db.execute("DELETE FROM list_order WHERE list=?", params![list]);
-    for (i, s) in songs.iter().enumerate() { let _ = db.execute("INSERT OR REPLACE INTO list_order(list,song_id,pos) VALUES(?,?,?)", params![list, s.id, i as i64]); }
+    batch(&db, |db| {
+        exec(db, "DELETE FROM list_order WHERE list=?", params![list]);
+        for (i, s) in songs.iter().enumerate() { exec(db, "INSERT OR REPLACE INTO list_order(list,song_id,pos) VALUES(?,?,?)", params![list, s.id, i as i64]) }
+    });
     drop(db); changed();
 }
 /// Fills in what a song saved without it lacks (length, cover, album), keeping everything else.
@@ -420,4 +453,21 @@ pub fn complete_song(full: &Song) {
     if s.thumbnail.is_none() && full.thumbnail.is_some() { s.thumbnail = full.thumbnail.clone(); changed_any = true }
     if s.album.is_none() && full.album.is_some() { s.album = full.album.clone(); changed_any = true }
     if changed_any { put_song(&s) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn song(i: usize) -> Song { Song { id: format!("s{i}"), title: format!("Пісня {i}"), artists: vec![], album: None, duration: Some(60), thumbnail: None } }
+    /// Whole-playlist writes go through one transaction and must give the same result as one by one.
+    #[test]
+    fn put_and_batch() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch("CREATE TABLE songs(id TEXT PRIMARY KEY, json TEXT NOT NULL);").unwrap();
+        batch(&c, |db| for i in 0..500 { assert!(!put(db, &song(i))) });
+        assert_eq!(c.query_row("SELECT COUNT(*) FROM songs", [], |r| r.get::<_, i64>(0)).unwrap(), 500);
+        assert!(!put(&c, &song(7)), "the same details are not a change");
+        let mut other = song(7); other.title = "Інша".into();
+        assert!(put(&c, &other), "new details of a known song are");
+    }
 }

@@ -4,12 +4,13 @@ use crate::model::Song;
 use once_cell::sync::{Lazy, OnceCell};
 use parking_lot::Mutex;
 use rand::seq::SliceRandom;
-use std::sync::atomic::{AtomicU64, Ordering::*};
+use std::sync::{Arc, atomic::{AtomicU64, Ordering::*}};
 use tokio::sync::watch;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct State {
-    pub queue: Vec<Song>,
+    /// Shared, not copied: the state is read several times a second, and a queue can hold thousands of songs.
+    pub queue: Arc<Vec<Song>>,
     pub index: usize,
     pub title: Option<String>,
     pub playing: bool,
@@ -23,7 +24,7 @@ impl State { pub fn current(&self) -> Option<&Song> { self.queue.get(self.index)
 static ENGINE: OnceCell<Engine> = OnceCell::new();
 static RT: OnceCell<tokio::runtime::Handle> = OnceCell::new();
 pub static STATE: Lazy<watch::Sender<State>> = Lazy::new(|| watch::channel(State::default()).0);
-static ORIGINAL: Lazy<Mutex<Option<Vec<Song>>>> = Lazy::new(|| Mutex::new(None));
+static ORIGINAL: Lazy<Mutex<Option<Arc<Vec<Song>>>>> = Lazy::new(|| Mutex::new(None));
 static GEN: AtomicU64 = AtomicU64::new(0);
 /// Listened time of the current play, and the position it was last counted at.
 static LISTENED: AtomicU64 = AtomicU64::new(0);
@@ -79,7 +80,7 @@ pub fn init(rt: tokio::runtime::Handle) {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             let p = shared().position_ms();
             let last = LAST_POS.swap(p, SeqCst);
-            if state().playing && p > last && p - last <= 2500 { LISTENED.fetch_add(p - last, SeqCst); }
+            if STATE.borrow().playing && p > last && p - last <= 2500 { LISTENED.fetch_add(p - last, SeqCst); }
             n += 1;
             if n % 5 == 0 { if let Some((row, _)) = PLAY_ROW.lock().clone() { crate::db::update_play(row, LISTENED.load(SeqCst) as i64) } }
         }
@@ -156,7 +157,7 @@ async fn preload_manager() {
             if let Ok(radio) = crate::yt::radio(&cur.id).await {
                 let known: std::collections::HashSet<String> = state().queue.iter().map(|x| x.id.clone()).collect();
                 let more: Vec<Song> = radio.into_iter().filter(|x| !known.contains(&x.id) && !crate::db::is_disliked(&x.id)).collect();
-                if !more.is_empty() && state().current().map(|c| c.id == cur.id).unwrap_or(false) { STATE.send_modify(|st| st.queue.extend(more)) }
+                if !more.is_empty() && state().current().map(|c| c.id == cur.id).unwrap_or(false) { STATE.send_modify(|st| Arc::make_mut(&mut st.queue).extend(more)) }
             }
             continue;
         }
@@ -236,7 +237,7 @@ fn begin(song: &Song) {
             // Lists (history, liked, playlists) show it from now on too.
             crate::db::complete_song(&full); crate::db::bump();
             let Some(d) = full.duration else { return };
-            STATE.send_modify(|s| for x in s.queue.iter_mut().filter(|x| x.id == id) {
+            STATE.send_modify(|s| for x in Arc::make_mut(&mut s.queue).iter_mut().filter(|x| x.id == id) {
                 x.duration = Some(d);
                 if x.thumbnail.is_none() { x.thumbnail = full.thumbnail.clone() }
                 if x.album.is_none() { x.album = full.album.clone() }
@@ -449,7 +450,7 @@ async fn next_inner(_after_error: bool) {
                 let known: std::collections::HashSet<String> = state().queue.iter().map(|x| x.id.clone()).collect();
                 let more: Vec<Song> = radio.into_iter().filter(|x| !known.contains(&x.id) && !crate::db::is_disliked(&x.id)).collect();
                 if !more.is_empty() {
-                    STATE.send_modify(|s| { s.queue.extend(more); s.index += 1 });
+                    STATE.send_modify(|s| { Arc::make_mut(&mut s.queue).extend(more); s.index += 1 });
                     load(0).await;
                     return;
                 }
@@ -468,11 +469,11 @@ pub fn play_queue(songs: Vec<Song>, start: usize, title: Option<String>, shuffle
     let mut start = start.min(songs.len() - 1);
     *ORIGINAL.lock() = None;
     if shuffled {
-        *ORIGINAL.lock() = Some(songs.clone());
+        *ORIGINAL.lock() = Some(Arc::new(songs.clone()));
         songs.shuffle(&mut rand::rng());
         start = 0;
     }
-    STATE.send_modify(|s| { s.queue = songs; s.index = start; s.title = title; s.shuffle = shuffled });
+    STATE.send_modify(|s| { s.queue = Arc::new(songs); s.index = start; s.title = title; s.shuffle = shuffled });
     spawn(load(0));
 }
 
@@ -482,7 +483,7 @@ pub fn play_queue_at(songs: Vec<Song>, index: usize, pos_ms: u64, title: Option<
     if songs.is_empty() { return }
     let index = index.min(songs.len() - 1);
     *ORIGINAL.lock() = None;
-    STATE.send_modify(|s| { s.queue = songs; s.index = index; s.title = title; s.shuffle = false; s.playing = false });
+    STATE.send_modify(|s| { s.queue = Arc::new(songs); s.index = index; s.title = title; s.shuffle = false; s.playing = false });
     if playing { spawn(load(pos_ms)) } else { *RESUME.lock() = Some(pos_ms); persist_queue() }
 }
 
@@ -494,7 +495,7 @@ pub fn play_song(song: Song) {
         if let Ok(radio) = crate::yt::radio(&song.id).await {
             STATE.send_modify(|s| {
                 if s.queue.first().map(|x| x.id == song.id).unwrap_or(false) && s.queue.len() == 1 {
-                    s.queue.extend(radio.into_iter().filter(|x| x.id != song.id));
+                    Arc::make_mut(&mut s.queue).extend(radio.into_iter().filter(|x| x.id != song.id));
                 }
             });
         }
@@ -507,26 +508,27 @@ pub fn play_radio_playlist(id: String, title: String) {
 
 pub fn play_next(songs: Vec<Song>) {
     if state().queue.is_empty() { return play_queue(songs, 0, None, false) }
-    STATE.send_modify(|s| { let at = s.index + 1; for (k, x) in songs.into_iter().enumerate() { s.queue.insert(at + k, x) } });
+    STATE.send_modify(|s| { let at = s.index + 1; Arc::make_mut(&mut s.queue).splice(at..at, songs); });
     persist_queue();
 }
 pub fn add_to_queue(songs: Vec<Song>) {
     if state().queue.is_empty() { return play_queue(songs, 0, None, false) }
-    STATE.send_modify(|s| s.queue.extend(songs));
+    STATE.send_modify(|s| Arc::make_mut(&mut s.queue).extend(songs));
     persist_queue();
 }
 pub fn remove_at(i: usize) {
     let s = state();
     if i == s.index || i >= s.queue.len() { return }
-    STATE.send_modify(|s| { s.queue.remove(i); if i < s.index { s.index -= 1 } });
+    STATE.send_modify(|s| { Arc::make_mut(&mut s.queue).remove(i); if i < s.index { s.index -= 1 } });
     persist_queue();
 }
-pub fn clear_upcoming() { STATE.send_modify(|s| { let keep = s.index + 1; s.queue.truncate(keep) }); persist_queue() }
+pub fn clear_upcoming() { STATE.send_modify(|s| { let keep = s.index + 1; Arc::make_mut(&mut s.queue).truncate(keep) }); persist_queue() }
 pub fn skip_to(i: usize) { if i < state().queue.len() { picked(); STATE.send_modify(|s| s.index = i); spawn(load(0)) } }
 pub fn move_item(from: usize, to: usize) {
     STATE.send_modify(|s| {
         if from >= s.queue.len() || to >= s.queue.len() { return }
-        let x = s.queue.remove(from); s.queue.insert(to, x);
+        let q = Arc::make_mut(&mut s.queue);
+        let x = q.remove(from); q.insert(to, x);
         if s.index == from { s.index = to } else if from < s.index && to >= s.index { s.index -= 1 } else if from > s.index && to <= s.index { s.index += 1 }
     });
 }
@@ -581,16 +583,17 @@ pub fn toggle_shuffle() {
     if !s.shuffle {
         // Physically shuffle what comes after the current song, so "Up next" shows the real order.
         *ORIGINAL.lock() = Some(s.queue.clone());
-        STATE.send_modify(|st| { let mut rest = st.queue.split_off(st.index + 1); rest.shuffle(&mut rand::rng()); st.queue.extend(rest); st.shuffle = true });
+        STATE.send_modify(|st| { let at = st.index + 1; if let Some(rest) = Arc::make_mut(&mut st.queue).get_mut(at..) { rest.shuffle(&mut rand::rng()) } st.shuffle = true });
     } else {
         let orig = ORIGINAL.lock().take();
         STATE.send_modify(|st| {
             st.shuffle = false;
             if let (Some(orig), Some(cur)) = (orig, st.current().cloned()) {
-                let extra: Vec<Song> = st.queue.iter().filter(|x| !orig.iter().any(|o| o.id == x.id)).cloned().collect();
-                let mut q = orig; q.extend(extra);
+                let known: std::collections::HashSet<&str> = orig.iter().map(|o| o.id.as_str()).collect();
+                let extra: Vec<Song> = st.queue.iter().filter(|x| !known.contains(x.id.as_str())).cloned().collect();
+                let mut q = orig.to_vec(); q.extend(extra);
                 st.index = q.iter().position(|x| x.id == cur.id).unwrap_or(0);
-                st.queue = q;
+                st.queue = Arc::new(q);
             }
         });
     }
@@ -603,11 +606,28 @@ pub fn start_radio(song: Song) { play_song(song) }
 // ---------- queue persistence ----------
 static RESUME: Lazy<Mutex<Option<u64>>> = Lazy::new(|| Mutex::new(None));
 fn queue_file() -> std::path::PathBuf { crate::settings::data_dir().join("queue.json") }
+fn place_file() -> std::path::PathBuf { crate::settings::data_dir().join("queue-place.json") }
 pub fn persist_queue() {
-    if !crate::settings::get().persist_queue { let _ = std::fs::remove_file(queue_file()); return }
+    if !crate::settings::get().persist_queue { forget_queue_file(); return }
+    // Called every 10 s: the songs are written only when they changed, the place in them goes to a tiny file of its own.
+    static SAVED: Lazy<Mutex<Option<Arc<Vec<Song>>>>> = Lazy::new(Default::default);
+    static PLACE: Lazy<Mutex<String>> = Lazy::new(Default::default);
     let s = state();
-    let v = serde_json::json!({ "queue": s.queue, "index": s.index, "title": s.title, "pos": shared().position_ms() });
-    let _ = std::fs::write(queue_file(), v.to_string());
+    let mut saved = SAVED.lock();
+    let same = saved.as_ref().is_some_and(|q| Arc::ptr_eq(q, &s.queue)) && queue_file().exists();
+    let place = serde_json::json!({ "id": s.current().map(|c| c.id.as_str()), "index": s.index, "title": s.title, "pos": shared().position_ms() }).to_string();
+    if !same {
+        let v = serde_json::json!({ "queue": &*s.queue, "index": s.index, "title": s.title, "pos": shared().position_ms() });
+        if std::fs::write(queue_file(), v.to_string()).is_ok() { *saved = Some(s.queue.clone()) }
+    }
+    let mut last = PLACE.lock();
+    if (!same || *last != place) && std::fs::write(place_file(), &place).is_ok() { *last = place }
+}
+/// Song and position in the saved queue, if they belong to it (an older version writes only the queue file).
+fn saved_place(queue: &[Song], place: &str) -> Option<(usize, u64)> {
+    let p: serde_json::Value = serde_json::from_str(place).ok()?;
+    let i = p["index"].as_u64()? as usize;
+    (queue.get(i)?.id == p["id"].as_str()?).then(|| (i, p["pos"].as_u64().unwrap_or(0)))
 }
 fn restore_queue() {
     if !crate::settings::get().persist_queue { return }
@@ -615,13 +635,22 @@ fn restore_queue() {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(&t) else { return };
     let queue: Vec<Song> = serde_json::from_value(v["queue"].clone()).unwrap_or_default();
     if queue.is_empty() { return }
-    *RESUME.lock() = v["pos"].as_u64();
-    STATE.send_modify(|s| { s.index = (v["index"].as_u64().unwrap_or(0) as usize).min(queue.len() - 1); s.queue = queue; s.title = v["title"].as_str().map(String::from); s.playing = false });
+    // The place file is newer than the queue file, unless an older version of the app wrote the queue since.
+    let newer = |a: std::path::PathBuf, b: std::path::PathBuf| Some(a.metadata().ok()?.modified().ok()? >= b.metadata().ok()?.modified().ok()?);
+    let place = std::fs::read_to_string(place_file()).ok().filter(|_| newer(place_file(), queue_file()) == Some(true)).and_then(|p| saved_place(&queue, &p));
+    let (index, pos) = place.unwrap_or(((v["index"].as_u64().unwrap_or(0) as usize).min(queue.len() - 1), v["pos"].as_u64().unwrap_or(0)));
+    *RESUME.lock() = Some(pos);
+    STATE.send_modify(|s| { s.index = index; s.queue = Arc::new(queue); s.title = v["title"].as_str().map(String::from); s.playing = false });
 }
-pub fn forget_queue_file() { let _ = std::fs::remove_file(queue_file()); }
+pub fn forget_queue_file() { let _ = std::fs::remove_file(queue_file()); let _ = std::fs::remove_file(place_file()); }
 
 /// Called every second by the UI so MPRIS shows the right position, and the queue file stays fresh.
-pub fn tick() { update_controls(); }
+pub fn tick() {
+    // Paused: nothing moves, so the desktop is not woken every second for the same position.
+    static LAST: Lazy<Mutex<Option<(bool, u64, usize)>>> = Lazy::new(Default::default);
+    let now = { let s = STATE.borrow(); (s.playing, shared().position_ms(), s.index) };
+    if LAST.lock().replace(now) != Some(now) { update_controls() }
+}
 /// Stores the listened time of what plays now (before quitting).
 pub fn save_play() { if let Some((row, _)) = PLAY_ROW.lock().clone() { crate::db::update_play(row, LISTENED.load(SeqCst) as i64) } }
 
@@ -642,4 +671,18 @@ pub fn fill_durations(songs: &[Song]) {
         }
         crate::db::bump();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn song(id: &str) -> Song { Song { id: id.into(), title: id.into(), artists: vec![], album: None, duration: None, thumbnail: None } }
+    #[test]
+    fn place_belongs_to_the_queue() {
+        let q = [song("a"), song("b")];
+        assert_eq!(saved_place(&q, r#"{"id":"b","index":1,"pos":42000,"title":null}"#), Some((1, 42000)));
+        assert_eq!(saved_place(&q, r#"{"id":"b","index":0,"pos":42000}"#), None, "another queue was saved since");
+        assert_eq!(saved_place(&q, r#"{"id":"b","index":9,"pos":1}"#), None);
+        assert_eq!(saved_place(&q, "broken"), None);
+    }
 }

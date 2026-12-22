@@ -37,6 +37,12 @@ pub fn img(url: Option<&str>) -> String {
     match url { Some(u) if !u.is_empty() => format!("{IMAGE_ORIGIN}/{}", urlencoding::encode(u)), _ => String::new() }
 }
 
+/// The same artwork as a small copy, `px` wide, for thumbnails: a list row would otherwise load and unpack a cover
+/// ten times its size.
+pub fn img_small(url: Option<&str>, px: u32) -> String {
+    match url { Some(u) if u.starts_with("https://") => format!("{IMAGE_ORIGIN}/s{px}/{}", urlencoding::encode(u)), _ => img(url) }
+}
+
 // ---------- navigation ----------
 #[derive(Clone, Debug, PartialEq)]
 pub enum Route {
@@ -106,6 +112,10 @@ pub static PSTATE: GlobalSignal<playback::State> = Signal::global(playback::Stat
 pub static POS: GlobalSignal<u64> = Signal::global(|| 0);
 pub static BUFFERING: GlobalSignal<bool> = Signal::global(|| false);
 pub static LIBV: GlobalSignal<u64> = Signal::global(|| 0);
+/// Listening history alone (it changes with every song played): only the pages that show it read this.
+pub static HISTV: GlobalSignal<u64> = Signal::global(|| 0);
+/// The id of the song in the player. Rows compare with this, so a pause or a queue edit redraws none of them.
+pub static CURRENT: GlobalMemo<String> = Signal::global_memo(|| PSTATE.read().current().map(|s| s.id.clone()).unwrap_or_default());
 pub static SETTINGS: GlobalSignal<crate::settings::Settings> = Signal::global(crate::settings::get);
 pub static MENU: GlobalSignal<Option<MenuReq>> = Signal::global(|| None);
 pub static TOAST: GlobalSignal<Option<String>> = Signal::global(|| None);
@@ -231,8 +241,16 @@ pub fn App() -> Element {
         // PM_SETTINGS_SECTION=devices opens Settings at that section, the same way the devices pop-up does (testing).
         if let Ok(s) = std::env::var("PM_SETTINGS_SECTION") { *SETTINGS_SECTION.write() = Some(Box::leak(s.into_boxed_str())); go(Route::Settings) }
         // PM_TEST_JS="<js>;;<js>…": runs each script in the page 8 s after start, 2.5 s apart (testing only: clicks etc.).
+        // A script that reports with `dioxus.send(text)` is waited for, and its text printed (measurements).
         if let Ok(js) = std::env::var("PM_TEST_JS") {
-            spawn(async move { sleep_ms(8000).await; for part in js.split(";;") { document::eval(part); sleep_ms(2500).await; } });
+            spawn(async move {
+                sleep_ms(8000).await;
+                for part in js.split(";;") {
+                    let mut run = document::eval(part);
+                    if part.contains("dioxus.send") { if let Ok(v) = run.recv::<String>().await { println!("test: {v}") } }
+                    sleep_ms(2500).await;
+                }
+            });
         }
         // PM_BENCH_SHEET=1: opens / closes the player page a few times and prints frame times (testing only).
         if std::env::var("PM_BENCH_SHEET").is_ok() {
@@ -282,6 +300,10 @@ pub fn App() -> Element {
             loop { *LIBV.write() = *rx.borrow_and_update(); match bg(async move { rx.changed().await.map(|_| rx) }).await { Ok(r) => rx = r, Err(_) => break } }
         });
         spawn(async {
+            let mut rx = crate::db::HISTORY_VERSION.subscribe();
+            loop { *HISTV.write() = *rx.borrow_and_update(); match bg(async move { rx.changed().await.map(|_| rx) }).await { Ok(r) => rx = r, Err(_) => break } }
+        });
+        spawn(async {
             let mut n = 0u32;
             let mut settings_v = crate::settings::version();
             loop {
@@ -292,7 +314,9 @@ pub fn App() -> Element {
                 if v != settings_v { settings_v = v; let s = crate::settings::get(); if *SETTINGS.peek() != s { *SETTINGS.write() = s } }
                 let sh = playback::shared();
                 let p = sh.position_ms();
-                if *POS.peek() != p { *POS.write() = p }
+                // In the tray nobody sees the progress bar: it is drawn again when the window comes back.
+                // Twice a second is smooth enough (about a pixel a step) and halves the drawing; a seek shows at once.
+                if *POS.peek() / 500 != p / 500 && dioxus::desktop::window().is_visible() { *POS.write() = p }
                 let b = sh.buffering.load(std::sync::atomic::Ordering::Relaxed);
                 if *BUFFERING.peek() != b { *BUFFERING.write() = b }
                 dl::sync();
@@ -327,6 +351,7 @@ pub fn App() -> Element {
     let light = luminance(s.theme_bg) > 0.5;
     let vars = format!("--bg:{};--fg:{};color-scheme:{};--accent:{};--on-accent:{};", hex(s.theme_bg), if light { "#141414" } else { "#ffffff" }, if light { "light" } else { "dark" }, accent, on_accent);
     let r = route();
+    let page = format!("{r:?}");
     let panel = *PANEL.read();
     let lib_w = if s.library_collapsed { 72 } else { s.library_width.clamp(220, 640) };
     // Interface scale (Settings → General): zooms the whole web view, so layouts reflow instead of blurring.
@@ -369,7 +394,8 @@ pub fn App() -> Element {
             components::TopNav {}
             components::Sidebar {}
             player::PlayerBar {}
-            main { class: "content",
+            // data-page: assets/ui.js scrolls to the top when it changes.
+            main { class: "content", "data-page": "{page}",
                 match r {
                     Route::Home => rsx! { pages::Home {} },
                     Route::Search => rsx! { pages::Search {} },

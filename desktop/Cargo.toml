@@ -1,6 +1,6 @@
 [package]
 name = "privacy-music"
-version = "3.4.3"
+version = "3.4.5"
 edition = "2021"
 description = "Privacy Music for desktop: a private YouTube Music client"
 license = "GPL-3.0-or-later"
@@ -48,7 +48,9 @@ webkit2gtk = { version = "2.0", features = ["v2_16"] }
 embed-resource = "3"
 
 [profile.release]
-lto = "thin"
+# One unit + full LTO: a slower build, a smaller and faster program.
+lto = "fat"
+codegen-units = 1
 strip = true
 
 # muda without libxdo (only used for X11 keyboard shortcuts of predefined menu items, which we do not use).

@@ -462,7 +462,7 @@ progress { width: 100%; accent-color: var(--accent); }
    gaps, a top row with Home and search, "Library" on the left, a 72 px player bar. Later rules win.
    ===================================================================================================== */
 .app, .player-overlay { --panel: color-mix(in srgb, var(--bg) 93%, var(--fg)); --hover: color-mix(in srgb, var(--fg) 10%, transparent);
-  --elev: color-mix(in srgb, var(--bg) 84%, var(--fg)); --dim: color-mix(in srgb, var(--fg) 62%, transparent); }
+  --elev: color-mix(in srgb, var(--bg) 84%, var(--fg)); --pop: color-mix(in srgb, var(--bg) 85%, var(--fg)); --dim: color-mix(in srgb, var(--fg) 62%, transparent); }
 html, body { font-family: "Circular", "Spotify Mix", "Inter", "SF Pro Text", "Helvetica Neue", "Noto Sans", system-ui, sans-serif; }
 .app { grid-template-columns: 300px minmax(0, 1fr) auto; grid-template-rows: 64px minmax(0, 1fr) 72px; column-gap: 8px; padding: 0 8px; background: var(--bg); }
 .app.has-bg { background: transparent; }
@@ -611,8 +611,10 @@ html, body { font-family: "Circular", "Spotify Mix", "Inter", "SF Pro Text", "He
 .act:hover { background: transparent; border-color: var(--fg); transform: scale(1.03); }
 
 /* ---- menus, dialogs, toasts ---- */
+/* Every menu and pop-up has one surface, --pop: a step lighter than the panels (darker on a light theme), so it reads as
+   lying on top of them. The sort menu used to be darker than the page under it. */
 /* Same shapes as the player: 8 px corners, the playing song's typography in the head, accent-coloured icons. */
-.menu { width: 300px; overflow-y: auto; background: color-mix(in srgb, var(--bg) 86%, var(--fg)); border: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
+.menu { width: 300px; overflow-y: auto; background: var(--pop); border: 1px solid color-mix(in srgb, var(--fg) 8%, transparent);
   border-radius: 8px; padding: 6px; box-shadow: 0 16px 32px #00000066, 0 6px 8px #00000033; }
 .menu-head { display: flex; gap: 12px; align-items: center; border-bottom: 1px solid color-mix(in srgb, var(--fg) 10%, transparent); padding: 6px 8px 10px; margin-bottom: 4px; }
 .menu-head .row-title { font-size: 15px; font-weight: 700; line-height: 1.25; } .menu-head .row-sub { font-size: 13px; margin-top: 2px; line-height: 1.3; }
@@ -620,9 +622,10 @@ html, body { font-family: "Circular", "Spotify Mix", "Inter", "SF Pro Text", "He
 .menu-item { height: 40px; padding: 0 12px 0 10px; border-radius: 6px; font-size: 14px; gap: 14px; }
 .menu-item .ms { order: -1; margin-left: 0; width: 20px; height: 20px; color: var(--accent); opacity: 1; }
 .menu-item:hover, .menu-item:focus-visible { background: color-mix(in srgb, var(--fg) 10%, transparent); color: var(--fg); }
-.dialog { border-radius: 8px; background: color-mix(in srgb, var(--bg) 84%, var(--fg)); border: 0; box-shadow: 0 16px 24px #0000004d; }
+.dialog { border-radius: 8px; background: var(--pop); border: 0; box-shadow: 0 16px 24px #0000004d; }
 .toast { background: #2e77d0; color: #fff; border-radius: 8px; font-weight: 400; bottom: 96px; }
-.dev-pop { border-radius: 8px; border: 0; background: color-mix(in srgb, var(--bg) 84%, var(--fg)); }
+.dev-pop, .sort-menu { border-radius: 8px; border: 1px solid color-mix(in srgb, var(--fg) 8%, transparent); background: var(--pop); }
+.sort-menu { box-shadow: 0 16px 32px #00000066, 0 6px 8px #00000033; }
 .pm-tip { border-radius: 4px; background: color-mix(in srgb, var(--bg) 80%, var(--fg)); color: var(--fg); font-size: 14px; }
 
 /* ---- settings ---- */
@@ -732,9 +735,11 @@ html, body { font-family: "Circular", "Spotify Mix", "Inter", "SF Pro Text", "He
 .yl-search { flex: 1; display: flex; align-items: center; gap: 6px; background: var(--elev); border-radius: 6px; padding: 0 2px 0 8px; min-width: 0; }
 .yl-search .ms { color: var(--dim); } .yl-search input { flex: 1; min-width: 0; background: none; border: 0; outline: none; padding: 7px 0; font-size: 13px; color: var(--fg); }
 .yl-pop { position: absolute; top: calc(100% + 2px); left: 12px; z-index: 41; width: 270px; padding: 6px; border-radius: 8px;
-  background: color-mix(in srgb, var(--bg) 84%, var(--fg)); box-shadow: 0 16px 32px #0008; animation: pop .14s cubic-bezier(.2,0,0,1); }
+  /* The library panel clips what sticks out: stay inside it when it is narrow or the window is low. */
+  max-width: calc(100% - 24px); max-height: calc(100vh - 240px); overflow-y: auto;
+  background: var(--pop); border: 1px solid color-mix(in srgb, var(--fg) 8%, transparent); box-shadow: 0 16px 32px #00000066, 0 6px 8px #00000033; animation: pop .14s cubic-bezier(.2,0,0,1); }
 .yl-pop.right { left: auto; right: 12px; width: 220px; }
-.yl-pop .sort-item { align-items: center; } .yl-pop .sort-item .ms { color: var(--accent); }
+.yl-pop .sort-item { align-items: center; } :is(.yl-pop, .sort-menu) .sort-item .ms { color: var(--accent); }
 .yl-empty { padding: 8px 12px; }
 /* views */
 .sidebar[data-view="compact"] .yl-cover, .sidebar[data-view="compact"] .yl-tile { display: none; }
