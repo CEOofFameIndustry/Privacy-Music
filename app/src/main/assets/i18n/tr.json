@@ -1277,5 +1277,16 @@
  "zg": "yeni: {0}",
  "zh": "Son 14 gün",
  "zi": "Daha fazla göster",
- "zj": "Yalnızca bu bilgisayarda sayılır. Bir dinleme 30 saniyeden sonra sayılır; şarkılar dinlenmeye, sanatçılar ve albümler süreye göre sıralanır."
+ "zj": "Yalnızca bu bilgisayarda sayılır. Bir dinleme 30 saniyeden sonra sayılır; şarkılar dinlenmeye, sanatçılar ve albümler süreye göre sıralanır.",
+ "zk": "En yüksek kelime doğruluğu",
+ "zl": "Şarkıyı ikinci, daha büyük bir model (60 MB) de dinler. Büyük hatalar üçte bir azalır, ama bilgisayar bir şarkı üzerinde üç kat daha uzun çalışır",
+ "zm": "Animasyonlar",
+ "zn": "Kapalı: her şey hareketsiz, anında değişir",
+ "zo": "Animasyon hızı",
+ "zp": "Sağa doğru daha hızlı",
+ "zq": "Saniyedeki kare sayısı",
+ "zr": "Ekranınız en fazla {0} kare gösterir. Daha çok kare daha akıcıdır, ama ekran kartı ve pil için daha çok iş demektir",
+ "zs": "Ekranınız 60 kare gösteriyor; fark yalnızca daha hızlı bir ekranda görülür",
+ "zt": "Sırayı değiştirmek için bir satırı sürükleyin. Göz bir bloğu gösterir veya gizler. Yalnızca bu cihazda kaydedilir.",
+ "zu": "Sırayı değiştirmek için bir şarkıyı sürükleyin."
 }

@@ -1,4 +1,4 @@
-//! A small Whisper (OpenAI's speech model, the "tiny" one, MIT), just enough of it to hear WHEN known words are sung.
+//! A small Whisper (OpenAI's speech model, the "tiny" and the "base" one, MIT), just enough of it to hear WHEN known words are sung.
 //! The sound goes through the encoder and the known words through the decoder; where the decoder looks while it says a
 //! word is where that word is. Nothing is written down and nothing leaves the computer. Plain processor code: the only
 //! thing it needs is a matrix product. The model file is whisper.cpp's ("ggml"). What is done with the answer: align.rs.
@@ -278,8 +278,8 @@ impl Model {
         ensure!(ids.len() <= place.rows, "too many words at once");
         let mut x = Mat::new(ids.len(), self.text.state);
         for (r, id) in ids.iter().enumerate() { for ((v, e), p) in x.v[r * embed.cols..(r + 1) * embed.cols].iter_mut().zip(embed.row(*id as usize)).zip(place.row(r)) { *v = e + p } }
-        // The heads of the tiny model whose look moves along with the sound (OpenAI's own list): layer, head.
-        const FOLLOW: [(usize, usize); 6] = [(2, 2), (3, 0), (3, 2), (3, 3), (3, 4), (3, 5)];
+        // The heads whose look moves along with the sound (OpenAI's own lists for the tiny and the base model): layer, head.
+        let follow: &[(usize, usize)] = if self.text.layers == 4 { &[(2, 2), (3, 0), (3, 2), (3, 3), (3, 4), (3, 5)] } else { &[(3, 1), (4, 2), (4, 3), (4, 7), (5, 1), (5, 2), (5, 4), (5, 6)] };
         let mut looks = vec![];
         for i in 0..self.text.layers {
             let b = format!("decoder.blocks.{i}");
@@ -287,7 +287,7 @@ impl Model {
             let (k, v) = (self.lin(&y, &format!("{b}.attn.key"))?, self.lin(&y, &format!("{b}.attn.value"))?);
             add(&mut x, &self.attend(&y, &k, &v, &format!("{b}.attn"), self.text.heads, true, &[])?.0);
             let y = self.norm(&x, &format!("{b}.cross_attn_ln"))?;
-            let keep: Vec<usize> = FOLLOW.iter().filter(|f| f.0 == i).map(|f| f.1).collect();
+            let keep: Vec<usize> = follow.iter().filter(|f| f.0 == i).map(|f| f.1).collect();
             let (y, l) = self.attend(&y, &heard.keys[i], &heard.values[i], &format!("{b}.cross_attn"), self.text.heads, false, &keep)?;
             add(&mut x, &y);
             looks.extend(l);

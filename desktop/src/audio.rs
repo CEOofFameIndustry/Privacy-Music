@@ -38,18 +38,24 @@ pub fn ytdlp_args(video_id: &str, economy: bool) -> Vec<String> {
 }
 
 pub enum Cmd {
-    Load(Source, u64), Pause(bool), Seek(u64), Stop,
-    /// The next song, already on disk: blend into it `fade_ms` before the current one ends at `end_ms`
+    Load(Source, u64), Pause(bool), Seek(u64),
+    /// The song asked for is not here yet: the old one falls silent at once. `loading`: it is being looked up (else it will not come).
+    Quiet { loading: bool },
+    /// The song handed over as the next one (`Preload`) is wanted now: it is open already, or opening.
+    Go(String),
+    /// The next song, on disk or not: blend into it `fade_ms` before the current one ends at `end_ms`
     /// (0 = gapless switch at the end). `end_ms` 0 = unknown length: switch at the end.
-    Preload { src: Source, end_ms: u64, fade_ms: u64 },
+    /// `id`: which song it is — said again when it is heard.
+    Preload { id: String, src: Source, end_ms: u64, fade_ms: u64 },
     ClearPreload,
     /// Re-check the output device now (the user picked another one in Settings).
     Device,
 }
 #[derive(Debug)]
-pub enum Event { Ended, Error(String), /** the preloaded song is now what is heard */ Advanced,
-    /** a seek arrived for the song still shown, but the engine had already moved on to the next one: load the shown
-        song again at this position */ Reload(u64) }
+pub enum Event { Ended, Error(String), /** this preloaded song is now what is heard */ Advanced(String),
+    /** the song shown has to be loaded (again) at this position: the engine had already moved on to the next one when a seek
+        for it came, or has not got the song it was told to `Go` to */ Reload(u64),
+    /** a seek took back a blend that had begun: the next song is to be handed over again */ Dropped }
 
 // ---------- equalizer (10 bands, applied in the output: changes are heard at once) ----------
 pub const EQ_FREQS: [f32; 10] = [32.0, 64.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
@@ -128,6 +134,8 @@ impl Shared {
         let lag = if self.frames.load(Relaxed) > 0 { self.out_lag_us.load(Relaxed) / 1000 } else { 0 };
         written.saturating_sub(lag).max(self.base_ms.load(Relaxed))
     }
+    /// The place shown while nothing is loaded.
+    pub fn stand_at(&self, ms: u64) { if !self.loaded.load(Relaxed) { self.base_ms.store(ms, Relaxed); self.frames.store(0, Relaxed) } }
     /// 0–1, or up to 1.5 with the boost on (a limiter keeps the louder part from clipping).
     pub fn set_volume(&self, v: f32) { self.volume.store(v.clamp(0.0, 1.5).to_bits(), Relaxed) }
     pub fn volume(&self) -> f32 { f32::from_bits(self.volume.load(Relaxed)) }
@@ -139,7 +147,17 @@ pub struct Engine { pub tx: Sender<Cmd>, pub shared: Arc<Shared>, pub events: Re
 
 // ---------- progressive HTTP source ----------
 struct Buf { data: Vec<u8>, done: bool, failed: Option<String> }
-struct RemoteSource { buf: Arc<(Mutex<Buf>, Condvar)>, size: u64, pos: u64, cancel: Arc<AtomicBool>, known: Arc<AtomicU64> }
+struct RemoteSource { buf: Arc<(Mutex<Buf>, Condvar)>, size: u64, pos: Arc<AtomicU64>, cancel: Arc<AtomicBool>, hurry: Arc<AtomicBool> }
+
+/// What the engine can see of a download while the song's reader is at work.
+#[derive(Clone)]
+struct Net { buf: Arc<(Mutex<Buf>, Condvar)>, pos: Arc<AtomicU64>, /** waiting for a place nobody wants any more: give it up */ hurry: Arc<AtomicBool> }
+impl Net {
+    /// Nothing more to come: any place can be gone to at once.
+    fn whole(&self) -> bool { let g = self.buf.0.lock(); g.done || g.failed.is_some() }
+    /// Enough is here to go on without waiting (the reader takes up to 32 KiB at a time).
+    fn fed(&self) -> bool { let g = self.buf.0.lock(); g.done || g.failed.is_some() || g.data.len() as u64 >= self.pos.load(Relaxed) + 96 * 1024 }
+}
 
 impl RemoteSource {
     fn open(url: String, size: u64, cache_to: Option<std::path::PathBuf>, cancel: Arc<AtomicBool>) -> Self {
@@ -157,15 +175,23 @@ impl RemoteSource {
                 let asked = end - off + 1;
                 // A freshly issued address is refused (403) for its first few seconds: wait it out instead of failing.
                 let t0 = std::time::Instant::now();
+                let mut tries = 0;
                 let r = loop {
+                    tries += 1;
                     let r = http.get(&url).header("Range", format!("bytes={off}-{end}")).send().and_then(|r| r.error_for_status()).and_then(|r| r.bytes());
                     match &r {
                         Err(e) if e.status().map_or(false, |s| s.as_u16() == 403) && off == 0 && t0.elapsed() < Duration::from_secs(8) && !c.load(Relaxed) => std::thread::sleep(Duration::from_millis(300)),
+                        // The connection broke in the middle: what is here plays on while it is tried again.
+                        Err(e) if off > 0 && e.status().is_none_or(|s| s.is_server_error()) && t0.elapsed() < Duration::from_secs(90) && !c.load(Relaxed) => std::thread::sleep(Duration::from_millis(700)),
                         _ => break r,
                     }
                 };
+                if off == 0 || t0.elapsed() > Duration::from_secs(3) { timing(&format!("piece at {off}: {} ms, {tries} tries, {}", t0.elapsed().as_millis(), r.as_ref().map_or_else(|e| e.to_string(), |b| b.len().to_string()))) }
                 match r {
                     Ok(bytes) if !bytes.is_empty() => {
+                        // Tests only: a network of PM_SLOW kilobytes a second.
+                        #[cfg(debug_assertions)]
+                        if let Some(k) = std::env::var("PM_SLOW").ok().and_then(|k| k.parse::<u64>().ok()) { std::thread::sleep(Duration::from_millis(bytes.len() as u64 / k.max(1))) }
                         off += bytes.len() as u64;
                         let (m, cv) = &*b;
                         m.lock().data.extend_from_slice(&bytes);
@@ -182,7 +208,7 @@ impl RemoteSource {
             if let (Some(path), false) = (cache_to, c.load(Relaxed)) { let _ = std::fs::write(path, &g.data); }
             cv.notify_all();
         });
-        RemoteSource { buf, size, pos: 0, cancel, known: Arc::new(AtomicU64::new(0)) }
+        RemoteSource { buf, size, pos: Default::default(), cancel, hurry: Default::default() }
     }
 }
 
@@ -242,24 +268,29 @@ impl RemoteSource {
             std::thread::sleep(Duration::from_millis(20));
         }
         let size = match known.load(Relaxed) { 0 | 1 => 0, n => n };
-        RemoteSource { buf, size, pos: 0, cancel, known }
+        RemoteSource { buf, size, pos: Default::default(), cancel, hurry: Default::default() }
     }
 }
+
+impl RemoteSource { fn net(&self) -> Net { Net { buf: self.buf.clone(), pos: self.pos.clone(), hurry: self.hurry.clone() } } }
 
 impl Read for RemoteSource {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         let (m, cv) = &*self.buf;
         let mut g = m.lock();
+        let pos = self.pos.load(Relaxed);
         loop {
-            if let Some(e) = &g.failed { return Err(std::io::Error::other(e.clone())) }
+            // First what has come, then why no more does.
             let have = g.data.len() as u64;
-            if self.pos < have {
-                let n = ((have - self.pos) as usize).min(out.len());
-                out[..n].copy_from_slice(&g.data[self.pos as usize..self.pos as usize + n]);
-                self.pos += n as u64;
+            if pos < have {
+                let n = ((have - pos) as usize).min(out.len());
+                out[..n].copy_from_slice(&g.data[pos as usize..pos as usize + n]);
+                self.pos.store(pos + n as u64, Relaxed);
                 return Ok(n);
             }
+            if let Some(e) = &g.failed { return Err(std::io::Error::other(e.clone())) }
             if g.done || self.cancel.load(Relaxed) { return Ok(0) }
+            if self.hurry.load(Relaxed) { return Err(std::io::Error::other("another place is wanted")) }
             cv.wait_for(&mut g, Duration::from_millis(200));
         }
     }
@@ -267,9 +298,9 @@ impl Read for RemoteSource {
 impl Seek for RemoteSource {
     fn seek(&mut self, p: SeekFrom) -> std::io::Result<u64> {
         let len = if self.size > 0 { self.size as i64 } else { self.buf.0.lock().data.len() as i64 };
-        let np = match p { SeekFrom::Start(o) => o as i64, SeekFrom::End(o) => len + o, SeekFrom::Current(o) => self.pos as i64 + o };
-        self.pos = np.max(0) as u64;
-        Ok(self.pos)
+        let np = match p { SeekFrom::Start(o) => o as i64, SeekFrom::End(o) => len + o, SeekFrom::Current(o) => self.pos.load(Relaxed) as i64 + o };
+        self.pos.store(np.max(0) as u64, Relaxed);
+        Ok(np.max(0) as u64)
     }
 }
 impl MediaSource for RemoteSource {
@@ -297,6 +328,10 @@ struct Track {
     skip: u64,
     /// The length the file itself states (exact, unlike the catalogue's whole seconds), if it does.
     len_ms: Option<u64>,
+    /// Its download, for a song that comes over the network.
+    net: Option<Net>,
+    /// The place it was last sent to, and the one it stands at since (ms).
+    asked: u64, at: u64,
 }
 
 fn open(src: Source) -> anyhow::Result<Track> { open_cancellable(src, Arc::new(AtomicBool::new(false))) }
@@ -305,20 +340,23 @@ fn open_cancellable(src: Source, cancel: Arc<AtomicBool>) -> anyhow::Result<Trac
     let mut hint = Hint::new();
     // When a download fails (e.g. YouTube refuses the song), the format probe only sees a cut-off file and reports
     // "no suitable format reader"; keep the download's own error to report that instead.
-    let mut net: Option<Arc<(Mutex<Buf>, Condvar)>> = None;
+    let mut net: Option<Net> = None;
     let ms: Box<dyn MediaSource> = match src {
-        Source::Remote { url, size, opus, cache_to } => { hint.with_extension(if opus { "webm" } else { "m4a" }); let r = RemoteSource::open(url, size, cache_to, cancel.clone()); net = Some(r.buf.clone()); Box::new(r) }
-        Source::YtDlp { video_id, economy, cache_to } => { hint.with_extension("webm"); let r = RemoteSource::ytdlp(video_id, economy, cache_to, cancel.clone()); net = Some(r.buf.clone()); Box::new(r) }
+        Source::Remote { url, size, opus, cache_to } => { hint.with_extension(if opus { "webm" } else { "m4a" }); let r = RemoteSource::open(url, size, cache_to, cancel.clone()); net = Some(r.net()); Box::new(r) }
+        Source::YtDlp { video_id, economy, cache_to } => { hint.with_extension("webm"); let r = RemoteSource::ytdlp(video_id, economy, cache_to, cancel.clone()); net = Some(r.net()); Box::new(r) }
         Source::File(p) => {
             if let Some(e) = p.extension().and_then(|e| e.to_str()) { hint.with_extension(e); }
             Box::new(std::fs::File::open(p)?)
         }
     };
+    track_of(ms, hint, cancel, net)
+}
+fn track_of(ms: Box<dyn MediaSource>, hint: Hint, cancel: Arc<AtomicBool>, net: Option<Net>) -> anyhow::Result<Track> {
     let mss = MediaSourceStream::new(ms, Default::default());
     let probed = match symphonia::default::get_probe().format(&hint, mss, &FormatOptions { enable_gapless: true, ..Default::default() }, &MetadataOptions::default()) {
         Ok(p) => p,
         Err(e) => {
-            if let Some(b) = &net { if let Some(f) = b.0.lock().failed.clone() { cancel.store(true, Relaxed); anyhow::bail!(f) } }
+            if let Some(n) = &net { if let Some(f) = n.buf.0.lock().failed.clone() { cancel.store(true, Relaxed); anyhow::bail!(f) } }
             cancel.store(true, Relaxed);
             return Err(e.into());
         }
@@ -335,7 +373,7 @@ fn open_cancellable(src: Source, cancel: Arc<AtomicBool>) -> anyhow::Result<Trac
         (Some(n), None) if n > 0 => Some(n * 1000 / src_rate.max(1) as u64),
         _ => None,
     }.filter(|ms| *ms > 1000 && *ms < 6 * 3600 * 1000);
-    Ok(Track { track_id: track.id, tb: params.time_base, format, dec, src_rate, cancel, rs: None, skip, len_ms })
+    Ok(Track { track_id: track.id, tb: params.time_base, format, dec, src_rate, cancel, rs: None, skip, len_ms, net, asked: 0, at: 0 })
 }
 
 impl Track {
@@ -371,7 +409,15 @@ impl Track {
         }
     }
 
+    /// All of it is on this computer: going to another place takes no time.
+    fn here(&self) -> bool { self.net.as_ref().is_none_or(|n| n.whole()) }
+    fn fed(&self) -> bool { self.net.as_ref().is_none_or(|n| n.fed()) }
     fn seek(&mut self, ms: u64) -> u64 {
+        self.asked = ms;
+        self.at = self.go(ms);
+        self.at
+    }
+    fn go(&mut self, ms: u64) -> u64 {
         let to = SeekTo::Time { time: Time::from(ms as f64 / 1000.0), track_id: Some(self.track_id) };
         match self.format.seek(SeekMode::Accurate, to) {
             Ok(s) => {
@@ -633,28 +679,33 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
     let (mut cur_base, mut dec_frames) = (0u64, 0u64);
     // The next song: opened on a helper thread as soon as it is known (a stream starts downloading at once), so the
     // blend can start on time even when the song isn't on disk yet. (track or "still opening", end ms, fade ms)
-    let mut preload: Option<(Next, u64, u64)> = None;
+    let mut preload: Option<(Next, u64, u64, String)> = None;
+    // The song that is being blended in or waited for: the window learns from the engine which one it hears. (It used to look it
+    // up in its own notes, and a seek near the end had just cleared them: the next song played under the last one's name.)
+    let mut coming = String::new();
     let mut fade: Option<Fade> = None;
     // Ring frame index where the next song starts being heard (then the UI moves on).
     let mut marker: Option<u64> = None;
     let mut first_sound = false;
     // A song being opened for Cmd::Load, on a helper thread: meanwhile the engine still answers pause, seek and the
     // next click (opening a stream can take seconds — a minute through a slow VPN — and used to freeze all controls).
-    let mut opening: Option<(Receiver<anyhow::Result<Track>>, u64)> = None;
-    let mut opening_cancel = Arc::new(AtomicBool::new(false));
-    // The next song, still opening when the current one ended (the old song's tail plays out meanwhile).
-    let mut awaiting: Option<(Next, std::time::Instant)> = None;
-    // The wait for it failed: report the end once what is buffered has played.
-    let mut end_when_drained = false;
+    let mut opening: Option<(Next, u64)> = None;
     // Where the next song's own clock starts when it becomes the one heard (ms of skipped leading silence).
     let mut next_start_ms: u64 = 0;
     // Paused (or nothing to play) for a while: the sound card is let go, so an idle player costs no processor time and
     // the card can sleep. It opens again before the next sound; what was decoded ahead stays in the ring.
     let mut quiet_since: Option<std::time::Instant> = None;
     let mut asleep = false;
+    /// The song goes on from there.
+    macro_rules! go_to { ($t:expr, $ms:expr) => {{
+        let (mut t, ms) = ($t, $ms);
+        ring.clear(); marker = None; pushed = 0; finished = false; dec_frames = 0; sh.frames.store(0, Relaxed);
+        if t.here() { cur_base = t.seek(ms); sh.base_ms.store(cur_base, Relaxed); track = Some(t) }
+        else { cur_base = ms; sh.base_ms.store(ms, Relaxed); sh.buffering.store(true, Relaxed); opening = Some((Next::moved(t, ms), ms)) }
+    }} }
     loop {
         crate::diag::audio_beat();
-        let quiet = sh.paused.load(Relaxed) || (track.is_none() && ring.is_empty() && opening.is_none() && awaiting.is_none());
+        let quiet = sh.paused.load(Relaxed) || (track.is_none() && ring.is_empty() && opening.is_none());
         if !quiet { quiet_since = None } else if quiet_since.is_none() { quiet_since = Some(std::time::Instant::now()) }
         // With an output picked in the player it stays open: a reopened stream starts on the system default for a moment.
         if !asleep && output.is_some() && long_quiet(quiet_since.map(|t| t.elapsed())) && crate::settings::get().linux_sink.is_empty() { output = None; asleep = true }
@@ -671,10 +722,9 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
                         // A different sample rate: what is buffered no longer fits, so continue from the current position.
                         out_rate = o.rate; sh.rate.store(out_rate, Relaxed);
                         let pos = sh.position_ms();
-                        if let Some(t) = track.as_mut() {
-                            ring.clear(); fade = None; marker = None; pushed = 0;
-                            let at = t.seek(pos);
-                            sh.base_ms.store(at, Relaxed); sh.frames.store(0, Relaxed); finished = false; cur_base = at; dec_frames = 0;
+                        if let Some(t) = track.take() {
+                            if fade.take().is_some() { coming.clear(); let _ = events.send(Event::Dropped); }
+                            go_to!(t, pos);
                         }
                         high = out_rate as usize * 2 * 2; fpms = out_rate as u64;
                         // The equalizer's filters are computed for the sample rate.
@@ -689,109 +739,115 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
                 // The new song is heard from where its music begins (leading silence skipped by the blend):
                 // its clock (and so the lyrics) starts there too, not at 0.
                 sh.base_ms.store(next_start_ms, Relaxed); next_start_ms = 0;
-                timing("next song heard");
-                let _ = events.send(Event::Advanced);
+                timing(&format!("next song heard: {coming}"));
+                let _ = events.send(Event::Advanced(std::mem::take(&mut coming)));
             }
         }
-        let busy = track.is_some() && !finished && ring.len() < high;
+        // A download slower than the music: waited for here, between commands, not inside the song's reader.
+        let hungry = track.as_ref().is_some_and(|t| !t.fed());
+        let busy = track.is_some() && !finished && ring.len() < high && !hungry;
         let cmd = if busy { rx.try_recv().ok() } else { rx.recv_timeout(Duration::from_millis(if asleep { 500 } else { 30 })).ok() };
         if let Some(cmd) = cmd {
+            // Another song from here on: this one, from there (none yet: it is still being looked up).
+            let (mut turn, mut loading) = (None::<Option<(Next, u64)>>, true);
             match cmd {
                 Cmd::Load(src, start_ms) => {
                     timing(match &src { Source::File(_) => "load: local file", Source::Remote { .. } => "load: resolved stream", Source::YtDlp { .. } => "load: yt-dlp" });
-                    first_sound = true;
-                    track = None; ring.clear(); finished = false; fade = None; preload = None; marker = None; pushed = 0;
-                    awaiting = None; end_when_drained = false;
-                    sh.frames.store(0, Relaxed); sh.base_ms.store(0, Relaxed); sh.loaded.store(false, Relaxed);
-                    sh.buffering.store(true, Relaxed);
-                    // A song still opening for an earlier click is simply dropped (its result is thrown away).
-                    opening_cancel.store(true, Relaxed);
-                    opening_cancel = Arc::new(AtomicBool::new(false));
-                    let (tx, rx, cancel) = { let (tx, rx) = crossbeam_channel::bounded(1); (tx, rx, opening_cancel.clone()) };
-                    let _ = std::thread::Builder::new().name("audio-open".into()).spawn(move || { let _ = tx.send(open_cancellable(src, cancel)); });
-                    opening = Some((rx, start_ms));
+                    turn = Some(Some((Next::aside(src, start_ms), start_ms)));
+                }
+                Cmd::Quiet { loading: l } => { turn = Some(None); loading = l }
+                Cmd::Go(id) => {
+                    let next = match preload.take() {
+                        Some((next, _, _, have)) if have == id => Some(next),
+                        // It has begun to blend in, or what is left of the old song still plays before it.
+                        _ if coming == id => fade.take().map(|f| f.next).or_else(|| marker.and(track.take())).map(|mut t| { t.seek(0); Next::Ready(Ok(t)) }),
+                        _ => None,
+                    };
+                    match next {
+                        Some(next) if !matches!(next, Next::Ready(Err(_))) => { timing(&format!("load: opened ahead: {id}")); turn = Some(Some((next, 0))) }
+                        _ => { let _ = events.send(Event::Reload(0)); }
+                    }
                 }
                 Cmd::Pause(p) => sh.paused.store(p, Relaxed),
                 // Still opening: start there once it is open.
-                Cmd::Seek(ms) if opening.is_some() => { if let Some(o) = opening.as_mut() { o.1 = ms } sh.base_ms.store(ms, Relaxed) }
+                Cmd::Seek(ms) if opening.is_some() => {
+                    if let Some((next, want)) = opening.as_mut() { *want = ms; if let Next::Opening(_, Halt { hurry: Some(h), .. }) = next { h.store(true, Relaxed) } }
+                    sh.base_ms.store(ms, Relaxed)
+                }
                 Cmd::Seek(ms) => {
                     // Which song is the user looking at? The new one is shown from the moment it is heard (`marker`),
                     // while the decoder runs ~2 s ahead of the speakers:
                     if marker.is_some() && fade.is_none() && track.is_some() {
                         // the decoder already finished the blend into the next song, but the old one is still shown:
                         // that one is gone from here, so playback loads it again.
-                        ring.clear(); marker = None; pushed = 0; track = None; preload = None; sh.loaded.store(false, Relaxed);
+                        ring.clear(); marker = None; pushed = 0; track = None; preload = None; coming.clear(); sh.loaded.store(false, Relaxed);
                         let _ = events.send(Event::Reload(ms));
                     } else {
                         if marker.is_none() {
                             // the next song is already shown while the old one still fades out: the seek is for the new one.
                             if let Some(f) = fade.take() { sh.duration_ms.store(f.next.len_ms.unwrap_or(0), Relaxed); track = Some(f.next); }
                         }
-                        if let Some(t) = track.as_mut() {
-                            ring.clear(); fade = None; marker = None; pushed = 0;
-                            let at = t.seek(ms);
-                            sh.base_ms.store(at, Relaxed); sh.frames.store(0, Relaxed); finished = false; cur_base = at; dec_frames = 0;
-                        }
+                        if let Some(t) = track.take() {
+                            if fade.take().is_some() { coming.clear(); let _ = events.send(Event::Dropped); }
+                            timing(&format!("seek to {ms} ms of {:?}{}", t.len_ms, if t.here() { "" } else { ", still coming" }));
+                            go_to!(t, ms);
+                        } else if sh.buffering.load(Relaxed) { sh.base_ms.store(ms, Relaxed) } // still being looked up: shown there, started there
                     }
                 },
-                Cmd::Stop => { opening_cancel.store(true, Relaxed); opening = None; awaiting = None; end_when_drained = false; track = None; ring.clear(); fade = None; preload = None; marker = None; pushed = 0; sh.loaded.store(false, Relaxed); sh.frames.store(0, Relaxed); sh.base_ms.store(0, Relaxed) }
-                Cmd::Preload { src, end_ms, fade_ms } => if fade.is_none() { timing(&format!("preload, fade {fade_ms} ms")); preload = Some((Next::open(src), end_ms, fade_ms)) },
-                Cmd::ClearPreload => if fade.is_none() { preload = None },
+                // During a blend too: that one has its song already, this is the one after it. (It used to be refused then, and the song after
+                // every blend started from nothing.)
+                Cmd::Preload { id, src, end_ms, fade_ms } => { timing(&format!("preload {id}, fade {fade_ms} ms")); preload = Some((Next::open(src), end_ms, fade_ms, id)) }
+                Cmd::ClearPreload => preload = None,
                 Cmd::Device => checked = std::time::Instant::now() - Duration::from_secs(10),
+            }
+            if let Some(to) = turn {
+                track = None; ring.clear(); finished = false; fade = None; preload = None; marker = None; pushed = 0; coming.clear();
+                sh.frames.store(0, Relaxed); sh.base_ms.store(to.as_ref().map_or(0, |t| t.1), Relaxed); sh.loaded.store(false, Relaxed);
+                sh.buffering.store(loading, Relaxed);
+                first_sound = to.is_some();
+                // A song still opening for an earlier click is dropped here, and its download with it.
+                opening = to;
             }
             continue;
         }
         // The song asked for is open (or failed to open).
-        if let Some((rx, _)) = opening.as_ref() {
-            match rx.try_recv() {
-                Ok(r) => {
-                    let start_ms = opening.take().map_or(0, |o| o.1);
-                    match r {
-                        Ok(mut t) => {
-                            let at = if start_ms > 0 { t.seek(start_ms) } else { 0 };
-                            sh.base_ms.store(at, Relaxed); cur_base = at; dec_frames = 0;
-                            sh.duration_ms.store(t.len_ms.unwrap_or(0), Relaxed);
-                            track = Some(t); sh.loaded.store(true, Relaxed); timing("source open");
-                        }
-                        Err(e) => { sh.buffering.store(false, Relaxed); let _ = events.send(Event::Error(e.to_string())); }
-                    }
+        if opening.as_mut().is_some_and(|o| o.0.ready()) {
+            let (next, want) = opening.take().unwrap();
+            match next.take() {
+                // Another place was asked for meanwhile.
+                Ok(t) if t.asked != want => opening = Some((Next::moved(t, want), want)),
+                Ok(t) => {
+                    sh.base_ms.store(t.at, Relaxed); cur_base = t.at; dec_frames = 0;
+                    sh.duration_ms.store(t.len_ms.unwrap_or(0), Relaxed);
+                    track = Some(t); sh.loaded.store(true, Relaxed); timing("source open");
                 }
-                Err(crossbeam_channel::TryRecvError::Disconnected) => {
-                    opening = None; sh.buffering.store(false, Relaxed);
-                    let _ = events.send(Event::Error("the song could not be opened".into()));
-                }
-                Err(_) => {}
+                Err(e) => { sh.buffering.store(false, Relaxed); let _ = events.send(Event::Error(e.to_string())); }
             }
         }
-        // The next song finished opening after the current one ended: it plays as soon as the old tail is heard.
-        if let Some((next, since)) = awaiting.as_mut() {
-            if next.ready() || since.elapsed() > Duration::from_secs(12) {
-                match awaiting.take().and_then(|(n, _)| n.take()) {
-                    Some(t) => {
-                        sh.duration_ms.store(t.len_ms.unwrap_or(0), Relaxed);
-                        track = Some(t); cur_base = 0; dec_frames = 0; finished = false; marker = Some(pushed); next_start_ms = 0;
-                    }
-                    None => end_when_drained = true,
-                }
-            }
-        }
-        if end_when_drained && ring.is_empty() { end_when_drained = false; sh.loaded.store(false, Relaxed); let _ = events.send(Event::Ended); }
         if track.is_none() { continue }
+        let mut over = false;
         if finished {
-            if ring.is_empty() { track = None; sh.loaded.store(false, Relaxed); let _ = events.send(Event::Ended); }
-            continue;
+            // The next song was still opening when this one ran out, and is open now, before the silence: it follows without a gap.
+            if preload.as_mut().is_some_and(|p| p.0.ready()) { finished = false; over = true }
+            else {
+                if ring.is_empty() { track = None; sh.loaded.store(false, Relaxed); let _ = events.send(Event::Ended); }
+                continue;
+            }
         }
-        if ring.len() >= high { sh.buffering.store(false, Relaxed); continue }
+        if !over && ring.len() >= high { sh.buffering.store(false, Relaxed); continue }
+        if !over && track.as_ref().is_some_and(|t| !t.fed()) { if ring.is_empty() { sh.buffering.store(true, Relaxed) } continue }
         // Time to start blending into the preloaded song?
         let cur_ms = cur_base + dec_frames * 1000 / fpms;
-        if fade.is_none() {
-            if let Some((next, end_ms, fade_ms)) = preload.as_mut() {
+        if fade.is_none() && !over {
+            if let Some((next, end_ms, fade_ms, _)) = preload.as_mut() {
                 // The file's own length is exact; the catalogue's is rounded to whole seconds (a blend could start late).
                 let end_ms = track.as_ref().and_then(|t| t.len_ms).unwrap_or(*end_ms);
                 // Only once the next song is open (a stream may still be starting): then the blend begins.
-                if *fade_ms > 0 && end_ms > *fade_ms && cur_ms + *fade_ms >= end_ms && next.ready() {
-                    let (next, _, fade_ms) = preload.take().unwrap();
-                    if let Some(next) = next.take() {
+                if *fade_ms > 0 && end_ms > *fade_ms && cur_ms + *fade_ms >= end_ms && next.fed() {
+                    let (next, _, fade_ms, id) = preload.take().unwrap();
+                    if let Ok(next) = next.take() {
+                        timing(&format!("blend into {id}"));
+                        coming = id;
                         // Close to the end already (the stream was slow to start): blend over what is left.
                         let left = end_ms.saturating_sub(cur_ms).clamp(500, fade_ms);
                         timing(&format!("blend starts ({left} ms)"));
@@ -802,8 +858,7 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
             }
         }
         let t = track.as_mut().unwrap();
-        let step = t.next(&mut scratch);
-        let ended = match step {
+        let ended = over || match t.next(&mut scratch) {
             Ok(Some(pcm)) => {
                 let pcm = t.resample(pcm, out_rate);
                 dec_frames += (pcm.len() / 2) as u64;
@@ -854,15 +909,11 @@ fn run(rx: Receiver<Cmd>, events: Sender<Event>, sh: Arc<Shared>) {
         if !ended { continue }
         // The current song is over (or fully blended out): continue with the next one, if it is ready.
         if fade.is_none() {
-            if let Some((mut next, _, _)) = preload.take() {
-                if !next.ready() {
-                    // Still opening (a slow stream): the old song's tail plays out while the engine keeps answering;
-                    // the next song starts the moment it is open (at most 12 s later).
-                    awaiting = Some((next, std::time::Instant::now()));
-                    track = None;
-                    continue;
-                }
-                if let Some(next) = next.take() { fade = Some(Fade { next, len: 0, done: 0, buf: VecDeque::new(), next_dec: 0, next_eof: false, quiet: 0, lead_in: false, attack: 0, dropped: 0 }); marker = Some(pushed); next_start_ms = 0 }
+            // Still opening (a slow stream): what is decoded plays out; then the window goes on to that song, says that it is loading,
+            // and takes over this very stream (Cmd::Go).
+            if preload.as_mut().is_some_and(|p| !p.0.ready()) { finished = true; continue }
+            if let Some((next, _, _, id)) = preload.take() {
+                if let Ok(next) = next.take() { coming = id; fade = Some(Fade { next, len: 0, done: 0, buf: VecDeque::new(), next_dec: 0, next_eof: false, quiet: 0, lead_in: false, attack: 0, dropped: 0 }); marker = Some(pushed); next_start_ms = 0 }
             }
         }
         match fade.take() {
@@ -896,27 +947,49 @@ pub fn timing(what: &str) {
     eprintln!("[timing] {:>6} ms  {what}", T0.lock().elapsed().as_millis());
 }
 
-/// The next song, opened on its own thread (opening a stream waits for the network).
-enum Next { Ready(Option<Track>), Opening(Receiver<anyhow::Result<Track>>) }
+/// A song that is open, or being opened on its own thread (opening a stream waits for the network). Dropped while it opens, it
+/// stops its download.
+enum Next { Ready(anyhow::Result<Track>), Opening(Receiver<anyhow::Result<Track>>, Halt) }
+struct Halt { cancel: Option<Arc<AtomicBool>>, hurry: Option<Arc<AtomicBool>> }
+impl Drop for Halt { fn drop(&mut self) { if let Some(c) = &self.cancel { c.store(true, Relaxed) } } }
 impl Next {
     fn open(src: Source) -> Self {
-        if let Source::File(_) = &src { return Next::Ready(open(src).ok()) } // a file opens at once
+        if let Source::File(_) = &src { return Next::Ready(open(src)) } // a file opens at once
+        Self::aside(src, 0)
+    }
+    /// Opened, and taken to its place, on a thread of its own.
+    fn aside(src: Source, start_ms: u64) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let c = cancel.clone();
+        Self::on_thread(Halt { cancel: Some(cancel), hurry: None }, move || { let mut t = open_cancellable(src, c)?; if start_ms > 0 { t.seek(start_ms); } Ok(t) })
+    }
+    /// Another place in a song that has not all come yet: it may still have to come over the network, and the engine does not wait
+    /// for that itself (nothing answered then: not "pause", not "next").
+    fn moved(mut t: Track, ms: u64) -> Self {
+        let hurry = t.net.as_ref().map(|n| n.hurry.clone());
+        if let Some(h) = &hurry { h.store(false, Relaxed) }
+        Self::on_thread(Halt { cancel: Some(t.cancel.clone()), hurry }, move || { t.seek(ms); Ok(t) })
+    }
+    fn on_thread(halt: Halt, f: impl FnOnce() -> anyhow::Result<Track> + Send + 'static) -> Self {
         let (tx, rx) = crossbeam_channel::bounded(1);
-        let _ = std::thread::Builder::new().name("audio-next".into()).spawn(move || { let _ = tx.send(open(src)); });
-        Next::Opening(rx)
+        let _ = std::thread::Builder::new().name("audio-open".into()).spawn(move || { let _ = tx.send(f()); });
+        Next::Opening(rx, halt)
     }
     /// Done opening (successfully or not)?
     fn ready(&mut self) -> bool {
-        if let Next::Opening(rx) = self {
+        if let Next::Opening(rx, halt) = self {
             match rx.try_recv() {
-                Ok(r) => *self = Next::Ready(r.ok()),
-                Err(crossbeam_channel::TryRecvError::Disconnected) => *self = Next::Ready(None),
+                // From here on the song itself stops its download when it is dropped.
+                Ok(r) => { halt.cancel = None; *self = Next::Ready(r) }
+                Err(crossbeam_channel::TryRecvError::Disconnected) => *self = Next::Ready(Err(anyhow::anyhow!("the song could not be opened"))),
                 Err(_) => return false,
             }
         }
         true
     }
-    fn take(self) -> Option<Track> { match self { Next::Ready(t) => t, Next::Opening(rx) => rx.try_recv().ok().and_then(|r| r.ok()) } }
+    /// Open, and enough of it here to blend into (or it will never be).
+    fn fed(&mut self) -> bool { self.ready() && match self { Next::Ready(Ok(t)) => t.fed(), _ => true } }
+    fn take(mut self) -> anyhow::Result<Track> { self.ready(); match self { Next::Ready(r) => r, Next::Opening(..) => Err(anyhow::anyhow!("still opening")) } }
 }
 
 /// Below this a sample counts as silence (about −50 dBFS).
@@ -1044,6 +1117,52 @@ mod tests {
         assert!(o[50] > 240 && o[10] < 110 && o[10] > o[95], "{o:?}");
         assert!(o.iter().all(|v| *v >= 30), "every bar is seen");
         assert!(outline(&vec![0.0; 500], 100).iter().all(|v| *v >= 30));
+    }
+    /// PM_SONGS=<folder with songs>: a seek lands where it was asked to, near the end too.
+    #[test]
+    #[ignore]
+    fn seeks_land_where_asked() {
+        let mut bad = 0;
+        for f in std::fs::read_dir(std::env::var("PM_SONGS").unwrap()).unwrap().flatten() {
+            let mut t = match open(Source::File(f.path())) { Ok(t) => t, Err(e) => { println!("{:?}: {e:#}", f.file_name()); continue } };
+            let len = t.len_ms.unwrap_or(0);
+            let mut scratch = vec![];
+            for to in [30_000, len / 2, len.saturating_sub(20_000), len.saturating_sub(7_000), len.saturating_sub(2_000), 1000] {
+                let at = t.seek(to);
+                let left = { let mut n = 0u64; if to + 21_000 > len { while let Ok(Some(p)) = t.next(&mut scratch) { n += p.len() as u64 / 2 } } n * 1000 / t.src_rate as u64 };
+                let ok = at.abs_diff(to) < 1500 && (to + 21_000 <= len || (at + left).abs_diff(len) < 1500);
+                if !ok { bad += 1; println!("{:?} len {len}: asked {to}, landed {at}, {left} ms left after it", f.file_name()) }
+            }
+        }
+        assert_eq!(bad, 0);
+    }
+    /// The same while the song is still arriving: `rate` bytes a second.
+    #[test]
+    #[ignore]
+    fn seeks_while_it_downloads() {
+        let mut bad = 0;
+        let mut files: Vec<_> = std::fs::read_dir(std::env::var("PM_SONGS").unwrap()).unwrap().flatten().map(|f| f.path()).collect();
+        files.sort_by_key(|f| std::cmp::Reverse(f.metadata().unwrap().len()));
+        for f in files.into_iter().take(6) {
+            for part in [2, 8] {
+                let data = std::fs::read(&f).unwrap();
+                let size = data.len() as u64;
+                let buf = Arc::new((Mutex::new(Buf { data: vec![], done: false, failed: None }), Condvar::new()));
+                let b = buf.clone();
+                std::thread::spawn(move || { for c in data.chunks(64 * 1024) { std::thread::sleep(Duration::from_millis(20)); b.0.lock().data.extend_from_slice(c); b.1.notify_all(); } b.0.lock().done = true; b.1.notify_all(); });
+                let src = RemoteSource { buf: buf.clone(), size, pos: Default::default(), cancel: Default::default(), hurry: Default::default() };
+                let mut hint = Hint::new(); hint.with_extension("webm");
+                let mut t = track_of(Box::new(src), hint, Arc::new(AtomicBool::new(false)), None).unwrap();
+                while (buf.0.lock().data.len() as u64) < size / part { std::thread::sleep(Duration::from_millis(5)) }
+                let len = t.len_ms.unwrap_or(0);
+                let (to, t0) = (len.saturating_sub(7000), std::time::Instant::now());
+                let at = t.seek(to);
+                let ok = at.abs_diff(to) < 1500;
+                if !ok { bad += 1 }
+                println!("{:?} 1/{part} here: asked {to}, landed {at} after {:.1} s{}", f.file_name().unwrap(), t0.elapsed().as_secs_f32(), if ok { "" } else { "   WRONG" });
+            }
+        }
+        assert_eq!(bad, 0);
     }
     #[test]
     fn lowering_keeps_speech_and_drops_the_rest() {

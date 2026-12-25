@@ -7,6 +7,8 @@ pub mod pages;
 pub mod player;
 pub mod settings_ui;
 pub mod stats;
+#[cfg(target_os = "linux")]
+mod smooth;
 pub mod wrapped;
 
 use crate::model::{Item, Song};
@@ -199,6 +201,18 @@ pub fn open(item: &Item, context: Option<(Vec<Song>, Option<String>)>) {
 }
 
 const CSS: &str = include_str!("../../assets/style.css");
+/// How long movements take against the numbers in the style sheet and the scripts (Settings → General): 0 = nothing moves.
+fn pace_of(speed: u32) -> f64 { if speed == 0 { 0.0 } else { (68.0 / speed.clamp(25, 400) as f64 * 1000.0).round() / 1000.0 } }
+/// So long does something of `ms` take at the chosen speed.
+pub fn paced_ms(ms: u64) -> u64 { (ms as f64 * pace_of(SETTINGS.peek().anim_speed)).round() as u64 }
+/// The style sheet with every movement lasting `k` times as long. What goes round for ever (waiting, playing) keeps its time.
+fn paced(css: &str, k: f64) -> String {
+    static RULE: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(r"\b(?:transition|animation)(?:-duration|-delay)?\s*:[^;}]*").unwrap());
+    static TIME: once_cell::sync::Lazy<regex::Regex> = once_cell::sync::Lazy::new(|| regex::Regex::new(r"(\d*\.?\d+)(m?s)\b").unwrap());
+    RULE.replace_all(css, |c: &regex::Captures| if c[0].contains("infinite") { c[0].to_string() } else {
+        TIME.replace_all(&c[0], |t: &regex::Captures| format!("{}{}", (t[1].parse::<f64>().unwrap_or(0.0) * k * 1000.0).round() / 1000.0, &t[2])).into_owned()
+    }).into_owned()
+}
 
 fn hex(c: u32) -> String { format!("#{:06x}", c & 0xffffff) }
 fn luminance(c: u32) -> f32 { let (r, g, b) = ((c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32); (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 }
@@ -225,6 +239,15 @@ pub fn App() -> Element {
             // A mouse-wheel notch glides instead of jumping a whole step.
             settings.set_enable_smooth_scrolling(true);
         }
+        smooth::attach(&view, crate::settings::get().anim_full);
+        // What must go on while nobody sees the window: it is not drawn then, and Dioxus waits for that, so its own loop stands still.
+        let window = dioxus::desktop::window();
+        gtk::glib::timeout_add_local(std::time::Duration::from_millis(400), move || {
+            crate::diag::ui_beat();
+            // The app was started again (or a media widget asks for it): this window comes forward.
+            if crate::instance::take_show() { window.set_visible(true); window.set_minimized(false); window.set_focus(); }
+            gtk::glib::ControlFlow::Continue
+        });
     });
     // Tray: the close button / shortcut hides the window (music keeps playing); the tray menu brings it back.
     use_hook(|| {
@@ -303,6 +326,8 @@ pub fn App() -> Element {
                         if matches!(r, Route::Album(_) | Route::Playlist(_) | Route::Local(_) | Route::Liked | Route::Downloads | Route::History | Route::Artist(_) | Route::Results(_)) { *QUEUE_FROM.write() = Some((t, r)) }
                     }
                 }
+                // Another song starts at its beginning: the bar does not wait at the place of the one before.
+                if st.playing && st.current().map(|s| &s.id) != PSTATE.peek().current().map(|s| &s.id) { *POS.write() = 0 }
                 *PSTATE.write() = st;
                 match bg(async move { rx.changed().await.map(|_| rx) }).await { Ok(r) => rx = r, Err(_) => break }
             }
@@ -332,6 +357,7 @@ pub fn App() -> Element {
             let mut settings_v = crate::settings::version();
             loop {
                 sleep_ms(250).await;
+                #[cfg(not(target_os = "linux"))]
                 crate::diag::ui_beat();
                 // Settings changed outside the window (the phone changed what is synced, the volume…).
                 let v = crate::settings::version();
@@ -345,6 +371,7 @@ pub fn App() -> Element {
                 if *BUFFERING.peek() != b { *BUFFERING.write() = b }
                 dl::sync();
                 // The app was started again: show this window instead of a second one.
+                #[cfg(not(target_os = "linux"))]
                 if crate::instance::take_show() { let w = dioxus::desktop::window(); w.set_visible(true); w.set_minimized(false); w.set_focus(); }
                 // A shared playlist opened from its page: show it with "Save to library" / "Play".
                 if let Some(l) = crate::instance::take_link() {
@@ -354,16 +381,10 @@ pub fn App() -> Element {
                 if *FAILED.peek() != f { *FAILED.write() = f }
                 let c = *crate::covers::PROGRESS.lock();
                 if *COVERS.peek() != c { *COVERS.write() = c }
+                n += 1;
                 if n % 20 == 0 {
                     let u = crate::update::AVAILABLE.lock().clone().filter(|r| SETTINGS.peek().update_check && SETTINGS.peek().update_skipped != r.version);
                     if *UPDATE.peek() != u { *UPDATE.write() = u }
-                }
-                n += 1;
-                if n % 4 == 0 {
-                    bg(async move {
-                        playback::tick();
-                        if n % 40 == 0 { playback::persist_queue() }
-                    }).await;
                 }
             }
         });
@@ -383,16 +404,24 @@ pub fn App() -> Element {
     let on_accent = if luminance(accent) > 0.52 { "#0e0e14" } else { "#fff" };
     let r = route();
     let page = format!("{r:?}");
-    let panel = PANEL.read().is_some();
     let lib_w = if s.library_collapsed { 70 } else { s.library_width.clamp(220, 640) };
-    let vars = format!("--bg:{};--fg:{};color-scheme:{};--accent:{};--on-accent:{on_accent};--lib-w:{lib_w}px;--panel:{};", hex(s.theme_bg), hex(fg), if light { "light" } else { "dark" }, hex(accent), if panel { "382px" } else { "0px" });
+    let vars = format!("--bg:{};--fg:{};color-scheme:{};--accent:{};--on-accent:{on_accent};--lib-w:{lib_w}px;", hex(s.theme_bg), hex(fg), if light { "light" } else { "dark" }, hex(accent));
     // Interface scale (Settings → General): zooms the whole web view, so layouts reflow instead of blurring.
     let scale = s.ui_scale;
     use_effect(use_reactive!(|scale| { let _ = dioxus::desktop::window().webview.zoom(scale.clamp(50, 300) as f64 / 100.0); }));
+    // How fast things move, and how many pictures a second.
+    let speed = s.anim_speed;
+    let css = use_memo(use_reactive!(|speed| paced(CSS, pace_of(speed))));
+    use_effect(use_reactive!(|speed| { document::eval(&format!("window.pmPace={}", pace_of(speed))); }));
+    #[cfg(target_os = "linux")]
+    {
+        let full = s.anim_full;
+        use_effect(use_reactive!(|full| { use dioxus::desktop::wry::WebViewExtUnix; smooth::set(&dioxus::desktop::window().webview.webview(), full) }));
+    }
     let mut cls = String::from("app");
-    for (on, c) in [(light, " light"), (s.theme_image, " has-bg"), (!s.theme_aura, " no-aura"), (*FULL.read(), " stage"), (panel, " paneled")] { if on { cls += c } }
+    for (on, c) in [(light, " light"), (s.theme_image, " has-bg"), (!s.theme_aura, " no-aura"), (*FULL.read(), " stage")] { if on { cls += c } }
     rsx! {
-        style { {CSS} }
+        style { "{css}" }
         div { class: "{cls}", style: "{vars}", "data-playing": if *PLAYING.read() { "1" } else { "0" }, tabindex: "0",
             onkeydown: move |e: KeyboardEvent| {
                 // Space = play / pause, unless typing in a field.
@@ -443,7 +472,7 @@ pub fn App() -> Element {
                     Route::Genre(id, name) => rsx! { pages::Genre { id, name } },
                 }
             }
-            if panel { player::SidePanel {} }
+            player::SidePanel {}
             player::PlayerOverlay {}
             player::PlayerBar {}
             if MENU.read().is_some() { components::Menu {} }
@@ -498,6 +527,7 @@ fn Canvas() -> Element {
                 div { class: "aura",
                     div { class: if second { "aura-l" } else { "aura-l on" }, style: light_of(Some(&a)) }
                     div { class: if second { "aura-l on" } else { "aura-l" }, style: light_of(Some(&b)) }
+                    div { class: "aura-dim" }
                     div { class: "aura-veil" }
                 }
                 // Keyed by its page: another page's light fades in anew. assets/motion.js moves it with the page's scrolling.
@@ -523,4 +553,31 @@ pub fn greeting() -> String {
 fn local_offset_secs() -> i64 {
     // The system's current UTC offset (works the same on Linux and Windows).
     chrono::Local::now().offset().local_minus_utc() as i64
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pace_of, paced};
+    #[test]
+    fn speed_of_movements() {
+        assert_eq!([0, 50, 100, 200, 300].map(pace_of), [0.0, 1.36, 0.68, 0.34, 0.227]);
+        // Out of the slider's range (a settings file changed by hand).
+        assert_eq!([pace_of(1), pace_of(9999)], [pace_of(25), pace_of(400)]);
+    }
+    #[test]
+    fn times_in_the_style_sheet() {
+        assert_eq!(paced("a{transition:transform .5s var(--spring), opacity 200ms ease .1s;width:5px}b{animation: pop 1s both; animation-delay: -.8s}", 0.5),
+            "a{transition:transform 0.25s var(--spring), opacity 100ms ease 0.05s;width:5px}b{animation: pop 0.5s both; animation-delay: -0.4s}");
+        // What goes round for ever keeps its time; so does everything that is no movement.
+        let same = ".spin{animation: spin .9s linear infinite} .a5s{margin:1s} @keyframes x{to{opacity:1}} i{color:#123}";
+        assert_eq!(paced(same, 3.0), same);
+        // The app's own sheet: nothing but times changes, and at 0 none is left.
+        let (css, time) = (include_str!("../../assets/style.css"), regex::Regex::new(r"\d*\.?\d+m?s\b").unwrap());
+        let bare = |s: &str| time.replace_all(s, "T").into_owned();
+        assert_eq!(bare(&paced(css, 0.31)), bare(css));
+        let still = paced(css, 0.0);
+        for rule in regex::Regex::new(r"\b(?:transition|animation)\s*:[^;}]*").unwrap().find_iter(&still).filter(|r| !r.as_str().contains("infinite")) {
+            assert!(!time.find_iter(rule.as_str()).any(|t| t.as_str().trim_end_matches(['m', 's']).parse::<f64>().unwrap() > 0.0), "{}", rule.as_str());
+        }
+    }
 }

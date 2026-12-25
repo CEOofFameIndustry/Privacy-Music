@@ -1277,5 +1277,16 @@
  "zg": "new: {0}",
  "zh": "The last 14 days",
  "zi": "Show more",
- "zj": "Counted only on this computer. A play counts after 30 seconds; songs are ordered by plays, artists and albums by time."
+ "zj": "Counted only on this computer. A play counts after 30 seconds; songs are ordered by plays, artists and albums by time.",
+ "zk": "Highest word accuracy",
+ "zl": "A second, larger model (60 MB) listens to the song too. A third fewer big misses, but the computer works on a song three times as long",
+ "zm": "Animations",
+ "zn": "Off: everything changes at once, without movement",
+ "zo": "Animation speed",
+ "zp": "Further right is faster",
+ "zq": "Frames per second",
+ "zr": "Your screen shows up to {0}. More frames are smoother, but more work for the graphics card and the battery",
+ "zs": "Your screen shows 60, so there will be a difference only on a faster screen",
+ "zt": "Drag a row to change the order. The eye shows or hides a block. Saved only on this device.",
+ "zu": "Drag a song to change the order."
 }

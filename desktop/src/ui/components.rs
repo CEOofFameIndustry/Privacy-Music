@@ -262,7 +262,7 @@ pub static NEW_PLAYLIST: GlobalSignal<bool> = Signal::global(|| false);
 pub fn NewPlaylistDialog() -> Element {
     let mut name = use_signal(String::new);
     let close = move || *NEW_PLAYLIST.write() = false;
-    let mut create = move || { let n = name.peek().trim().to_string(); if n.is_empty() { return } let id = db::create_playlist(&n); *NEW_PLAYLIST.write() = false; go(Route::Local(id)); toast(tr!("Плейлист створено")) };
+    let create = move || { let n = name.peek().trim().to_string(); if n.is_empty() { return } let id = db::create_playlist(&n); *NEW_PLAYLIST.write() = false; go(Route::Local(id)); toast(tr!("Плейлист створено")) };
     rsx! {
         div { class: "scrim dim", onclick: move |_| close() }
         div { class: "dialog",
@@ -409,12 +409,19 @@ pub fn ItemCard(item: Item) -> Element {
 }
 
 #[component]
-pub fn ShelfView(shelf: Shelf, #[props(default)] on_refresh: Option<EventHandler<()>>) -> Element {
+pub fn ShelfView(shelf: Shelf, #[props(default)] on_refresh: Option<EventHandler<()>>, /** At the top of its page: drawn at once. The others wait until they come near (assets/ui.js). */ #[props(default)] eager: bool) -> Element {
+    let mut near = use_signal(move || eager);
+    // A row of cards has as many as were scrolled to, and a few more.
+    let mut cards = use_signal(|| 9usize);
     let songs: Vec<Song> = shelf.items.iter().filter_map(|i| if let Item::Song(s) = i { Some(s.clone()) } else { None }).collect();
     let ctx = if shelf.list && !songs.is_empty() { Some(RowQueue::new(songs)) } else { None };
     // "Title ›" opens everything in the shelf (as a grid / the full list) right here; again = back to one row.
     let mut all = use_signal(|| false);
     let expanded = *all.read();
+    if !*near.read() {
+        return rsx! { section { class: "shelf later", h2 { class: "shelf-title", span { "{shelf.title}" } } input { class: "near-sink", r#type: "hidden", oninput: move |_| near.set(true) } } };
+    }
+    let shown = if expanded { usize::MAX } else { *cards.read() };
     // 12 rows fill 1, 2, 3 or 4 columns evenly (16 left a lone row under the last column).
     let rows = if expanded { usize::MAX } else { 12 };
     let more = if shelf.list { shelf.items.len() > 12 } else { shelf.items.len() > 5 };
@@ -436,8 +443,9 @@ pub fn ShelfView(shelf: Shelf, #[props(default)] on_refresh: Option<EventHandler
             } else {
                 div { class: "shelf-body",
                     div { class: if expanded { "grid shelf-grid" } else { "carousel" },
-                        for (i, item) in shelf.items.iter().enumerate() { ItemCard { key: "{i}:{item.key()}", item: item.clone() } }
+                        for (i, item) in shelf.items.iter().enumerate().take(shown) { ItemCard { key: "{i}:{item.key()}", item: item.clone() } }
                     }
+                    if shown < shelf.items.len() { input { class: "near-sink", r#type: "hidden", oninput: move |_| cards += 10 } }
                     if !expanded {
                         button { class: "shelf-nav prev", hidden: true, tabindex: "-1", "aria-hidden": "true", Icon { name: "chevron_left", size: 26 } }
                         button { class: "shelf-nav next", hidden: true, tabindex: "-1", "aria-hidden": "true", Icon { name: "chevron_right", size: 26 } }
@@ -732,21 +740,19 @@ pub fn AddToPlaylist() -> Element {
 }
 
 // ---------- drag to reorder ----------
-// HTML drag-and-drop is unreliable in WebKitGTK, so lists reorder with plain mouse events: press the ≡ handle,
-// move over the target row, release. The state is (row being moved, row under the pointer).
-pub fn reorder_class(state: Option<(usize, usize)>, i: usize, base: &str) -> String {
-    match state {
-        Some((from, _)) if i == from => format!("{base} dragging"),
-        Some((from, over)) if i == over && over < from => format!("{base} drop-before"),
-        Some((from, over)) if i == over && over > from => format!("{base} drop-after"),
-        _ => base.to_string(),
-    }
+/// Put into a list marked data-reorder (its rows: data-i, their place, and data-key): a row is taken anywhere and moved by
+/// assets/drag.js, which tells here once where it was let go: (from, to).
+#[component]
+pub fn MoveSink(onmove: EventHandler<(usize, usize)>) -> Element {
+    rsx! { input { class: "move-sink", r#type: "hidden", oninput: move |e| {
+        let v = e.value();
+        if let Some((f, t)) = v.split_once(',').and_then(|(f, t)| Some((f.parse().ok()?, t.parse().ok()?))) { if f != t { onmove.call((f, t)) } }
+    } } }
 }
-/// Ends a reorder: returns (from, to) when the row actually moved.
-pub fn reorder_end(mut state: Signal<Option<(usize, usize)>>) -> Option<(usize, usize)> {
-    let r = *state.peek();
-    state.set(None);
-    r.filter(|(f, o)| f != o)
+/// The list with its row `from` moved to the place `to`.
+pub fn moved<T>(mut v: Vec<T>, from: usize, to: usize) -> Vec<T> {
+    if from < v.len() && to < v.len() { let x = v.remove(from); v.insert(to, x); }
+    v
 }
 
 /// A plain-language error (the technical text stays in the tooltip, for bug reports).
@@ -761,10 +767,11 @@ pub fn ErrorNote(err: String) -> Element {
 
 // ---------- song lists: search, sorting, compact view ----------
 /// Sort options (id, label). "custom" = the list's own order (a playlist's order, an album's track order).
-fn sort_options(custom: bool) -> Vec<(&'static str, String)> {
+fn sort_options(list: &str, custom: bool) -> Vec<(&'static str, String)> {
     let mut v = vec![];
+    let recent = if list == "history" { tr!("Нещодавні") } else { tr!("Нещодавно додано") };
     if custom { v.push(("custom", tr!("Власний порядок"))) }
-    v.extend([("recent", tr!("Нещодавно додано")), ("title", tr!("Назва")), ("artist", tr!("Виконавець")), ("album", tr!("Альбом")), ("duration", tr!("Тривалість"))]);
+    v.extend([("recent", recent), ("title", tr!("Назва")), ("artist", tr!("Виконавець")), ("album", tr!("Альбом")), ("duration", tr!("Тривалість"))]);
     v
 }
 pub fn list_sort(list: &str, custom: bool) -> String {
@@ -803,7 +810,7 @@ pub fn ListTools(list: String, custom: bool, query: Signal<String>) -> Element {
     let sort = list_sort(&list, custom);
     let compact = SETTINGS.read().list_compact;
     let (key, desc) = match sort.split_once(':') { Some((k, d)) => (k.to_string(), d == "desc"), None => (sort.clone(), false) };
-    let opts = sort_options(custom);
+    let opts = sort_options(&list, custom);
     let label = opts.iter().find(|o| o.0 == key).map(|o| o.1.clone()).unwrap_or_default();
     let show_field = *searching.read() || !query.read().is_empty();
     rsx! {
@@ -873,10 +880,10 @@ pub fn PlaylistCover(pl: crate::db::Playlist, class: String) -> Element {
 /// visible part, with an empty space of the right height above and below; assets/ui.js reports what is visible.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Rows { pub from: usize, pub to: usize, /** Height of one row in px. */ pub h: f64 }
-/// Lists up to this long are drawn whole.
-const WHOLE: usize = 120;
-/// Rows drawn before the page has reported what it shows.
-const FIRST: usize = 60;
+/// Lists up to this long are drawn whole (the same number is in assets/ui.js).
+const WHOLE: usize = 48;
+/// Rows drawn before the page has reported what it shows: a window full of them, so that a page opens without a hitch.
+const FIRST: usize = 28;
 /// Last measured row height (normal, compact), so the next list starts with the right one.
 static ROW_H: parking_lot::Mutex<[f64; 2]> = parking_lot::Mutex::new([56.0, 45.0]);
 
@@ -968,12 +975,15 @@ fn UpdateCard(rel: crate::update::Release) -> Element {
 mod tests {
     use super::*;
     #[test]
-    fn drawn_rows_stay_inside_the_list() {
+    fn drawn_and_moved_rows_stay_inside_the_list() {
         let r = |from, to| Rows { from, to, h: 56.0 };
-        assert_eq!(r(0, 60).of(20), r(0, 20));
+        assert_eq!(r(0, 28).of(20), r(0, 20));
         assert_eq!(r(900, 1020).of(2000), r(900, 1020));
         // The list got shorter (a search in it): still a full screen of existing rows.
-        assert_eq!(r(900, 1020).of(200), r(140, 200));
+        assert_eq!(r(900, 1020).of(200), r(200 - FIRST, 200));
+        assert_eq!(moved(vec![1, 2, 3, 4], 0, 2), [2, 3, 1, 4]);
+        assert_eq!(moved(vec![1, 2, 3, 4], 3, 1), [1, 4, 2, 3]);
+        assert_eq!(moved(vec![1, 2], 5, 0), [1, 2]);
         assert_eq!(r(900, 1020).of(1000), r(900, 1000));
         assert_eq!(r(0, 60).of(0), r(0, 0));
         assert_eq!(Rows::parse("40,160,56"), Some(r(40, 160)));

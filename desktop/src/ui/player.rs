@@ -103,6 +103,7 @@ pub fn PlayerBar() -> Element {
             div { class: "pb-song",
                 if let Some(song) = song.clone() {
                     div { class: "pb-open", "data-song": "{song.id}", title: if full { tr!("Згорнути плеєр") } else { tr!("Відкрити плеєр") },
+                        oncontextmenu: { let it = Item::Song(song.clone()); move |e: MouseEvent| { e.prevent_default(); open_menu(&e, it.clone(), None, None) } },
                         div { class: "pb-cover", Thumb { url: song.thumbnail.clone(), class: "t56".to_string(), round: false } span { class: "pb-up", Icon { name: "expand_less", size: 30 } } }
                         div { class: "row-text",
                             div { class: "row-title ellipsis", "{song.title}" }
@@ -425,13 +426,23 @@ fn ProgressBar(dur: u64, has: bool) -> Element {
     }
 }
 
-/// Right-hand panel: lyrics, up next, related.
+/// Right-hand panel: lyrics, up next, related. Closed, it stays for the moment it needs to leave.
 #[component]
 pub fn SidePanel() -> Element {
-    let tab = PANEL.read().unwrap_or(Tab::Queue);
+    let open = *PANEL.read();
+    let last = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(None::<Tab>)));
+    let mut gone = use_signal(|| 0u32);
+    let _ = gone.read();
+    if open.is_some() { last.set(open) }
+    let l2 = last.clone();
+    use_effect(use_reactive!(|open| {
+        let last = l2.clone();
+        if open.is_none() && last.get().is_some() { spawn(async move { sleep_ms(paced_ms(270)).await; if PANEL.peek().is_none() { last.set(None); gone += 1 } }); }
+    }));
+    let Some(tab) = last.get() else { return rsx! {} };
     let song = PSTATE.read().current().cloned();
     rsx! {
-        aside { class: "sidepanel",
+        aside { class: if open.is_none() { "sidepanel closing" } else { "sidepanel" },
             div { class: "sp-head",
                 Tabs { class: "sp-tabs", tab, onpick: move |t| *PANEL.write() = Some(t) }
                 button { class: "icon-btn", title: tr!("Закрити"), onclick: move |_| *PANEL.write() = None, Icon { name: "close", size: 19 } }
@@ -474,7 +485,7 @@ pub fn PlayerOverlay() -> Element {
         let open = *FULL.read();
         async move {
             // Back to the first tab only after the page has gone, never while it is still seen.
-            sleep_ms(420).await;
+            sleep_ms(paced_ms(480) + 20).await;
             if !open && *STAGE_TAB.peek() != Tab::Queue { *STAGE_TAB.write() = Tab::Queue }
         }
     });
@@ -554,21 +565,27 @@ fn FullPlayer() -> Element {
 fn QueueView() -> Element {
     let st = PSTATE.read();
     let autoplay = SETTINGS.read().autoplay;
-    let mut drag = use_signal(|| None::<(usize, usize)>);
     let queue = &st.queue;
     let mut state = use_rows(PSTATE.peek().index, false);
     // The playing song is always among the drawn rows, so the list can be scrolled to it.
     let mut rows = state.read().of(queue.len());
     // Opening the queue (or a new song) puts the playing song at the top, with what comes next below it.
+    // (Another song, not only another place: songs moved around it by hand must not make the list jump.)
     let cur_index = st.index;
-    let moved = use_hook(|| std::rc::Rc::new(std::cell::Cell::new(cur_index)));
-    if moved.replace(cur_index) != cur_index && !(rows.from..rows.to).contains(&cur_index) {
+    let playing = CURRENT.read().clone();
+    // (And the page opened again: the list may have been left far from it.)
+    let opened = *FULL.read();
+    let shown = use_hook(|| std::rc::Rc::new(std::cell::RefCell::new((playing.clone(), opened, 1u32))));
+    let before = shown.borrow().clone();
+    // Counts the jumps: assets/ui.js makes each of them once (jump()).
+    let jump = before.2 + (before.0 != playing || opened && !before.1) as u32;
+    shown.replace((playing.clone(), opened, jump));
+    if jump != before.2 && !(rows.from..rows.to).contains(&cur_index) {
         let r = Rows { from: cur_index.saturating_sub(20), to: cur_index + 40, h: rows.h };
         state.set(r);
         rows = r.of(queue.len());
     }
-    let opened = *FULL.read();
-    use_effect(use_reactive!(|cur_index, opened| { let _ = (cur_index, opened); document::eval("window.pmShowCurrent && window.pmShowCurrent()"); }));
+    use_effect(use_reactive!(|jump| { let _ = jump; document::eval("window.pmJump && window.pmJump()"); }));
     let keys = stable_keys(queue);
     // The header stays above the songs, which scroll on their own.
     rsx! {
@@ -588,19 +605,16 @@ fn QueueView() -> Element {
             button { class: if autoplay { "sq on" } else { "sq" }, title: tr!("Автовідтворення"), onclick: move |_| set(|s| s.autoplay = !s.autoplay), Icon { name: "all_inclusive" } }
         }
         div { class: "q-scroll",
-        div { "data-flip": "", "data-rows": "{queue.len()}", "data-from": "{rows.from}", "data-to": "{rows.to}", "data-h": "{rows.h}",
-            onmouseup: move |_| if let Some((f, t)) = reorder_end(drag) { playback::move_item(f, t) },
-            onmouseleave: move |_| if let Some((f, t)) = reorder_end(drag) { playback::move_item(f, t) },
+        div { "data-flip": "", "data-reorder": "", "data-jump": "{jump}", "data-current": "{st.index}", "data-rows": "{queue.len()}", "data-from": "{rows.from}", "data-to": "{rows.to}", "data-h": "{rows.h}",
         RowsBefore { rows }
         for (i, s) in queue.iter().enumerate().take(rows.to).skip(rows.from) {
-            div { key: "{keys[i]}", "data-key": "{keys[i]}", class: reorder_class(*drag.read(), i, if i == st.index { "drag-wrap current" } else { "drag-wrap" }),
-                onmouseenter: move |_| { let d = *drag.peek(); if let Some((f, _)) = d { drag.set(Some((f, i))) } },
-                span { class: "handle", onmousedown: move |e| { e.prevent_default(); drag.set(Some((i, i))) }, Icon { name: "drag_indicator", size: 18 } }
+            div { key: "{keys[i]}", "data-key": "{keys[i]}", "data-i": "{i}", class: if i == st.index { "drag-wrap current" } else { "drag-wrap" },
                 ItemRow { item: Item::Song(s.clone()), queue_index: Some(i) }
             }
         }
-        }
         RowsAfter { rows, len: queue.len(), compact: false, state }
+        MoveSink { onmove: move |(f, t)| playback::move_item(f, t) }
+        }
         div { class: "pills",
             button { class: "btn", onclick: move |_| playback::clear_upcoming(), {tr!("Очистити наступні")} }
             button { class: "btn", onclick: move |_| *ADD_TO.write() = Some(PSTATE.read().queue.to_vec()), {tr!("Зберегти чергу як плейлист")} }
@@ -616,7 +630,10 @@ fn LyricsView(song: Song) -> Element {
     let s = SETTINGS.read().clone();
     let sid = song.clone();
     let lrclib = use_memo(|| { let s = SETTINGS.read(); (s.lrclib, s.word_lyrics) });
-    let lyrics = use_resource(move || { let song = sid.clone(); let _ = lrclib.read(); async move { bg(async move { crate::lyrics::all(&song).await }).await } });
+    let mut lyrics = use_resource(move || { let song = sid.clone(); let _ = lrclib.read(); async move { bg(async move {
+        // One lost request is not yet "no lyrics": asked once more before it says so.
+        match crate::lyrics::all(&song).await { Err(_) => { tokio::time::sleep(std::time::Duration::from_millis(1200)).await; crate::lyrics::all(&song).await } r => r }
+    }).await } });
     // The source picked for this song (another song starts with the best one again).
     let mut pick = use_signal(|| (String::new(), 0usize));
     let picked = if pick.read().0 == song.id { pick.read().1 } else { 0 };
@@ -641,30 +658,22 @@ fn LyricsView(song: Song) -> Element {
         div { class: "lyr-wrap",
             match &*lyrics.read() {
                 None => rsx! { div { class: "lyr-scroll", div { class: "loading", span { class: "spinner" } } } },
-                Some(Err(_)) => rsx! { div { class: "lyr-scroll", {consent} div { class: "error", {tr!("Не вдалося завантажити текст")} } } },
-                Some(Ok(all)) if all.is_empty() => rsx! { div { class: "lyr-scroll", {consent} div { class: "dim center", {tr!("Для цієї пісні немає тексту.")} } } },
+                Some(Err(_)) => rsx! { div { class: "lyr-scroll", {consent} div { class: "lyr-none", p { {tr!("Не вдалося завантажити текст")} } button { class: "btn", onclick: move |_| { lyrics.clear(); lyrics.restart() }, {tr!("Спробувати ще раз")} } } } },
+                Some(Ok(all)) if all.is_empty() => rsx! { div { class: "lyr-scroll", {consent} div { class: "lyr-none", p { {tr!("Для цієї пісні немає тексту.")} } } } },
                 Some(Ok(all)) => {
                     let at = picked.min(all.len() - 1);
                     let l = if let Times::Found(l) = &times { l.clone() } else { all[at].clone() };
                     let heard = matches!(times, Times::Found(_)).then(|| if crate::lyrics::by_word(&all[at]) { if l.synced == all[at].synced { "" } else { "moved" } } else { "words" }).unwrap_or_default();
                     let song_id = song.id.clone();
                     rsx! {
-                        if l.synced.is_some() || all.len() > 1 {
+                        if l.synced.is_some() {
                             div { class: "lyr-tools",
-                                if l.synced.is_some() {
                                     div { class: "seg", style: "--n:2;--i:{flow as u8}",
                                         button { class: if !flow { "on" } else { "" }, title: tr!("Рядок, який співають, підсвічується цілком"), onclick: move |_| set(|s| s.lyrics_flow = false), {tr!("Рядками")} }
                                         button { class: if flow { "on" } else { "" }, title: tr!("Слова заповнюються кольором у міру співу, як у караоке"), onclick: move |_| set(|s| s.lyrics_flow = true), {tr!("Поступово")} }
                                     }
-                                }
-                                if l.synced.is_some() { WordTimes { times: times.clone(), retry } }
-                                if l.synced.is_some() { LyricsOffset {} }
-                                if all.len() > 1 {
-                                    select { class: "lyr-src", title: tr!("Джерело тексту"),
-                                        onchange: move |e| if let Ok(i) = e.value().parse::<usize>() { pick.set((song_id.clone(), i)) },
-                                        for (i, x) in all.iter().enumerate() { option { value: "{i}", selected: i == at, "{x.source} · " if i == at && heard == "words" { {tr!("по словах")} } else { {timing(x)} } } }
-                                    }
-                                }
+                                WordTimes { times: times.clone(), retry }
+                                LyricsOffset {}
                             }
                         }
                         div { class: "lyr-scroll",
@@ -673,6 +682,17 @@ fn LyricsView(song: Song) -> Element {
                                 div { class: "dim small", {tr!("Текст у такт музиці")} " · " {tr!("Нічого не знайдено")} }
                             }
                             SyncedOrPlain { key: "{l.source}", lyrics: l.clone(), flow, heard }
+                            // Under the last line: whose lyrics these are. With several sources that line is the choice.
+                            div { class: "lyr-foot dim small",
+                                if all.len() > 1 {
+                                    span { {tr!("Джерело тексту")} ":" }
+                                    select { onchange: move |e| if let Ok(i) = e.value().parse::<usize>() { pick.set((song_id.clone(), i)) },
+                                        for (i, x) in all.iter().enumerate() { option { value: "{i}", selected: i == at, "{x.source} · " if i == at && heard == "words" { {tr!("по словах")} } else { {timing(x)} } } }
+                                    }
+                                } else { span { {tr!("Текст: {0}", l.source)} } }
+                                if heard == "words" { span { {tr!("час слів знайдено на цьому комп'ютері (Whisper)")} } }
+                                if heard == "moved" { span { {tr!("час зсунуто під цей запис (Whisper)")} } }
+                            }
                         }
                     }
                 },
@@ -691,23 +711,34 @@ fn timing(l: &Lyrics) -> String {
 enum Times { /** The switch is off. */ Off, /** The song's sound is not here yet. */ Waiting, Working, Found(Lyrics), /** Not heard in the sound. */ No, /** The model could not be fetched. */ NoModel }
 
 /// Finds the times of the words of `shown` when the switch is on: fetches the model once, waits for the song's sound, listens.
+/// With "the highest precision" on, what the first model heard is shown at once and made better by the second one meanwhile.
 /// Near the end of the song it does the same for the next one, so that one starts with its words in place.
 fn use_word_times(id: &str, shown: Option<Lyrics>) -> (Times, EventHandler<()>) {
-    let (on, id, of) = (SETTINGS.read().word_align, id.to_string(), shown.clone());
+    let (on, best) = { let s = SETTINGS.read(); (s.word_align, s.word_align_best) };
+    let (id, of) = (id.to_string(), shown.clone());
+    let mut sofar = use_signal(|| None::<(Lyrics, Lyrics)>);
     let mut again = use_signal(|| 0u32);
     let mut waiting = use_signal(|| false);
-    let found = use_resource(use_reactive!(|on, id, shown| {
+    let found = use_resource(use_reactive!(|on, best, id, shown| {
         let _ = again.read();
         async move {
             let l = shown.filter(|l| on && l.synced.is_some())?;
-            if !align::have_model() && bg(align::fetch_model()).await.is_err() { return Some((l, Times::NoModel)) }
+            if bg(align::fetch_model(false)).await.is_err() { return Some((l, Times::NoModel)) }
+            let mut second = false;
             loop {
                 let (i, a) = (id.clone(), l.clone());
-                let w = bg(async move { align::words(&i, &a, false).await }).await;
+                let w = bg(async move { align::words(&i, &a, false, second).await }).await;
                 let here = matches!(w, align::Words::NotYet);
                 if *waiting.peek() != here { waiting.set(here) }
                 match w {
+                    // Shown at once; the second model (fetched now, if it is not here yet) makes it better meanwhile.
+                    align::Words::Found(f) if best && !second => {
+                        sofar.set(Some((l.clone(), f.clone())));
+                        if bg(align::fetch_model(true)).await.is_err() { return Some((l, Times::Found(f))) }
+                        second = true
+                    }
                     align::Words::Found(f) => return Some((l, Times::Found(f))),
+                    align::Words::No if second => return sofar.peek().clone().map(|(l, f)| (l, Times::Found(f))),
                     align::Words::No => return Some((l, Times::No)),
                     align::Words::NotYet => sleep_ms(1200).await,
                 }
@@ -725,7 +756,9 @@ fn use_word_times(id: &str, shown: Option<Lyrics>) -> (Times, EventHandler<()>) 
             let name = next.id.clone();
             let done = bg(async move {
                 let Some(l) = crate::lyrics::all(&next).await.ok().and_then(|all| all.into_iter().next()) else { return true };
-                !matches!(align::words(&next.id, &l, true).await, align::Words::NotYet)
+                let mut w = align::words(&next.id, &l, true, false).await;
+                if matches!(w, align::Words::Found(_)) && crate::settings::get().word_align_best && align::SECOND.here() { w = align::words(&next.id, &l, true, true).await }
+                !matches!(w, align::Words::NotYet)
             }).await;
             if done { ready = name }
         }
@@ -733,6 +766,7 @@ fn use_word_times(id: &str, shown: Option<Lyrics>) -> (Times, EventHandler<()>) 
     let now = match &*found.read() {
         _ if !on => Times::Off,
         Some(Some((l, t))) if Some(l) == of.as_ref() => t.clone(),
+        _ if sofar.read().as_ref().is_some_and(|(l, _)| Some(l) == of.as_ref()) => sofar.read().clone().map_or(Times::Working, |(_, f)| Times::Found(f)),
         _ if *waiting.read() => Times::Waiting,
         _ => Times::Working,
     };
@@ -751,7 +785,7 @@ fn WordTimes(times: Times, retry: EventHandler<()>) -> Element {
     let mut got = use_signal(|| 0u64);
     let work = times == Times::Working;
     use_future(move || async move { loop { let v = align::FETCHED.load(std::sync::atomic::Ordering::Relaxed); if *got.peek() != v { got.set(v) } sleep_ms(250).await } });
-    let percent = *got.read() * 100 / align::MODEL_SIZE;
+    let percent = *got.read();
     match times {
         Times::Off => rsx! { button { class: "lyr-exact", title: tr!("Знайти час кожного слова за самим звуком, на цьому комп'ютері"), onclick: move |_| offer_word_times(), Icon { name: "graphic_eq", size: 18 } {tr!("Точно по словах")} } },
         _ if *got.read() > 0 && work => rsx! { span { class: "lyr-exact work", title: tr!("Модель завантажується один раз"), style: "--p:{percent}%", {tr!("Модель: {0}%", percent)} } },
@@ -766,18 +800,18 @@ fn WordTimes(times: Times, retry: EventHandler<()>) -> Element {
 #[component]
 fn SyncedOrPlain(lyrics: Lyrics, flow: bool, heard: &'static str) -> Element {
     let Some(lines) = lyrics.synced else {
-        return rsx! { div { class: "lyrics-plain", for (i, l) in lyrics.text.lines().enumerate() { p { key: "{i}", "{l}" } } div { class: "dim small", {tr!("Текст: {0}", lyrics.source)} } } };
+        return rsx! { div { class: "lyrics-plain", for (i, l) in lyrics.text.lines().enumerate() { p { key: "{i}", "{l}" } } } };
     };
     rsx! {
         // data-v: the same lines with other times. The script takes them over where it is (assets/lyrics.js).
         div { class: if flow { "lyrics flow" } else { "lyrics" }, "data-v": "{heard}",
-            TimedLines { lines, source: lyrics.source, heard }
+            TimedLines { lines }
         }
     }
 }
 
 #[component]
-fn TimedLines(lines: Vec<crate::lyrics::SyncedLine>, source: String, heard: &'static str) -> Element {
+fn TimedLines(lines: Vec<crate::lyrics::SyncedLine>) -> Element {
     // One script for as long as the lyrics are shown, fed the clock 5× a second through its channel. (A new script
     // per update — compiled each time by the web view — made a steady stream of work and garbage.)
     let clock = use_hook(|| std::rc::Rc::new(document::eval(
@@ -809,9 +843,6 @@ fn TimedLines(lines: Vec<crate::lyrics::SyncedLine>, source: String, heard: &'st
                 }
             }
         }
-        div { class: "dim small", {tr!("Текст: {0}", source)}
-            if heard == "words" { " · " {tr!("час слів знайдено на цьому комп'ютері (Whisper)")} }
-            if heard == "moved" { " · " {tr!("час зсунуто під цей запис (Whisper)")} } }
     }
 }
 
@@ -824,7 +855,7 @@ fn RelatedView(song: Song) -> Element {
         // Network / YouTube errors are not shown raw: a plain sentence instead.
         Some(Err(_)) => rsx! { div { class: "dim center", {tr!("Не вдалося завантажити схожі пісні. Спробуйте пізніше.")} } },
         Some(Ok(sh)) if sh.is_empty() => rsx! { div { class: "dim center", {tr!("Схожих пісень не знайдено.")} } },
-        Some(Ok(sh)) => rsx! { for s in sh.clone() { ShelfView { key: "{s.title}", shelf: s } } },
+        Some(Ok(sh)) => rsx! { for (i, s) in sh.clone().into_iter().enumerate() { ShelfView { key: "{s.title}", shelf: s, eager: i == 0 } } },
     };
     out
 }

@@ -1277,5 +1277,16 @@
  "zg": "nuevos: {0}",
  "zh": "Los últimos 14 días",
  "zi": "Mostrar más",
- "zj": "Se cuenta solo en este ordenador. Una reproducción cuenta a partir de 30 segundos; las canciones van por reproducciones, los artistas y álbumes por tiempo."
+ "zj": "Se cuenta solo en este ordenador. Una reproducción cuenta a partir de 30 segundos; las canciones van por reproducciones, los artistas y álbumes por tiempo.",
+ "zk": "Máxima precisión de las palabras",
+ "zl": "Un segundo modelo, más grande (60 MB), también escucha la canción. Un tercio menos de errores grandes, pero el ordenador tarda el triple con cada canción",
+ "zm": "Animaciones",
+ "zn": "Desactivado: todo cambia al instante, sin movimiento",
+ "zo": "Velocidad de las animaciones",
+ "zp": "Más a la derecha, más rápido",
+ "zq": "Fotogramas por segundo",
+ "zr": "Tu pantalla muestra hasta {0}. Más fotogramas dan más fluidez, pero más trabajo para la gráfica y la batería",
+ "zs": "Tu pantalla muestra 60, así que solo habrá diferencia en una pantalla más rápida",
+ "zt": "Arrastra una fila para cambiar el orden. El ojo muestra u oculta un bloque. Se guarda solo en este dispositivo.",
+ "zu": "Arrastra una canción para cambiar el orden."
 }

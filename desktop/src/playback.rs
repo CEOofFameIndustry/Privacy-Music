@@ -46,8 +46,9 @@ pub fn init(rt: tokio::runtime::Handle) {
         while let Ok(ev) = events.recv() {
             match ev {
                 Event::Ended => spawn(async { on_ended().await }),
-                Event::Advanced => on_advanced(),
-                Event::Reload(ms) => { *PRELOADED.lock() = None; spawn(load(ms)) }
+                Event::Advanced(id) => on_advanced(&id),
+                Event::Reload(ms) => { *PRELOADED.lock() = None; spawn(load_again(ms)) }
+                Event::Dropped => *PRELOADED.lock() = None,
                 Event::Error(msg) => {
                     // YouTube sometimes refuses a single request: try the same song once more before skipping it.
                     let cur = state().current().map(|s| s.id.clone());
@@ -83,6 +84,9 @@ pub fn init(rt: tokio::runtime::Handle) {
             if STATE.borrow().playing && p > last && p - last <= 2500 { LISTENED.fetch_add(p - last, SeqCst); }
             n += 1;
             if n % 5 == 0 { if let Some((row, _)) = PLAY_ROW.lock().clone() { crate::db::update_play(row, LISTENED.load(SeqCst) as i64) } }
+            // Here, not in the window: with that in the tray they have to go on too.
+            tick();
+            if n % 10 == 0 { persist_queue() }
         }
     });
     #[cfg(not(windows))]
@@ -143,12 +147,17 @@ fn ready_file(id: &str) -> Option<std::path::PathBuf> {
     crate::db::download_path(id).map(Into::into).or_else(|| Some(cached_file(id)).filter(|p| p.exists()))
 }
 
-/// Once a second: keeps the engine's "next song" in step with the queue, downloads it in the background while
+/// Twice a second: keeps the engine's "next song" in step with the queue, downloads it in the background while
 /// the current one plays, and (with autoplay) fetches more songs before the queue runs out.
 async fn preload_manager() {
+    // The song whose address was asked for here, and: is it on its way right now?
+    let (mut asked, mut soon) = (String::new(), false);
+    let mut asked_after = String::new();
     loop {
-        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(if std::mem::take(&mut soon) { 150 } else { 500 })).await;
         let s = state();
+        // On pause the next song stays as it is.
+        if !s.playing { continue }
         let settings = crate::settings::get();
         let started = shared().loaded.load(Relaxed) && shared().position_ms() > 3000;
         let Some(cur) = s.current().cloned() else { continue };
@@ -163,7 +172,7 @@ async fn preload_manager() {
             }
             continue;
         }
-        let want = if s.playing { next_song(&s) } else { None };
+        let want = next_song(&s);
         let mut fade = settings.crossfade_secs.min(12) as u64 * 1000;
         if let Some(n) = &want {
             // Songs of one album are meant to run into each other: join them without a gap, never blend.
@@ -174,7 +183,14 @@ async fn preload_manager() {
         }
         let have = PRELOADED.lock().clone();
         match (&want, &have) {
-            (Some(n), Some((id, f))) if *id == n.id && *f == fade => continue,
+            (Some(n), Some((id, f))) if *id == n.id && *f == fade => {
+                // And the address of the song after it, once: "next" pressed twice in a row does not have to wait either.
+                if let Some(after) = s.queue.get(s.index + 2).filter(|a| a.id != asked_after && !refused() && shared().loaded.load(Relaxed) && shared().position_ms() > 2000) {
+                    asked_after = after.id.clone();
+                    warm_inner(&after.id, true);
+                }
+                continue
+            }
             (None, None) => continue,
             (_, Some(_)) => { let _ = engine().tx.send(Cmd::ClearPreload); *PRELOADED.lock() = None; }
             _ => {}
@@ -182,30 +198,36 @@ async fn preload_manager() {
         let Some(next) = want else { continue };
         let end_ms = cur.duration.map(|d| d as u64 * 1000).unwrap_or(0);
         if let Some(path) = ready_file(&next.id) {
-            let _ = engine().tx.send(Cmd::Preload { src: Source::File(path), end_ms, fade_ms: fade });
+            let _ = engine().tx.send(Cmd::Preload { id: next.id.clone(), src: Source::File(path), end_ms, fade_ms: fade });
             *PRELOADED.lock() = Some((next.id.clone(), fade));
-        } else if shared().loaded.load(Relaxed) && shared().position_ms() > 800 && !settings.offline && !next.id.starts_with("file:")
+        } else if shared().loaded.load(Relaxed) && shared().position_ms() > 400 && !settings.offline && !next.id.starts_with("file:")
             && !shared().buffering.load(Relaxed) {
             // Not on disk yet: the engine opens the stream now (it downloads in the background and is saved to the
             // cache when complete), so the blend / the switch happens on time instead of after a pause.
+            // First its address (about 3 s): our own reader then starts as soon as YouTube allows it. yt-dlp does all of it by
+            // itself too, but sleeps through that pause; it is asked only when no address was to be had.
             let src = match resolved(&next.id) {
                 Some((url, size, opus)) => Source::Remote { url, size, opus, cache_to: Some(cached_file(&next.id)) },
+                None if asked != next.id => { asked = next.id.clone(); warm_inner(&next.id, true); soon = true; continue }
+                None if RESOLVING.lock().contains(&next.id) => { soon = true; continue }
                 None => Source::YtDlp { video_id: next.id.clone(), economy: settings.economy, cache_to: Some(cached_file(&next.id)) },
             };
             let _ = std::fs::create_dir_all(cached_file("x").parent().unwrap());
-            let _ = engine().tx.send(Cmd::Preload { src, end_ms, fade_ms: fade });
+            let _ = engine().tx.send(Cmd::Preload { id: next.id.clone(), src, end_ms, fade_ms: fade });
             *PRELOADED.lock() = Some((next.id.clone(), fade));
         }
     }
 }
 
 /// The engine moved on to the preloaded song by itself (crossfade / gapless): follow it in the queue.
-fn on_advanced() {
+/// The engine went on to the song `id` by itself: that one is shown now.
+fn on_advanced(id: &str) {
     USER_PICKED.store(false, SeqCst);
-    let Some((id, _)) = PRELOADED.lock().take() else { return };
+    *PRELOADED.lock() = None;
     let s = state();
     let i = s.queue.iter().enumerate().skip(s.index + 1).find(|(_, x)| x.id == id).map(|(i, _)| i).or_else(|| s.queue.iter().position(|x| x.id == id));
-    let Some(i) = i else { return };
+    // Taken out of the queue a moment ago: what is really next plays instead.
+    let Some(i) = i else { return spawn(async { next_inner(false).await }) };
     GEN.fetch_add(1, SeqCst);
     STATE.send_modify(|st| { st.index = i; st.playing = true; st.error = None });
     if let Some(song) = state().current().cloned() { begin(&song) }
@@ -264,6 +286,7 @@ pub fn init_media_keys(hwnd: Option<*mut std::ffi::c_void>) {
         MediaControlEvent::Previous => previous(),
         MediaControlEvent::Stop => set_playing(false),
         MediaControlEvent::SetPosition(p) => seek(p.0.as_millis() as u64),
+        MediaControlEvent::Raise => crate::instance::SHOW.store(true, SeqCst),
         _ => {}
     });
     let _ = CONTROLS.set(Mutex::new(c));
@@ -334,8 +357,13 @@ fn resolved(id: &str) -> Option<(String, u64, bool)> {
 }
 fn forget_resolved(id: &str) { RESOLVED.lock().remove(id); }
 
+/// Look-ups that failed one after another, and when the last one did. YouTube refuses for a while an address that asks too much:
+/// then only what is really wanted is asked for, nothing ahead, or the wait would only grow.
+static REFUSED: Lazy<Mutex<(u32, Option<std::time::Instant>)>> = Lazy::new(Default::default);
+fn refused() -> bool { let r = REFUSED.lock(); r.0 >= 2 && r.1.is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(300)) }
+
 /// Starts resolving a song's stream address in the background (no-op if known, in progress, offline or a file).
-pub fn warm(id: &str) { warm_inner(id, false) }
+pub fn warm(id: &str) { if !refused() { warm_inner(id, false) } }
 fn warm_inner(id: &str, now: bool) {
     if id.is_empty() || id.starts_with("file:") || crate::settings::get().offline || resolved(id).is_some()
         || crate::db::download_path(id).is_some() || cached_file(id).exists() { return }
@@ -363,7 +391,9 @@ fn warm_inner(id: &str, now: bool) {
         args.splice(0..0, ["--simulate".to_string(), "--print".to_string(), "%(acodec)s %(filesize,filesize_approx)s %(url)s".to_string()]);
         // kill_on_drop: a look-up that gave way ends its yt-dlp at once.
         let out = crate::sys::tokio_command("yt-dlp").args(&args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true).output().await;
-        if let Some(o) = out.ok().filter(|o| o.status.success()) {
+        let good = out.as_ref().is_ok_and(|o| o.status.success());
+        { let mut r = REFUSED.lock(); *r = if good { (0, None) } else { (r.0 + 1, Some(std::time::Instant::now())) }; }
+        if let Some(o) = out.ok().filter(|_| good) {
             let line = String::from_utf8_lossy(&o.stdout).lines().last().unwrap_or("").to_string();
             let mut it = line.splitn(3, ' ');
             if let (Some(codec), Some(size), Some(url)) = (it.next(), it.next(), it.next()) {
@@ -424,26 +454,33 @@ pub async fn wave(id: &str) -> Option<Vec<u8>> {
 /// A click on the progress bar while the song was still starting.
 static PENDING_SEEK: Lazy<Mutex<Option<u64>>> = Lazy::new(Default::default);
 
-async fn load(start_ms: u64) {
+async fn load(start_ms: u64) { load_inner(start_ms, false).await }
+/// The same song once more (the engine had let go of it): it counts as begun already.
+async fn load_again(start_ms: u64) { load_inner(start_ms, true).await }
+async fn load_inner(start_ms: u64, again: bool) {
     let gen = GEN.fetch_add(1, SeqCst) + 1;
     *PENDING_SEEK.lock() = None;
+    *RESUME.lock() = None;
     let Some(song) = state().current().cloned() else { return };
     STATE.send_modify(|s| { s.playing = true; s.error = None });
     shared().paused.store(false, Relaxed);
     shared().buffering.store(true, Relaxed);
-    // A fresh load replaces whatever was preloaded in the engine.
-    *PRELOADED.lock() = None;
+    // Opened ahead as the next song? Then the engine goes on to it at once. Any other load replaces what was prepared there.
+    let ahead = PRELOADED.lock().take().is_some_and(|(id, _)| id == song.id) && start_ms == 0 && !again;
     let retry = RETRIED.lock().as_deref() == Some(song.id.as_str()) && PLAY_ROW.lock().as_ref().map(|r| r.1 == song.id).unwrap_or(false);
-    if retry { apply_eq() } else { begin(&song) }
+    if retry || again { apply_eq() } else { begin(&song) }
+    if ahead { let _ = engine().tx.send(Cmd::Go(song.id.clone())); return }
     let source = if let Some(p) = crate::db::download_path(&song.id) { Source::File(p.into()) }
         else if cached_file(&song.id).exists() { Source::File(cached_file(&song.id)) }
         else {
             let _ = std::fs::create_dir_all(cached_file("x").parent().unwrap());
             if crate::settings::get().offline {
-                shared().buffering.store(false, Relaxed);
+                let _ = engine().tx.send(Cmd::Quiet { loading: false });
                 STATE.send_modify(|s| { s.error = Some(crate::tr!("Офлайн-режим: мережу вимкнено в налаштуваннях приватності")); s.playing = false });
                 return;
             }
+            // Looking it up takes a few seconds: the song before falls silent now, not when this one starts.
+            if resolved(&song.id).is_none() { let _ = engine().tx.send(Cmd::Quiet { loading: true }); }
             match resolved_soon(&song.id).await {
                 Some((url, size, opus)) => Source::Remote { url, size, opus, cache_to: Some(cached_file(&song.id)) },
                 None => Source::YtDlp { video_id: song.id.clone(), economy: crate::settings::get().economy, cache_to: Some(cached_file(&song.id)) },
@@ -510,7 +547,7 @@ pub fn play_queue_at(songs: Vec<Song>, index: usize, pos_ms: u64, title: Option<
     let index = index.min(songs.len() - 1);
     *ORIGINAL.lock() = None;
     STATE.send_modify(|s| { s.queue = Arc::new(songs); s.index = index; s.title = title; s.shuffle = false; s.playing = false });
-    if playing { spawn(load(pos_ms)) } else { *RESUME.lock() = Some(pos_ms); persist_queue() }
+    if playing { spawn(load(pos_ms)) } else { *RESUME.lock() = Some(pos_ms); shared().stand_at(pos_ms); persist_queue() }
 }
 
 /// One song + its radio after it (what tapping a song does in YouTube Music).
@@ -583,11 +620,11 @@ pub fn previous() {
     spawn(load(0));
 }
 pub fn seek(ms: u64) {
-    // Still starting (the stream is being looked up): remember the place and start there.
-    if !shared().loaded.load(Relaxed) && shared().buffering.load(Relaxed) { *PENDING_SEEK.lock() = Some(ms); return }
+    // Nothing is loaded yet (the queue of last time): it will start there.
+    if !shared().loaded.load(Relaxed) && !shared().buffering.load(Relaxed) { *RESUME.lock() = Some(ms); shared().stand_at(ms); return }
+    // Still being looked up: remembered for the start. (Opening already: the engine takes the place itself.)
+    if !shared().loaded.load(Relaxed) && shared().buffering.load(Relaxed) { *PENDING_SEEK.lock() = Some(ms) }
     let _ = engine().tx.send(Cmd::Seek(ms));
-    // A seek during a blend drops the half-started next song: let the preloader hand it over again.
-    *PRELOADED.lock() = None;
     update_controls()
 }
 /// The user picked another output device in Settings ("" = follow the system).
@@ -666,12 +703,16 @@ fn restore_queue() {
     let place = std::fs::read_to_string(place_file()).ok().filter(|_| newer(place_file(), queue_file()) == Some(true)).and_then(|p| saved_place(&queue, &p));
     let (index, pos) = place.unwrap_or(((v["index"].as_u64().unwrap_or(0) as usize).min(queue.len() - 1), v["pos"].as_u64().unwrap_or(0)));
     *RESUME.lock() = Some(pos);
+    shared().stand_at(pos);
+    // The song it stopped at is likely to be played first: its address is looked up as soon as the window has settled.
+    let first = queue[index].id.clone();
     STATE.send_modify(|s| { s.index = index; s.queue = Arc::new(queue); s.title = v["title"].as_str().map(String::from); s.playing = false });
+    spawn(async move { tokio::time::sleep(std::time::Duration::from_millis(1500)).await; warm(&first) });
 }
 pub fn forget_queue_file() { let _ = std::fs::remove_file(queue_file()); let _ = std::fs::remove_file(place_file()); }
 
-/// Called every second by the UI so MPRIS shows the right position, and the queue file stays fresh.
-pub fn tick() {
+/// Once a second: MPRIS shows the right position.
+fn tick() {
     // Paused: nothing moves, so the desktop is not woken every second for the same position.
     static LAST: Lazy<Mutex<Option<(bool, u64, usize)>>> = Lazy::new(Default::default);
     let now = { let s = STATE.borrow(); (s.playing, shared().position_ms(), s.index) };

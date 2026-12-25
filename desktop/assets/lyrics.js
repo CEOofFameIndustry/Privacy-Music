@@ -12,7 +12,7 @@
     // it was seen and glides home, each a little later than the one above it. The sung line goes first and is on time.
     const RIDE = 640, STEP = 34;
     let easing = 'cubic-bezier(.25,1.05,.4,1)', riding = [];
-    const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+    const calm = matchMedia('(prefers-reduced-motion: reduce)'), still = () => calm.matches || window.pmPace === 0;
 
     function upperBound(items, time, timestamp) {
         let lo = 0, hi = items.length;
@@ -87,7 +87,7 @@
         const to = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight,
             from + offset - scroller.clientHeight * 0.38));
         glide = null;
-        if (reducedMotion.matches || Math.abs(to - from) < 2 || ms <= 0) { scroller.scrollTop = to; return; }
+        if (still() || Math.abs(to - from) < 2 || ms <= 0) { scroller.scrollTop = to; return; }
         // A long way (a seek) is one plain glide.
         if (Math.abs(to - from) > scroller.clientHeight * 0.7 || !scroller.animate) { glide = {from, to, start: now, ms}; return; }
         ride(index, from, to, ms);
@@ -103,8 +103,10 @@
         for (const a of riding) a.cancel();
         scroller.scrollTop = to;
         easing = getComputedStyle(document.documentElement).getPropertyValue('--glide').trim() || easing;
+        // All places first, then all movements: asked in turns, the window would be laid out again for every line.
+        const tops = new Map(seen.map(([i]) => [i, lines[i].el.getBoundingClientRect().top]));
         riding = seen.map(([i, y]) => {
-            const el = lines[i].el, shift = y - el.getBoundingClientRect().top, late = Math.max(0, i - index);
+            const el = lines[i].el, shift = y - tops.get(i), late = Math.max(0, i - index);
             return el.animate([{translate: `0 ${shift}px`}, {translate: '0 0'}], {duration: Math.max(RIDE, ms), delay: late * STEP, easing, fill: 'backwards'});
         });
     }
@@ -126,7 +128,8 @@
         lines[index + 1]?.el.classList.add('near');
         active = index;
         words = [];
-        if (index < 0) { glide = null; return; }
+        // Before the first line — also when the song has just begun again: back to the top, not left where it ended.
+        if (index < 0) { aimed = -1; manualUntil = 0; centerPending = true; return; }
         const el = lines[index].el;
         el.classList.remove('past');
         el.classList.add('active');

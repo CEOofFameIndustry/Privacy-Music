@@ -3,11 +3,13 @@
 /// A helper program: on Windows a copy next to privacy-music.exe wins (the zip ships yt-dlp.exe there),
 /// otherwise the one on PATH. On Windows it never opens a console window.
 pub fn command(program: &str) -> std::process::Command {
+    #[allow(unused_mut)] // (Windows changes it)
     let mut c = std::process::Command::new(resolve(program));
     #[cfg(windows)] { use std::os::windows::process::CommandExt; c.creation_flags(CREATE_NO_WINDOW); }
     c
 }
 pub fn tokio_command(program: &str) -> tokio::process::Command {
+    #[allow(unused_mut)]
     let mut c = tokio::process::Command::new(resolve(program));
     #[cfg(windows)] { c.creation_flags(CREATE_NO_WINDOW); }
     c

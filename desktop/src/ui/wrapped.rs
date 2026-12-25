@@ -73,7 +73,7 @@ pub fn compute(plays: &[(Song, i64, i64)], from: i64) -> Wrap {
 
 pub fn pretty(ms: i64) -> String {
     let m = ms / 60_000;
-    if ms > 0 && ms < 60_000 { tr!("< 1 хв") } else if m >= 120 { tr!("{0} год {1} хв", m / 60, m % 60) } else { tr!("{0} хв", m) }
+    if ms > 0 && ms < 60_000 { tr!("< 1 хв") } else if m >= 120 && m % 60 == 0 { tr!("{0} год", m / 60) } else if m >= 120 { tr!("{0} год {1} хв", m / 60, m % 60) } else { tr!("{0} хв", m) }
 }
 pub fn spaced(n: i64) -> String {
     let s = n.to_string(); let mut out = String::new();

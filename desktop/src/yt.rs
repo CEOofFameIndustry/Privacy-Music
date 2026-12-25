@@ -254,10 +254,17 @@ pub async fn lyrics_id(video_id: &str) -> Result<Option<String>> {
     let video_id = video_id.to_string();
     guarded(async move { offline()?; Ok(rp().music_details(&video_id).await?.lyrics_id) }).await
 }
-/// The lyrics tab as plain text and its footer ("Source: Musixmatch").
-pub async fn lyrics_by_id(lyrics_id: &str) -> Result<(String, String)> {
+/// The lyrics tab as plain text and its footer ("Source: Musixmatch"). None: the tab is there, but says that there are none.
+pub async fn lyrics_by_id(lyrics_id: &str) -> Result<Option<(String, String)>> {
     let id = lyrics_id.to_string();
-    guarded(async move { offline()?; let l = rp().music_lyrics(&id).await?; Ok((l.body, l.footer)) }).await
+    guarded(async move {
+        offline()?;
+        match rp().music_lyrics(&id).await {
+            Ok(l) => Ok(Some((l.body, l.footer))),
+            Err(rustypipe::error::Error::Extraction(rustypipe::error::ExtractionError::NotFound { .. })) => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }).await
 }
 
 /// Full song info (for opening a youtube link).

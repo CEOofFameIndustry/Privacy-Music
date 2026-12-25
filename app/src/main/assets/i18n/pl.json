@@ -1277,5 +1277,16 @@
  "zg": "nowych: {0}",
  "zh": "Ostatnie 14 dni",
  "zi": "Pokaż więcej",
- "zj": "Liczone tylko na tym komputerze. Odtworzenie liczy się po 30 sekundach; utwory są ułożone według odtworzeń, wykonawcy i albumy według czasu."
+ "zj": "Liczone tylko na tym komputerze. Odtworzenie liczy się po 30 sekundach; utwory są ułożone według odtworzeń, wykonawcy i albumy według czasu.",
+ "zk": "Najwyższa dokładność słów",
+ "zl": "Utworu słucha też drugi, większy model (60 MB). O jedną trzecią mniej dużych pomyłek, ale komputer pracuje nad utworem trzy razy dłużej",
+ "zm": "Animacje",
+ "zn": "Wyłączone: wszystko zmienia się od razu, bez ruchu",
+ "zo": "Szybkość animacji",
+ "zp": "Im bardziej w prawo, tym szybciej",
+ "zq": "Klatki na sekundę",
+ "zr": "Twój ekran pokazuje do {0}. Więcej klatek to większa płynność, ale też więcej pracy dla karty graficznej i baterii",
+ "zs": "Twój ekran pokazuje 60, więc różnica będzie widoczna tylko na szybszym ekranie",
+ "zt": "Przeciągnij wiersz, aby zmienić kolejność. Oko pokazuje lub ukrywa blok. Zapisywane tylko na tym urządzeniu.",
+ "zu": "Przeciągnij utwór, aby zmienić kolejność."
 }

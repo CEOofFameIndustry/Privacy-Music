@@ -78,7 +78,7 @@
  "24": "Hier erscheinen deine Empfehlungen",
  "25": "Gib den Wiederherstellungsschlüssel ein (52 Zeichen, Bindestriche und Leerzeichen sind optional). Die aktuellen Daten auf dem Gerät werden ersetzt.",
  "26": "Vereinigtes Königreich",
- "27": "Gesamter Zeitraum",
+ "27": "Gesamt",
  "28": "Abonniert",
  "29": "Du hast gehört",
  "2a": "Wähle eine .pmbackup-Datei (aus Google Drive, Proton Drive oder den Downloads) und gib den Schlüssel ein. Deine aktuelle Mediathek wird ersetzt.",
@@ -1277,5 +1277,16 @@
  "zg": "neu: {0}",
  "zh": "Die letzten 14 Tage",
  "zi": "Mehr anzeigen",
- "zj": "Gezählt wird nur auf diesem Computer. Eine Wiedergabe zählt nach 30 Sekunden; Songs sind nach Wiedergaben geordnet, Interpreten und Alben nach Zeit."
+ "zj": "Gezählt wird nur auf diesem Computer. Eine Wiedergabe zählt nach 30 Sekunden; Songs sind nach Wiedergaben geordnet, Interpreten und Alben nach Zeit.",
+ "zk": "Höchste Wortgenauigkeit",
+ "zl": "Ein zweites, größeres Modell (60 MB) hört das Lied ebenfalls. Ein Drittel weniger grobe Fehler, aber der Computer braucht pro Lied dreimal so lange",
+ "zm": "Animationen",
+ "zn": "Aus: Alles ändert sich sofort, ohne Bewegung",
+ "zo": "Geschwindigkeit der Animationen",
+ "zp": "Weiter rechts ist schneller",
+ "zq": "Bilder pro Sekunde",
+ "zr": "Dein Bildschirm zeigt bis zu {0}. Mehr Bilder sind flüssiger, aber mehr Arbeit für Grafikkarte und Akku",
+ "zs": "Dein Bildschirm zeigt 60, ein Unterschied ist also nur auf einem schnelleren Bildschirm zu sehen",
+ "zt": "Ziehe eine Zeile, um die Reihenfolge zu ändern. Das Auge zeigt oder verbirgt einen Block. Nur auf diesem Gerät gespeichert.",
+ "zu": "Ziehe ein Lied, um die Reihenfolge zu ändern."
 }

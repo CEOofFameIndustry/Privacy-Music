@@ -38,8 +38,8 @@ pub struct Data {
 }
 
 /// Ranges: −1 = today, N = the last N days, 0 = all time.
-const RANGES: [i64; 5] = [-1, 7, 28, 183, 0];
-fn range_name(r: i64) -> String { match r { -1 => tr!("Сьогодні"), 7 => tr!("7 днів"), 28 => tr!("4 тижні"), 183 => tr!("6 місяців"), _ => tr!("Весь час") } }
+const RANGES: [i64; 6] = [-1, 7, 28, 183, 365, 0];
+fn range_name(r: i64) -> String { match r { -1 => tr!("Сьогодні"), 7 => tr!("7 днів"), 28 => tr!("4 тижні"), 183 => tr!("6 місяців"), 365 => tr!("Рік"), _ => tr!("Весь час") } }
 
 fn local(t: i64) -> Option<chrono::DateTime<chrono::Local>> { chrono::Local.timestamp_millis_opt(t).single() }
 fn midnight(d: NaiveDate) -> i64 { d.and_hms_opt(0, 0, 0).and_then(|n| chrono::Local.from_local_datetime(&n).earliest()).map_or(0, |t| t.timestamp_millis()) }
@@ -84,7 +84,9 @@ fn stretches(range: i64, first: i64, now: i64) -> Vec<(i64, i64, String, String)
     while (y, m) <= (today.year(), today.month()) {
         let (ny, nm) = if years { (y + 1, 1) } else if m == 12 { (y + 1, 1) } else { (y, m + 1) };
         let at = |y, m| NaiveDate::from_ymd_opt(y, m, 1).map_or(0, midnight);
-        out.push((at(y, m), at(ny, nm), if years { y.to_string() } else { of_year(m, y) }, if years { y.to_string() } else if m == 1 || out.is_empty() { of_year(m, y) } else if m % 3 == 1 { month(m) } else { String::new() }));
+        // January says the year; the other names stand three months apart, and the first only where the next is not too close.
+        let tick = if years || m == 1 { y.to_string() } else if m % 3 == 1 || (out.is_empty() && m % 3 == 2) { month(m) } else { String::new() };
+        out.push((at(y, m), at(ny, nm), if years { y.to_string() } else { of_year(m, y) }, tick));
         (y, m) = (ny, nm);
     }
     out
@@ -273,7 +275,7 @@ pub fn Stats() -> Element {
         div { class: "page stats",
             div { class: "st-top",
                 h1 { class: "page-title", {tr!("Статистика")} }
-                div { class: "seg", style: "--n:5;--i:{at}", for r in RANGES { button { key: "{r}", class: if r == range { "on" } else { "" }, onclick: move |_| { focus.set(None); *RANGE.write() = r }, "{range_name(r)}" } } }
+                div { class: "seg", style: "--n:6;--i:{at}", for r in RANGES { button { key: "{r}", class: if r == range { "on" } else { "" }, onclick: move |_| { focus.set(None); *RANGE.write() = r }, "{range_name(r)}" } } }
                 if data.as_ref().is_some_and(|d| !d.wrap.songs.is_empty()) { button { class: "btn", onclick: { let d = data.clone(); move |_| if let Some(d) = &d { *super::wrapped::STORY.write() = Some((super::wrapped::with_photos(d.wrap.clone()), range_name(range))) } }, Icon { name: "play_arrow", fill: true } {tr!("Як історія")} } }
             }
             if !SETTINGS.read().stats { p { class: "dim", {tr!("Збір статистики вимкнено в налаштуваннях.")} } }
@@ -307,7 +309,7 @@ pub fn Stats() -> Element {
                                                 rsx! { span { class: if p >= 0 { "st-delta up" } else { "st-delta" }, title: tr!("Попередній такий самий проміжок: {0}", pretty(b)), Icon { name: if p >= 0 { "trending_up" } else { "trending_down" }, size: 17 } "{p.abs().min(999)}%" } }
                                             }
                                         }
-                                        if range != -1 { span { class: "st-cap", {tr!("у середньому {0} на день", pretty(w.total_ms / if range > 0 && range < 45 { range } else if range == 183 { 183 } else { ((db::now_ms() - first_play(&d)) / 86_400_000 + 1).max(days) }))} } }
+                                        if range != -1 { span { class: "st-cap", {tr!("у середньому {0} на день", pretty(w.total_ms / { let since = ((db::now_ms() - first_play(&d)) / 86_400_000 + 1).max(days); if range > 0 { since.min(range) } else { since } }))} } }
                                     }
                                 }
                                 Chart { key: "{range}", bars: d.clone(), focus: focus.read().clone() }

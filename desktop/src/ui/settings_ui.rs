@@ -1,7 +1,7 @@
 use super::components::*;
 use super::*;
 use crate::db;
-use crate::model::{Item, Song};
+use crate::model::Song;
 
 // Settings rows: a small accent-coloured icon, title + description, control on the right.
 const BLUE: &str = ""; const GREEN: &str = ""; const ORANGE: &str = ""; const RED: &str = "";
@@ -43,15 +43,53 @@ fn WordLyricsSetting(enabled: bool) -> Element {
 #[component]
 fn WordAlignSetting(enabled: bool) -> Element {
     use crate::align;
+    let best = SETTINGS.read().word_align_best;
+    let fetch = move || { spawn(async { if bg(async { align::fetch_model(false).await?; if crate::settings::get().word_align_best { align::fetch_model(true).await? } anyhow::Ok(()) }).await.is_err() && align::wants_files() { toast(tr!("Модель не завантажилася. Перевірте інтернет: спроба повториться, коли відкриєте текст")) } }); };
     let mut got = use_signal(|| 0u64);
     use_future(move || async move { loop { let v = align::FETCHED.load(std::sync::atomic::Ordering::Relaxed); if *got.peek() != v { got.set(v) } sleep_ms(300).await } });
-    let sub = if enabled && *got.read() > 0 { tr!("Завантажую модель: {0}%", *got.read() * 100 / align::MODEL_SIZE) }
+    let sub = if enabled && *got.read() > 0 { tr!("Завантажую модель: {0}%", *got.read()) }
         else { tr!("Невелика модель Whisper слухає пісню на цьому комп'ютері й знаходить, коли співають кожне слово. Звук нікуди не надсилається. Модель (32 МБ) один раз завантажується з huggingface.co") };
     rsx! {
         Toggle { icon: "graphic_eq", title: tr!("Точний час кожного слова"), sub: Some(sub), on: enabled, onchange: move |v| {
             set(|s| s.word_align = v);
-            if v { spawn(async { if bg(align::fetch_model()).await.is_err() && SETTINGS.peek().word_align { toast(tr!("Модель не завантажилася. Перевірте інтернет: спроба повториться, коли відкриєте текст")) } }); } else { align::forget() }
+            if v { fetch() } else { align::forget(false) }
         } }
+        if enabled {
+            Toggle { icon: "high_quality", title: tr!("Найвища точність слів"), sub: Some(tr!("Пісню слухає ще й друга, більша модель (60 МБ). Великих промахів менше на третину, але комп'ютер працює над піснею втричі довше")), on: best,
+                onchange: move |v| { set(|s| s.word_align_best = v); if v { fetch() } else { align::forget(true) } } }
+        }
+    }
+}
+
+/// How things move: whether, how fast, and how many pictures a second.
+#[component]
+fn MotionSettings() -> Element {
+    let s = SETTINGS.read();
+    let (speed, full) = (s.anim_speed, s.anim_full);
+    #[cfg(target_os = "linux")]
+    let hz = super::smooth::SCREEN.load(std::sync::atomic::Ordering::Relaxed);
+    rsx! {
+        div { class: "group-title", {tr!("Анімації")} }
+        div { class: "group",
+            Toggle { icon: "auto_awesome", title: tr!("Анімації"), sub: Some(tr!("Вимкнено: усе змінюється одразу, без руху")), on: speed > 0, onchange: move |v| set(move |s| s.anim_speed = if v { 100 } else { 0 }) }
+            if speed > 0 {
+                label { class: "set-row", Ic { name: "bolt" } div { class: "grow", div { {tr!("Швидкість анімацій")} } div { class: "dim small", {tr!("Правіше — швидше")} } }
+                    input { class: "volume wide", r#type: "range", min: "50", max: "300", step: "10", value: "{speed}", style: "--p:{(speed.clamp(50, 300) - 50) as f32 / 2.5}%",
+                        oninput: move |e| if let Ok(v) = e.value().parse::<u32>() { set(move |s| s.anim_speed = v.clamp(50, 300)) } }
+                    span { class: "dim small set-num", {format!("×{:.1}", speed as f32 / 100.0)} }
+                }
+            }
+            if cfg!(target_os = "linux") {
+                div { class: "set-row", Ic { name: "timer" }
+                    div { class: "grow", div { {tr!("Кадрів за секунду")} }
+                        div { class: "dim small", if hz > 61 { {tr!("Ваш екран показує до {0}. Більше кадрів — плавніше, але більше роботи для відеокарти й батареї", hz)} } else { {tr!("Ваш екран показує 60, тож різниця буде лише на швидшому екрані")} } } }
+                    div { class: "seg", style: "--n:2;--i:{full as u8}",
+                        button { class: if !full { "on" } else { "" }, onclick: move |_| set(|s| s.anim_full = false), "60" }
+                        button { class: if full { "on" } else { "" }, onclick: move |_| set(|s| s.anim_full = true), if hz > 61 { "{hz}" } else { "120+" } }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -114,6 +152,7 @@ pub fn Settings() -> Element {
                                 }
                                 Link { icon: "palette", title: tr!("Кольори, фон і обкладинки"), sub: Some(tr!("Колір фону й акценту")), onclick: move |_| go(Route::Appearance) }
                             }
+                            MotionSettings {}
                             div { class: "group-title", {tr!("Оновлення")} }
                             UpdateSettings {}
                         },
@@ -179,7 +218,7 @@ pub fn Settings() -> Element {
                                 SyncedLyricsSetting { enabled: s.lrclib }
                                 WordLyricsSetting { enabled: s.word_lyrics }
                                 WordAlignSetting { enabled: s.word_align }
-                                Link { icon: "delete_sweep", title: tr!("Очистити історію прослуховування"), sub: None, onclick: move |_| { db::clear_history(); toast(tr!("Історію очищено")) } }
+                                Link { icon: "delete_sweep", title: tr!("Очистити історію прослуховування"), sub: None, onclick: move |_| ask(tr!("Очистити історію прослуховування?"), tr!("Усі записи історії буде видалено з цього пристрою. Статистика, лайки й плейлисти залишаться."), tr!("Очистити"), true, || { db::clear_history(); toast(tr!("Історію очищено")) }) }
                                 Link { icon: "search_off", title: tr!("Очистити історію пошуку"), sub: None, onclick: move |_| { db::clear_searches(); toast(tr!("Історію пошуку очищено")) } }
                             }
                         },
@@ -292,27 +331,24 @@ fn HomeBlocks() -> Element {
     let entries = super::pages::home_blocks();
     let ids: Vec<String> = entries.iter().map(|e| e.0.clone()).collect();
     let list = super::pages::arrange(&SETTINGS.read().layout_home, &ids);
-    let mut drag = use_signal(|| None::<(usize, usize)>);
     let save = |l: Vec<(String, bool)>| { let v = super::pages::encode(&l); set(move |s| s.layout_home = v) };
-    let (lu, ll) = (list.clone(), list.clone());
+    let l0 = list.clone();
     rsx! {
-        div { class: if drag.read().is_some() { "group reordering" } else { "group" },
-            onmouseup: move |_| if let Some((f, t)) = reorder_end(drag) { let mut v = lu.clone(); let x = v.remove(f); v.insert(t, x); save(v) },
-            onmouseleave: move |_| if let Some((f, t)) = reorder_end(drag) { let mut v = ll.clone(); let x = v.remove(f); v.insert(t, x); save(v) },
+        div { class: "group", "data-reorder": "",
             for (i, (id, on)) in list.clone().into_iter().enumerate() {
                 {
                     let label = entries.iter().find(|e| e.0 == id).map(|e| e.1.clone()).unwrap_or(id.clone());
                     let l2 = list.clone();
                     rsx! {
-                        div { key: "{id}", class: reorder_class(*drag.read(), i, "set-row"),
-                            onmouseenter: move |_| { let d = *drag.peek(); if let Some((f, _)) = d { drag.set(Some((f, i))) } },
-                            span { class: "handle", title: tr!("Перетягнути"), onmousedown: move |e| { e.prevent_default(); drag.set(Some((i, i))) }, Icon { name: "drag_indicator", size: 20 } }
+                        div { key: "{id}", "data-key": "{id}", "data-i": "{i}", class: "set-row",
+                            span { class: "handle", Icon { name: "drag_indicator", size: 20 } }
                             div { class: "grow", "{label}" }
                             input { r#type: "checkbox", class: "switch", checked: on, onchange: move |e| { let mut v = l2.clone(); v[i].1 = e.checked(); save(v) } }
                         }
                     }
                 }
             }
+            MoveSink { onmove: move |(f, t)| save(moved(l0.clone(), f, t)) }
         }
         div { class: "pills", button { class: "btn", onclick: move |_| set(|s| s.layout_home = String::new()), Icon { name: "settings_backup_restore" } {tr!("Скинути")} } }
     }
@@ -419,6 +455,7 @@ pub fn Appearance() -> Element {
                 }
                 Toggle { icon: "blur_on", title: tr!("Живе світло"), sub: Some(tr!("Вікно підсвічується кольорами обкладинки, що грає")), on: s.theme_aura, onchange: move |v| set(|s| s.theme_aura = v) }
             }
+            MotionSettings {}
             Group { title: tr!("Колір фону"),
                 div { class: "swatches",
                     for (c, n) in BG { button { class: if s.theme_bg == *c { "swatch on" } else { "swatch" }, title: "{n}", style: "background:#{c:06x}", onclick: move |_| set(|s| s.theme_bg = *c) } }
@@ -453,7 +490,7 @@ pub fn Appearance() -> Element {
             Group { title: tr!("Акцентний колір"),
                 div { class: "swatches",
                     button { class: if s.theme_auto { "swatch auto on" } else { "swatch auto" }, title: tr!("Авто: колір обкладинки, що грає"), onclick: move |_| set(|s| s.theme_auto = true), Icon { name: "wand_stars", size: 20 } }
-                    for c in ACCENT { button { class: if !s.theme_auto && s.theme_accent == *c { "swatch on" } else { "swatch" }, style: "background:#{c:06x}", onclick: move |_| set(|s| { s.theme_accent = *c; s.theme_auto = false }) } }
+                    for c in ACCENT { button { class: if !s.theme_auto && s.theme_accent == *c { "swatch on" } else { "swatch" }, title: "#{c:06x}", style: "background:#{c:06x}", onclick: move |_| set(|s| { s.theme_accent = *c; s.theme_auto = false }) } }
                     input { r#type: "color", title: tr!("Свій"), value: "#{s.theme_accent:06x}", onchange: move |e| if let Ok(v) = u32::from_str_radix(e.value().trim_start_matches('#'), 16) { set(|s| { s.theme_accent = v; s.theme_auto = false }) } }
                 }
             }
@@ -1017,7 +1054,7 @@ pub fn fmt_size(b: u64) -> String {
 /// How much space the cache and the downloads take, and clearing the cache (after a yes).
 #[component]
 fn StorageRows() -> Element {
-    let mut ver = use_signal(|| 0u32);
+    let ver = use_signal(|| 0u32);
     let sizes = use_resource(move || async move {
         let _ = ver.read();
         bg(async { tokio::task::spawn_blocking(|| {

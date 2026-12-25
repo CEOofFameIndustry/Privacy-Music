@@ -29,8 +29,6 @@ pub fn LayoutEditor(title: String, which: String, entries: Vec<(String, String)>
     let ids: Vec<String> = entries.iter().map(|e| e.0.clone()).collect();
     let mut blocks = use_signal(|| arrange(&saved, &ids));
     let mut tabs = use_signal(|| arrange(&SETTINGS.read().layout_tabs, &default_tabs()));
-    let mut drag_b = use_signal(|| None::<(usize, usize)>);
-    let mut drag_t = use_signal(|| None::<(usize, usize)>);
     let labels: std::collections::HashMap<String, String> = entries.iter().map(|(a, b)| (a.replace(',', " "), b.clone())).collect();
     let tab_labels = |id: &str| match id { "search" => tr!("Пошук"), "library" => tr!("Медіатека"), _ => tr!("Головна") };
     let w = which.clone();
@@ -49,27 +47,23 @@ pub fn LayoutEditor(title: String, which: String, entries: Vec<(String, String)>
                     button { class: "btn accent", onclick: { let save = save.clone(); move |_| { save(); on_done.call(()) } }, {tr!("Готово")} }
                 }
             }
-            p { class: "dim", {tr!("Перетягніть ≡, щоб змінити порядок. Око — показати або сховати блок. Зберігається лише на цьому пристрої.")} }
-            div { onmouseup: move |_| if let Some((f, t)) = reorder_end(drag_b) { let mut b = blocks.write(); let x = b.remove(f); b.insert(t, x); },
-                onmouseleave: move |_| if let Some((f, t)) = reorder_end(drag_b) { let mut b = blocks.write(); let x = b.remove(f); b.insert(t, x); },
+            p { class: "dim", {tr!("Перетягніть рядок, щоб змінити порядок. Око — показати або сховати блок. Зберігається лише на цьому пристрої.")} }
+            div { "data-reorder": "",
             for (i, (id, on)) in blocks.read().clone().into_iter().enumerate() {
-                div { key: "{id}", class: reorder_class(*drag_b.read(), i, if on { "drag-row" } else { "drag-row off" }),
-                    onmouseenter: move |_| { let d = *drag_b.peek(); if let Some((f, _)) = d { drag_b.set(Some((f, i))) } },
-                    span { class: "handle", onmousedown: move |e| { e.prevent_default(); drag_b.set(Some((i, i))) }, Icon { name: "drag_indicator" } }
+                div { key: "{id}", "data-key": "{id}", "data-i": "{i}", class: if on { "drag-row" } else { "drag-row off" },
+                    span { class: "handle", Icon { name: "drag_indicator" } }
                     span { class: "grow", {labels.get(&id).cloned().unwrap_or(id.clone())} }
                     button { class: "icon-btn", title: if on { tr!("Сховати") } else { tr!("Показати") }, onclick: move |_| { blocks.write()[i].1 = !on }, Icon { name: if on { "visibility" } else { "visibility_off" } } }
                 }
             }
+            MoveSink { onmove: move |(f, t)| { let v = moved(blocks.peek().clone(), f, t); blocks.set(v) } }
             }
             h3 { {tr!("Вкладки внизу")} }
-            div { onmouseup: move |_| if let Some((f, t)) = reorder_end(drag_t) { let mut v = tabs.write(); let x = v.remove(f); v.insert(t, x); },
-                onmouseleave: move |_| if let Some((f, t)) = reorder_end(drag_t) { let mut v = tabs.write(); let x = v.remove(f); v.insert(t, x); },
+            div { "data-reorder": "",
             for (i, (id, _)) in tabs.read().clone().into_iter().enumerate() {
-                div { key: "t{id}", class: reorder_class(*drag_t.read(), i, "drag-row"),
-                    onmouseenter: move |_| { let d = *drag_t.peek(); if let Some((f, _)) = d { drag_t.set(Some((f, i))) } },
-                    span { class: "handle", onmousedown: move |e| { e.prevent_default(); drag_t.set(Some((i, i))) }, Icon { name: "drag_indicator" } } span { class: "grow", {tab_labels(&id)} }
-                }
+                div { key: "t{id}", "data-key": "{id}", "data-i": "{i}", class: "drag-row", span { class: "handle", Icon { name: "drag_indicator" } } span { class: "grow", {tab_labels(&id)} } }
             }
+            MoveSink { onmove: move |(f, t)| { let v = moved(tabs.peek().clone(), f, t); tabs.set(v) } }
             }
         }
     }
@@ -92,7 +86,7 @@ fn Hero() -> Element {
     let next: Vec<(usize, Song)> = st.queue.iter().cloned().enumerate().skip(st.index + 1).take(3).collect();
     let cover = song.thumbnail.as_deref().map(|u| crate::yt::resize(u, 400));
     rsx! {
-        div { class: "hero", onclick: move |_| *FULL.write() = true,
+        div { class: "hero-box", div { class: "hero", onclick: move |_| *FULL.write() = true,
             div { class: "hero-light", style: light_of(song.thumbnail.as_deref()) }
             Thumb { url: cover, class: "hero-art".to_string(), round: false }
             div { class: "hero-t",
@@ -110,7 +104,7 @@ fn Hero() -> Element {
                 }
             }
             button { class: "round-play", title: tr!("Відтворити/пауза"), onclick: move |e| { e.stop_propagation(); playback::toggle() }, player::PlayPause { playing, size: 34 } }
-        }
+        } }
     }
 }
 
@@ -218,7 +212,7 @@ pub fn Home() -> Element {
                     "pins" => rsx! { if !pins.is_empty() { Tiles { items: pins.clone() } } },
                     "quick" => rsx! {
                         if let Some(q) = quick.read().as_ref().filter(|q| !q.is_empty()) {
-                            ShelfView { shelf: Shelf { id: None, title: tr!("Швидкий вибір"), items: q.iter().cloned().map(Item::Song).collect(), list: true },
+                            ShelfView { shelf: Shelf { id: None, title: tr!("Швидкий вибір"), items: q.iter().cloned().map(Item::Song).collect(), list: true }, eager: true,
                                 on_refresh: move |_| *quick_round.write() += 1 }
                         } else if quick.read().is_none() && !history.is_empty() { div { class: "sk sk-title" } div { class: "list-grid", for i in 0..3 { SkeletonRows { key: "{i}", n: 4 } } } }
                     },
@@ -230,7 +224,7 @@ pub fn Home() -> Element {
                                     button { class: "icon-btn shelf-refresh", title: tr!("Підібрати наново"), onclick: move |_| *fy_round.write() += 1, Icon { name: "refresh", size: 20 } }
                                 }
                                 p { class: "dim small for-you-why", {tr!("Бо ви слухаєте «{0}»", seed.title)} }
-                                for s in shelves.clone() { ShelfView { key: "{s.title}", shelf: s } }
+                                for (i, s) in shelves.clone().into_iter().enumerate() { ShelfView { key: "{s.title}", shelf: s, eager: i == 0 } }
                             }
                         }
                     },
@@ -457,7 +451,6 @@ fn SongListInner(kind: String) -> Element {
     let can_order = kind != "history";
     let title = match kind.as_str() { "liked" => tr!("Сподобалися"), "downloads" => tr!("Завантажено"), _ => tr!("Історія") };
     let query = use_signal(String::new);
-    let mut drag = use_signal(|| None::<(usize, usize)>);
     let k = kind.clone();
     let sort_m = use_memo(use_reactive!(|k| list_sort(&k, k != "history")));
     let k = kind.clone();
@@ -481,8 +474,7 @@ fn SongListInner(kind: String) -> Element {
     let state = use_rows(0, compact);
     let rows = state.read().of(songs.len());
     let (s1, s2, t1, t2) = (songs.clone(), songs.clone(), title.clone(), title.clone());
-    let (k1, k2) = (kind.clone(), kind.clone());
-    let commit = move |list: &str, v: &[Song], f: usize, t: usize| { let mut v = v.to_vec(); let x = v.remove(f); v.insert(t, x); db::set_custom_order(list, &v) };
+    let k1 = kind.clone();
     let (tile, icon) = match kind.as_str() { "liked" => ("liked", "favorite"), "downloads" => ("dl", "download_done"), _ => ("hist", "history") };
     let (s3, t3) = (songs.clone(), title.clone());
     rsx! {
@@ -515,19 +507,17 @@ fn SongListInner(kind: String) -> Element {
             } }
         }
         if !all.is_empty() && songs.is_empty() { p { class: "dim", {tr!("Нічого не знайдено")} } }
-        if reorderable && songs.len() > 1 { p { class: "dim small", {tr!("Перетягніть ⠿, щоб змінити порядок.")} } }
-        div { class: if compact { "tracklist compact" } else { "tracklist" }, "data-flip": "", "data-rows": "{songs.len()}", "data-from": "{rows.from}", "data-to": "{rows.to}", "data-h": "{rows.h}",
-            onmouseup: move |_| if let Some((f, t)) = reorder_end(drag) { let v = all_m.peek().clone(); commit(&k1, &v, f, t) },
-            onmouseleave: move |_| if let Some((f, t)) = reorder_end(drag) { let v = all_m.peek().clone(); commit(&k2, &v, f, t) },
+        if reorderable && songs.len() > 1 { p { class: "dim small", {tr!("Перетягніть пісню, щоб змінити порядок.")} } }
+        div { class: if compact { "tracklist compact" } else { "tracklist" }, "data-flip": "", "data-rows": "{songs.len()}", "data-from": "{rows.from}", "data-to": "{rows.to}", "data-h": "{rows.h}", "data-reorder": (reorderable && songs.len() > 1).then_some(""),
             RowsBefore { rows }
-            for (k, s, i) in shown.rows(rows) {
-                div { key: "{k}", "data-key": "{k}", class: reorder_class(*drag.read(), i, "drag-wrap"),
-                    onmouseenter: move |_| { let d = *drag.peek(); if let Some((f, _)) = d { drag.set(Some((f, i))) } },
-                    if reorderable { span { class: "handle", title: tr!("Перетягнути"), onmousedown: move |e| { e.prevent_default(); drag.set(Some((i, i))) }, Icon { name: "drag_indicator" } } }
+            for (n, (k, s, _)) in shown.rows(rows).enumerate() {
+                div { key: "{k}", "data-key": "{k}", "data-i": "{rows.from + n}", class: "drag-wrap",
                     ItemRow { item: Item::Song(s), context: Some(songs.clone()), ctx_title: Some(title.clone()) }
                 }
             }
             RowsAfter { rows, len: songs.len(), compact, state }
+            // Places on the screen → places in the stored order.
+            MoveSink { onmove: move |(f, t): (usize, usize)| { let o = shown_m.peek().order.clone(); if let (Some(&f), Some(&t)) = (o.get(f), o.get(t)) { db::set_custom_order(&k1, &moved(all_m.peek().clone(), f, t)) } } }
         }
     }
 }
@@ -641,8 +631,10 @@ pub fn Collection(id: String, album: bool) -> Element {
                             if !p.artists.is_empty() {
                                 div { class: "artists",
                                     for (i, a) in p.artists.clone().into_iter().enumerate() {
-                                        if i > 0 { ", " }
-                                        span { key: "{i}", class: if a.id.is_some() { "link" } else { "" }, onclick: move |_| if let Some(i) = a.id.clone() { go(Route::Artist(i)) }, "{a.name}" }
+                                        span { key: "{i}",
+                                            if i > 0 { ", " }
+                                            span { class: if a.id.is_some() { "link" } else { "" }, onclick: move |_| if let Some(i) = a.id.clone() { go(Route::Artist(i)) }, "{a.name}" }
+                                        }
                                     }
                                 }
                             }
@@ -709,7 +701,7 @@ pub fn Artist(id: String) -> Element {
                         button { class: "btn", onclick: move |_| { db::save(&item, !subscribed) }, Icon { name: "star", fill: subscribed } if subscribed { {tr!("Ви підписані")} } else { {tr!("Підписатися")} } }
                         if let Some(r) = radio.clone() { button { class: "btn", onclick: move |_| playback::play_radio_playlist(r.clone(), tr!("Радіо: {0}", name)), Icon { name: "sensors" } {tr!("Радіо")} } }
                     }
-                    for s in a.shelves.clone() { ShelfView { key: "{s.title}", shelf: s } }
+                    for (i, s) in a.shelves.clone().into_iter().enumerate() { ShelfView { key: "{s.title}", shelf: s, eager: i < 2 } }
                     if let Some(d) = &a.description { section { class: "shelf", h2 { class: "shelf-title", {tr!("Про виконавця")} } p { class: "desc", "{d}" } } }
                 }
             }
@@ -723,7 +715,6 @@ pub fn Artist(id: String) -> Element {
 pub fn LocalPlaylist(id: i64) -> Element {
     let mut renaming = use_signal(|| false);
     let mut name = use_signal(String::new);
-    let mut drag = use_signal(|| None::<(usize, usize)>);
     let query = use_signal(String::new);
     let mut adding = use_signal(|| false);
     // Selection mode: positions (in the playlist) of the ticked songs.
@@ -765,8 +756,6 @@ pub fn LocalPlaylist(id: i64) -> Element {
         let path = f.path().to_path_buf();
         if !bg(async move { db::set_playlist_cover(id, Some(&path)) }).await { toast(tr!("Не вдалося відкрити зображення")) }
     }); };
-    let commit = move |f: usize, t: usize| { let mut v = all_m.peek().clone(); let x = v.remove(f); v.insert(t, x); db::set_playlist_songs(id, &v) };
-    let commit2 = commit.clone();
     let light = light_of(p.thumbnail.as_deref());
     let (s4, t4) = (songs.clone(), p.name.clone());
     rsx! {
@@ -829,11 +818,9 @@ pub fn LocalPlaylist(id: i64) -> Element {
             }
             if *adding.read() { AddSongs { id, on_close: move |_| adding.set(false) } }
             if songs.is_empty() && !all.is_empty() { p { class: "dim", {tr!("Нічого не знайдено")} } }
-            div { class: if compact { "tracklist compact" } else { "tracklist" }, "data-flip": "", "data-rows": "{songs.len()}", "data-from": "{rows.from}", "data-to": "{rows.to}", "data-h": "{rows.h}",
-                onmouseup: move |_| if let Some((f, t)) = reorder_end(drag) { commit(f, t) },
-                onmouseleave: move |_| if let Some((f, t)) = reorder_end(drag) { commit2(f, t) },
+            div { class: if compact { "tracklist compact" } else { "tracklist" }, "data-flip": "", "data-rows": "{songs.len()}", "data-from": "{rows.from}", "data-to": "{rows.to}", "data-h": "{rows.h}", "data-reorder": (reorderable && !selecting && songs.len() > 1).then_some(""),
                 RowsBefore { rows }
-                for (k, s, i) in shown.rows(rows) {
+                for (n, (k, s, i)) in shown.rows(rows).enumerate() {
                     if selecting {
                         {
                             let on = picked.read().as_ref().map_or(false, |p| p.contains(&i));
@@ -848,16 +835,13 @@ pub fn LocalPlaylist(id: i64) -> Element {
                             }
                         }
                     } else {
-                    div { key: "{k}", "data-key": "{k}", class: reorder_class(*drag.read(), i, "drag-wrap"),
-                        onmouseenter: move |_| { let d = *drag.peek(); if let Some((f, _)) = d { drag.set(Some((f, i))) } },
-                        if reorderable {
-                            span { class: "handle", title: tr!("Перетягнути"), onmousedown: move |e| { e.prevent_default(); drag.set(Some((i, i))) }, Icon { name: "drag_indicator" } }
-                        }
+                    div { key: "{k}", "data-key": "{k}", "data-i": "{rows.from + n}", class: "drag-wrap",
                         ItemRow { item: Item::Song(s), context: Some(songs.clone()), ctx_title: Some(p.name.clone()), local: Some((id, i)) }
                     }
                     }
                 }
                 RowsAfter { rows, len: songs.len(), compact, state }
+                MoveSink { onmove: move |(f, t)| db::set_playlist_songs(id, &moved(all_m.peek().clone(), f, t)) }
             }
         }
     }
@@ -933,6 +917,8 @@ pub fn submit_search(text: String) {
     *PICK_SEL.write() = -1;
     if let Some((name, ids)) = crate::share::parse_link(&t) { QUERY.write().clear(); open_shared_link(name, ids, crate::share::link_songs(&t)); return }
     if let Some((k, id)) = crate::yt::parse_link(&t) {
+        // Its page opens: the address has done its work.
+        QUERY.write().clear();
         match k { 'a' => go(Route::Album(id)), 'p' => go(Route::Playlist(id)), 'r' => go(Route::Artist(id)),
             _ => { spawn(async move { if let Ok(s) = bg(async move { crate::yt::track(&id).await }).await { playback::play_song(s) } }); } }
         return;
@@ -965,7 +951,7 @@ pub fn Genre(id: String, name: String) -> Element {
             match &*page.read() {
                 None => rsx! { SkeletonShelf {} SkeletonShelf {} },
                 Some(Err(e)) => rsx! { ErrorNote { err: e.to_string() } },
-                Some(Ok(sh)) => rsx! { for s in sh.clone() { ShelfView { key: "{s.title}", shelf: s } } },
+                Some(Ok(sh)) => rsx! { for (i, s) in sh.clone().into_iter().enumerate() { ShelfView { key: "{s.title}", shelf: s, eager: i < 2 } } },
             }
         }
     }

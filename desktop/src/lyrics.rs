@@ -39,10 +39,103 @@ pub async fn all(song: &Song) -> anyhow::Result<Vec<Lyrics>> {
         Err(e) if bl.is_none() && ne.is_none() && lr.is_none() => return Err(e),
         Err(_) => (None, None),
     };
-    let mut out: Vec<Lyrics> = [bl, ne, timed, lr, plain].into_iter().flatten().collect();
-    out.sort_by_key(|l| if by_word(l) { 0 } else if l.synced.is_some() { 1 } else { 2 });
+    let out = together([bl, ne, timed, lr, plain].into_iter().flatten().collect(), song.duration);
     CACHE.lock().insert(key, out.clone());
     Ok(out)
+}
+
+// ---------- several sources know more than one ----------
+/// Letters and digits of every word, lower case.
+fn plain_words(s: &str) -> Vec<String> {
+    s.split_whitespace().map(|w| w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>()).filter(|w| !w.is_empty()).collect()
+}
+fn sung(l: &[SyncedLine]) -> impl Iterator<Item = &SyncedLine> { l.iter().filter(|x| x.text.chars().any(char::is_alphanumeric)) }
+fn middle(v: &mut [i64]) -> i64 { v.sort_unstable(); v.get(v.len() / 2).copied().unwrap_or(0) }
+
+/// What the sources say, best first, each made whole by the others:
+///  * times that cannot be right (all the words are over long before the song is, or before they are elsewhere) are dropped,
+///    so such a source is only text;
+///  * silences are filled with the lines another source has there (fill());
+///  * word by word before line by line, but never a source that leaves out a tenth of the words before one that has them.
+fn together(mut all: Vec<Lyrics>, seconds: Option<u32>) -> Vec<Lyrics> {
+    let last = |l: &Lyrics| l.synced.as_ref().and_then(|s| sung(s).map(|x| x.time).max());
+    let end = all.iter().filter_map(last).max().unwrap_or(0);
+    for l in &mut all {
+        let Some(e) = last(l) else { continue };
+        let lines = l.synced.as_deref().unwrap_or_default();
+        let first = sung(lines).map(|x| x.time).min().unwrap_or(0);
+        let words: usize = sung(lines).map(|x| plain_words(&x.text).len()).sum();
+        let hurried = words as f64 / ((e - first) as f64 / 1000.0).max(1.0) > 4.5 && seconds.is_some_and(|s| (e as f64) < s as f64 * 600.0);
+        if (e as f64) < end as f64 * 0.7 || (words > 60 && hurried) { l.synced = None }
+    }
+    let given: Vec<Option<Vec<SyncedLine>>> = all.iter().map(|l| l.synced.clone()).collect();
+    for (i, l) in all.iter_mut().enumerate() {
+        let Some(lines) = l.synced.as_mut() else { continue };
+        for other in given.iter().enumerate().filter(|(k, _)| *k != i).filter_map(|(_, o)| o.as_ref()) { unmask(lines, other); fill(lines, other) }
+        l.text = lines.iter().map(|x| x.text.as_str()).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+    }
+    let count = |l: &Lyrics| plain_words(&l.text).len();
+    let most = all.iter().filter(|l| l.synced.is_some()).map(count).max().unwrap_or(0);
+    all.sort_by_key(|l| {
+        let whole = count(l) * 10 >= most * 9;
+        match (by_word(l), l.synced.is_some()) { (true, _) if whole => 0, (_, true) if whole => 1, (true, _) => 2, (_, true) => 3, _ => 4 }
+    });
+    all
+}
+
+/// A word hidden behind asterisks is taken from a source that has the same line with the word in it.
+fn unmask(a: &mut [SyncedLine], b: &[SyncedLine]) {
+    let hidden = |w: &str| w.contains("**") || (w.len() > 2 && w.contains('*') && w.chars().filter(|c| c.is_alphabetic()).count() < 4);
+    for x in a.iter_mut().filter(|x| x.text.contains('*')) {
+        let own: Vec<&str> = x.text.split(' ').collect();
+        let same = |t: &str| {
+            let w: Vec<&str> = t.split(' ').collect();
+            w.len() == own.len() && !t.contains('*') && own.iter().zip(&w).all(|(p, q)| hidden(p) || plain_words(p) == plain_words(q))
+        };
+        let Some(z) = b.iter().filter(|z| (z.time - x.time).abs() < 6000 && same(&z.text)).min_by_key(|z| (z.time - x.time).abs()) else { continue };
+        // Word times say at which letter a word begins: that moves with the length of the words before it.
+        let begins = |w: &[&str]| { let mut at = 0; w.iter().map(|x| { let b = at; at += x.chars().count() + 1; b }).collect::<Vec<_>>() };
+        let new: Vec<&str> = z.text.split(' ').collect();
+        let (was, is) = (begins(&own), begins(&new));
+        let len = z.text.chars().count();
+        for m in &mut x.marks { let k = was.partition_point(|b| *b <= m.1).max(1) - 1; m.1 = (is[k] + (m.1 - was[k]).min(new[k].chars().count())).min(len) }
+        x.text = z.text.clone();
+    }
+}
+
+/// Puts into the silences of `a` the lines `b` has there. Sources often leave out what is sung again or what a second voice sings:
+/// then nothing is on the screen while somebody sings.
+fn fill(a: &mut Vec<SyncedLine>, b: &[SyncedLine]) {
+    let own: Vec<&SyncedLine> = sung(a).collect();
+    let theirs: Vec<(&SyncedLine, Vec<String>)> = sung(b).map(|x| (x, plain_words(&x.text))).collect();
+    if own.len() < 3 || theirs.len() < 3 { return }
+    // Their times may be of another edition: how far apart the lines both have are.
+    let mut off: Vec<i64> = own.iter().filter_map(|x| {
+        let w = plain_words(&x.text);
+        theirs.iter().filter(|(_, t)| t.iter().take(3).eq(w.iter().take(3))).map(|(y, _)| y.time - x.time).filter(|d| d.abs() < 4000).min_by_key(|d| d.abs())
+    }).collect();
+    if off.len() < 3 { return }
+    let off = middle(&mut off);
+    let pace = karaoke::pace(&own.iter().map(|x| (*x).clone()).collect::<Vec<_>>());
+    let long = |t: &str| karaoke::weights(t).iter().sum::<f64>() * pace;
+    let end = |x: &SyncedLine| x.marks.last().map_or(x.time + (long(&x.text) * 1.1).max(700.0) as i64, |m| m.0);
+    let mut add: Vec<SyncedLine> = vec![];
+    for k in 0..=own.len() {
+        let (before, after) = (k.checked_sub(1).map(|i| own[i]), own.get(k).copied());
+        let (from, until) = (before.map_or(0, |x| end(x) + 300), after.map_or(i64::MAX - 2000, |x| x.time - 600));
+        if until - from < 2500 { continue }
+        for (z, w) in &theirs {
+            let t = z.time - off;
+            if t < from || t > until || t + (long(&z.text) * 0.6) as i64 > until + 900 { continue }
+            // The same words told otherwise: a part of the line that is being sung, or of the next one.
+            let part = |x: Option<&SyncedLine>, near: i64| x.is_some_and(|x| (x.time - t).abs() < near && { let l = plain_words(&x.text); l.windows(w.len()).any(|v| v == &w[..]) });
+            if part(before, 8000) || part(after, 2500) { continue }
+            add.push(SyncedLine { time: t.max(0), text: z.text.clone(), marks: z.marks.iter().map(|m| ((m.0 - off).max(0), m.1)).collect() });
+        }
+    }
+    if add.is_empty() { return }
+    a.extend(add);
+    a.sort_by_key(|x| x.time);
 }
 
 /// "Source: Musixmatch" (in any language) -> "YouTube Music (Musixmatch)".
@@ -55,7 +148,7 @@ fn youtube_source(footer: &str) -> String {
 async fn youtube(song: &Song) -> anyhow::Result<(Option<Lyrics>, Option<Lyrics>)> {
     let Some(id) = crate::yt::lyrics_id(&song.id).await? else { return Ok((None, None)) };
     if let Some(l) = youtube_timed(&id).await { return Ok((Some(l), None)) }
-    let (text, footer) = crate::yt::lyrics_by_id(&id).await?;
+    let Some((text, footer)) = crate::yt::lyrics_by_id(&id).await? else { return Ok((None, None)) };
     Ok((None, Some(Lyrics { text, source: youtube_source(&footer), synced: None })))
 }
 
@@ -196,7 +289,8 @@ async fn netease(song: &Song) -> Option<Lyrics> {
     // A row that only names the song ("Обійми - Океан Ельзи") is not sung.
     let names = [format!("{want}{who}"), format!("{who}{want}")];
     let lines = out.synced.as_mut()?;
-    lines.retain(|x| !names.contains(&squash(&x.text)));
+    // Nor one that says who wrote it ("作曲 : …").
+    lines.retain(|x| !names.contains(&squash(&x.text)) && !(x.time < 30_000 && x.text.contains([':', '：']) && x.text.chars().any(|c| "作词曲编制监唱".contains(c))));
     out.text = lines.iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join("\n");
     Some(out)
 }
@@ -472,6 +566,56 @@ mod tests {
         assert_eq!((s[0].time, s[0].text.as_str()), (0, ""));
         assert_eq!((s[1].time, s[1].text.as_str()), (14550, "Коли настане день"));
         assert_eq!(youtube_source("Джерело: LyricFind"), "YouTube Music (LyricFind)");
+    }
+    fn lines(v: &[(i64, &str)]) -> Vec<SyncedLine> { v.iter().map(|(t, s)| SyncedLine { time: t * 1000, text: (*s).into(), marks: vec![] }).collect() }
+    fn of(source: &str, v: &[(i64, &str)]) -> Lyrics { let s = lines(v); Lyrics { text: s.iter().map(|x| x.text.clone()).collect::<Vec<_>>().join("\n"), source: source.into(), synced: Some(s) } }
+
+    #[test] fn silences_are_filled_from_another_source() {
+        // The first source leaves out the chorus that is sung again at 40 s; the second one is a second late.
+        let song = [(10, "One two three four"), (14, "Five six seven eight"), (18, "Run run run away"), (60, "Nine ten eleven twelve"), (64, "And so it ends")];
+        let mut a = lines(&song);
+        let b = lines(&[(11, "One two three four"), (15, "Five six seven eight"), (19, "Run run run away"), (41, "Run run run away"), (45, "Run run"), (61, "Nine ten eleven twelve"), (65, "And so it ends")]);
+        fill(&mut a, &b);
+        assert_eq!(a.iter().map(|x| (x.time / 1000, x.text.as_str())).collect::<Vec<_>>()[3..5], [(40, "Run run run away"), (44, "Run run")]);
+        assert_eq!(a.len(), 7);
+        // Once filled, again nothing.
+        let n = a.clone(); fill(&mut a, &b); assert_eq!(a, n);
+        // A line that is told in two is not told again.
+        let mut a = lines(&[(5, "Mama just killed a man"), (12, "Put a gun against his head"), (20, "Pulled my trigger now he's dead"), (28, "Mama life had just begun")]);
+        let n = a.clone();
+        fill(&mut a, &lines(&[(5, "Mama"), (8, "just killed a man"), (12, "Put a gun against his head"), (20, "Pulled my trigger now he's dead"), (28, "Mama life had just begun")]));
+        assert_eq!(a, n);
+    }
+    #[test] fn hidden_words_come_back() {
+        let mut a = vec![SyncedLine { time: 5000, text: "I wanna **** you slow".into(), marks: vec![(5000, 0), (5200, 2), (5500, 8), (6000, 13), (6300, 17), (6900, 21)] }];
+        unmask(&mut a, &lines(&[(3, "I wanna be with you"), (5, "I wanna love you slow")]));
+        assert_eq!((a[0].text.as_str(), &a[0].marks[2..4]), ("I wanna love you slow", &[(5500, 8), (6000, 13)][..]));
+        let mut a = vec![SyncedLine { time: 5000, text: "Oh *** it all".into(), marks: vec![(5000, 0), (5200, 3), (5500, 7), (6000, 13)] }];
+        unmask(&mut a, &lines(&[(6, "Oh forget it all")]));
+        assert_eq!((a[0].text.as_str(), a[0].marks.clone()), ("Oh forget it all", vec![(5000, 0), (5200, 3), (5500, 10), (6000, 16)]));
+        // Another line is not put in its place.
+        let mut a = lines(&[(5, "Type of *** you could never")]); let n = a.clone();
+        unmask(&mut a, &lines(&[(5, "Type of song you should never")])); assert_eq!(a, n);
+    }
+    #[test] fn wrong_times_are_only_text() {
+        let good: Vec<(i64, String)> = (0..30).map(|i| (10 + i * 6, format!("line number {i} of the song here"))).collect();
+        let bad: Vec<(i64, String)> = (0..30).map(|i| (10 + i * 2, format!("line number {i} of the song here"))).collect();
+        let l = |s: &str, v: &[(i64, String)]| of(s, &v.iter().map(|(t, x)| (*t, x.as_str())).collect::<Vec<_>>());
+        let out = together(vec![l("bad", &bad), l("good", &good)], Some(200));
+        assert_eq!((out[0].source.as_str(), out[0].synced.is_some(), out[1].synced.is_some()), ("good", true, false));
+        // Alone it is caught by the length of the song: 7 words every second and a half, and then two minutes of nothing.
+        let hasty: Vec<(i64, String)> = (0..40).map(|i| (10 + i, format!("line number {i} of the song here"))).collect();
+        assert!(together(vec![l("bad", &hasty)], Some(200))[0].synced.is_none());
+        assert!(together(vec![l("rap", &hasty)], Some(60))[0].synced.is_some(), "a fast song that is over");
+    }
+    #[test] fn the_whole_song_comes_before_word_times() {
+        let mut short = of("words", &[(10, "a b c d"), (14, "e f g h"), (18, "i j k l")]);
+        for x in short.synced.as_mut().unwrap() { x.marks = vec![(x.time, 0), (x.time + 1500, 7)] }
+        let full = of("lines", &[(11, "a b c d"), (15, "e f g h"), (17, "i j k l"), (17, "m n o p"), (18, "q r s t"), (19, "u v w x")]);
+        let out = together(vec![short.clone(), full.clone()], None);
+        assert_eq!(out[0].source, "lines", "{out:?}");
+        let out = together(vec![of("lines", &[(10, "a b c d"), (14, "e f g h"), (18, "i j k l")]), short], None);
+        assert_eq!(out[0].source, "words");
     }
     #[test] fn netease_yrc() {
         let yrc = "{\"t\":0,\"c\":[{\"tx\":\"作词: \"}]}\n[7850,1560](7850,510,0)First (8360,450,0)things (8810,600,0)first";

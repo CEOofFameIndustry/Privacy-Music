@@ -15,60 +15,77 @@ use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
-// ---------- the model file ----------
-/// This very version of the file, for good: its address has the version in it, and its sum is checked.
-const MODEL_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-tiny-q5_1.bin";
-const MODEL_SUM: &str = "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7";
-pub const MODEL_SIZE: u64 = 32_152_673;
-
-fn model_file() -> PathBuf { crate::settings::data_dir().join("models").join("whisper-tiny-q5_1.bin") }
-pub fn have_model() -> bool { model_file().metadata().is_ok_and(|m| m.len() == MODEL_SIZE) }
-/// Bytes that have arrived while the model is being fetched (0 = it is not).
+// ---------- the model files ----------
+/// A model as whisper.cpp keeps it: this very version for good (its address has the version in it, its sum is checked).
+pub struct File { url: &'static str, sum: &'static str, pub size: u64, name: &'static str }
+const FROM: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/";
+/// The one that is enough, and a second, larger one ("the highest precision"): the two together are wrong a third less often by
+/// more than half a second than the first alone.
+pub static FIRST: File = File { url: "ggml-tiny-q5_1.bin", sum: "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7", size: 32_152_673, name: "whisper-tiny-q5_1.bin" };
+pub static SECOND: File = File { url: "ggml-base-q5_1.bin", sum: "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898", size: 59_707_625, name: "whisper-base-q5_1.bin" };
+impl File {
+    fn path(&self) -> PathBuf { crate::settings::data_dir().join("models").join(self.name) }
+    pub fn here(&self) -> bool { self.path().metadata().is_ok_and(|m| m.len() == self.size) }
+    fn open(&self) -> Result<Model> { Model::load(&self.path()) }
+}
+/// What the switches ask for and is not on this computer yet.
+fn missing() -> Vec<&'static File> {
+    let s = crate::settings::get();
+    [(s.word_align, &FIRST), (s.word_align && s.word_align_best, &SECOND)].into_iter().filter(|(on, f)| *on && !f.here()).map(|x| x.1).collect()
+}
+/// May the model files be fetched now? (firewall.rs asks)
+pub fn wants_files() -> bool { !missing().is_empty() }
+pub fn have_model() -> bool { FIRST.here() }
+/// Percent of what is being fetched (0 = nothing is).
 pub static FETCHED: AtomicU64 = AtomicU64::new(0);
 
-/// Gets the model file. The firewall lets this through only while the switch is on and the file is not here (firewall.rs).
-pub async fn fetch_model() -> Result<()> {
-    use futures::StreamExt;
-    use sha2::Digest;
+/// Gets the first model, or the second, if it is missing. The firewall lets this through only while its switch is on.
+pub async fn fetch_model(second: bool) -> Result<()> {
     static ONE: Lazy<tokio::sync::Mutex<()>> = Lazy::new(Default::default);
     let _one = ONE.lock().await;
-    if have_model() { return Ok(()) }
+    let f = if second { &SECOND } else { &FIRST };
+    if f.here() { return Ok(()) }
     FETCHED.store(1, Relaxed);
-    let got: Result<()> = async {
-        let r = crate::firewall::HTTP.get(MODEL_URL).timeout(std::time::Duration::from_secs(900)).send().await?.error_for_status()?;
-        let (mut body, mut data, mut sum) = (r.bytes_stream(), Vec::with_capacity(MODEL_SIZE as usize), sha2::Sha256::new());
-        while let Some(b) = body.next().await {
-            let b = b?;
-            ensure!(crate::settings::get().word_align, "switched off");
-            ensure!(data.len() + b.len() <= MODEL_SIZE as usize, "longer than it should be");
-            sum.update(&b); data.extend_from_slice(&b);
-            FETCHED.store(data.len() as u64, Relaxed);
-        }
-        ensure!(format!("{:x}", sum.finalize()) == MODEL_SUM, "not the file it should be");
-        let file = model_file();
-        tokio::fs::create_dir_all(file.parent().context("folder")?).await?;
-        let part = file.with_extension("part");
-        tokio::fs::write(&part, &data).await?;
-        tokio::fs::rename(&part, &file).await?;
-        Ok(())
-    }.await;
+    let got = fetch(f).await;
     FETCHED.store(0, Relaxed);
-    if let Err(e) = &got { crate::diag::log(&format!("word timing model: {e:#}")) }
+    if let Err(e) = &got { crate::diag::log(&format!("word timing model {}: {e:#}", f.name)) }
     got
 }
-/// Switched off: the model and everything found with it go away.
-pub fn forget() {
-    let _ = std::fs::remove_file(model_file());
+async fn fetch(f: &File) -> Result<()> {
+    use futures::StreamExt;
+    use sha2::Digest;
+    let r = crate::firewall::HTTP.get(format!("{FROM}{}", f.url)).timeout(std::time::Duration::from_secs(1800)).send().await?.error_for_status()?;
+    let (mut body, mut data, mut sum) = (r.bytes_stream(), Vec::with_capacity(f.size as usize), sha2::Sha256::new());
+    while let Some(b) = body.next().await {
+        let b = b?;
+        ensure!(missing().iter().any(|m| m.name == f.name), "switched off");
+        ensure!(data.len() + b.len() <= f.size as usize, "longer than it should be");
+        sum.update(&b); data.extend_from_slice(&b);
+        FETCHED.store((data.len() as u64 * 100 / f.size).clamp(1, 99), Relaxed);
+    }
+    ensure!(format!("{:x}", sum.finalize()) == f.sum, "not the file it should be");
+    let file = f.path();
+    tokio::fs::create_dir_all(file.parent().context("folder")?).await?;
+    let part = file.with_extension("part");
+    tokio::fs::write(&part, &data).await?;
+    tokio::fs::rename(&part, &file).await?;
+    Ok(())
+}
+/// Switched off: the models and everything found with them go away. `second`: only the larger one.
+pub fn forget(second: bool) {
+    let _ = std::fs::remove_file(SECOND.path());
+    if second { return }
+    let _ = std::fs::remove_file(FIRST.path());
     let _ = std::fs::remove_dir_all(kept_dir());
 }
 
 // ---------- what was found, kept ----------
 fn kept_dir() -> PathBuf { crate::settings::cache_dir().join("words") }
-/// One file for these lyrics of this recording. (A new way of listening gets a new number here.)
-fn kept_file(id: &str, l: &Lyrics) -> PathBuf {
+/// One file for these lyrics of this recording, heard with one or both models. (A new way of listening gets a new number here.)
+fn kept_file(id: &str, l: &Lyrics, best: bool) -> PathBuf {
     use sha2::Digest;
     let mut h = sha2::Sha256::new();
-    h.update(b"words 1\0"); h.update(id.as_bytes()); h.update(b"\0");
+    h.update(if best { b"words 3+\0" } else { b"words 3 \0" }); h.update(id.as_bytes()); h.update(b"\0");
     for x in l.synced.iter().flatten() { h.update(x.time.to_le_bytes()); h.update(x.text.as_bytes()); h.update([0, !x.marks.is_empty() as u8]) }
     kept_dir().join(format!("{:x}.json", h.finalize()))
 }
@@ -96,14 +113,19 @@ pub enum Words {
 static WANTED: Lazy<Mutex<(PathBuf, PathBuf)>> = Lazy::new(Default::default);
 static ONE: Lazy<tokio::sync::Mutex<()>> = Lazy::new(Default::default);
 
-/// The words of the song `id` in its lyrics `l`. `ahead`: for later, nobody looks at them yet.
-pub async fn words(id: &str, l: &Lyrics, ahead: bool) -> Words {
+/// How the last song looked to the first model, for the second one to add to.
+static HEARD: Lazy<Mutex<Option<(PathBuf, Vec<Part>)>>> = Lazy::new(Default::default);
+
+/// The words of the song `id` in its lyrics `l`. `ahead`: for later, nobody looks at them yet. `best`: with both models.
+pub async fn words(id: &str, l: &Lyrics, ahead: bool, best: bool) -> Words {
     if !crate::settings::get().word_align { return Words::No }
     let Some(lines) = l.synced.clone() else { return Words::No };
-    let store = kept_file(id, l);
+    let (store, plain) = (kept_file(id, l, best), kept_file(id, l, false));
     let done = |lines: Vec<SyncedLine>| if lines.is_empty() { Words::No } else { Words::Found(Lyrics { synced: Some(lines), ..l.clone() }) };
     if let Some(lines) = kept(&store) { return done(lines) }
-    if !have_model() { return Words::NotYet }
+    if !FIRST.here() || (best && !SECOND.here()) { return Words::NotYet }
+    // What the first model could not hear at all is not worth the second.
+    if best && kept(&plain).is_some_and(|k| k.is_empty()) { return Words::No }
     let Some(sound) = crate::playback::sound_file(id) else { return Words::NotYet };
     { let mut w = WANTED.lock(); if ahead { w.1 = store.clone() } else { if w.1 != store { w.1 = PathBuf::new() } w.0 = store.clone() } }
     let _one = ONE.lock().await;
@@ -118,8 +140,15 @@ pub async fn words(id: &str, l: &Lyrics, ahead: bool) -> Words {
         unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, 12); }
         let cut = std::cell::Cell::new(false);
         let stop = || { let w = WANTED.lock(); cut.set(cut.get() || (w.0 != mine && w.1 != mine)); cut.get() };
-        // The model (150 MB unpacked) is in memory only while it listens: reading it takes a tenth of a second.
-        let r = (|| { let x = crate::audio::speech(&sound)?; if stop() { return Ok(None) } find(&Model::load(&model_file())?, &x, &lines, &stop) })();
+        let r = (|| -> Result<Option<Vec<SyncedLine>>> {
+            let known = HEARD.lock().take().filter(|h| h.0 == plain).map(|h| h.1);
+            let x = crate::audio::speech(&sound)?;
+            // A model (150 or 300 MB unpacked) is in memory only while it listens: reading it takes a moment.
+            let parts = match known { Some(p) if best => p, _ => match listen(&FIRST.open()?, &x, &lines, &stop)? { Some(p) => p, None => return Ok(None) } };
+            if !best { let r = settle(&parts, &lines); *HEARD.lock() = Some((plain.clone(), parts)); return Ok(Some(r)) }
+            if stop() { return Ok(None) }
+            Ok(Some(settle(&again(&SECOND.open()?, &x, parts, &stop)?, &lines)))
+        })();
         // The C library would keep the freed memory for itself.
         #[cfg(all(target_os = "linux", target_env = "gnu"))]
         // SAFETY: only gives free pages back to the system.
@@ -158,8 +187,8 @@ fn units(text: &str) -> Vec<(usize, String)> {
     out
 }
 
-/// Half a minute of sound with the lines sung in it.
-struct Part { from: f64, lines: std::ops::Range<usize>, pieces: Vec<u32>, of: Vec<(usize, usize)>, look: Mat }
+/// Half a minute of sound with the lines sung in it: their pieces, whose each is (line, word), and how the model looked at them.
+struct Part { from: f64, lines: std::ops::Range<usize>, pieces: Vec<u32>, of: Vec<(usize, usize)>, language: usize, look: Mat }
 
 /// Whole lines in stretches the model can listen to at once, each beginning a second early: (second it begins at, its lines, the
 /// first line that is taken from it). What is said first in a stretch is always looked for at its very beginning, wherever it is
@@ -210,61 +239,70 @@ fn combine(heads: &[Mat]) -> Mat {
     all
 }
 
-/// The best way to give every row, in order, a stretch of the columns `cols` (at least `need` of them each, the first and
-/// the last row at least one). Returns the column each row begins at.
-fn path(look: &Mat, rows: std::ops::Range<usize>, cols: std::ops::Range<usize>, need: usize) -> Vec<usize> {
-    let (n, m) = (rows.len(), cols.len());
-    let mut need = need.max(1);
-    while need > 1 && (n - 2) * need + 2 > m { need -= 1 }
-    if n > m || n < 2 { return (0..n).map(|r| cols.start + r * m.saturating_sub(1) / n.max(2)).collect() }
-    // A row that needs three columns is three steps, of which only the last may be stayed on.
-    let steps: Vec<(usize, bool, bool)> = (0..n).flat_map(|r| { let k = if r == 0 || r == n - 1 { 1 } else { need }; (0..k).map(move |i| (r, i == 0, i == k - 1)) }).collect();
-    let k = steps.len();
-    let mut best = vec![f32::NEG_INFINITY; k];
-    best[0] = look.row(rows.start)[cols.start];
-    let mut came = vec![false; m * k];
-    for c in 1..m {
-        for s in (0..k).rev() {
-            let stay = if steps[s].2 { best[s] } else { f32::NEG_INFINITY };
-            let step = if s > 0 { best[s - 1] } else { f32::NEG_INFINITY };
-            came[c * k + s] = step > stay;
-            best[s] = step.max(stay) + look.row(rows.start + steps[s].0)[cols.start + c];
+/// Gives every row of `look`, in order, a stretch of its columns: the one before the line (it may get none), the pieces of the line,
+/// and what comes after. `expect`: how many columns each piece usually takes — a much shorter stretch costs, a longer one
+/// hardly (a note may be held). Returns the column each row begins at.
+fn path(look: &Mat, expect: &[f32]) -> Vec<usize> {
+    let (n, m) = (look.rows, look.cols);
+    if m < n || n < 3 { return (0..n).map(|r| r * m.saturating_sub(1) / n.max(2)).collect() }
+    const LONGEST: usize = 260; // 5 s
+    let sum = |r: usize| { let mut s = Vec::with_capacity(m + 1); let mut t = 0f32; s.push(0.0); for x in look.row(r) { t += x; s.push(t) } s };
+    // best[c]: the most the rows so far can get when the last of them ends at column c.
+    let mut best = sum(0);
+    let mut back = vec![0u32; n * (m + 1)];
+    for r in 1..n - 1 {
+        let s = sum(r);
+        let e = expect[r - 1].max(1.0);
+        let cost: Vec<f32> = (0..=LONGEST.min(m)).map(|d| if d == 0 { 1e6 } else { let x = (d as f32 / e).ln(); x * x * if x < 0.0 { 4.0 } else { 0.1 } }).collect();
+        let mut now = vec![f32::NEG_INFINITY; m + 1];
+        for c in r..=m - (n - 1 - r) {
+            let (mut top, mut at) = (f32::NEG_INFINITY, c - 1);
+            for a in c.saturating_sub(LONGEST)..c { let x = best[a] - s[a] - cost[c - a]; if x > top { top = x; at = a } }
+            now[c] = top + s[c];
+            back[r * (m + 1) + c] = at as u32;
         }
+        best = now;
     }
-    let mut out = vec![cols.start; n];
-    let mut s = k - 1;
-    for c in (1..m).rev() { if came[c * k + s] { if steps[s].1 { out[steps[s].0] = cols.start + c } s -= 1 } }
+    let s = sum(n - 1);
+    let mut c = (0..=m).max_by(|a, b| (best[*a] - s[*a]).total_cmp(&(best[*b] - s[*b]))).unwrap_or(m);
+    let mut out = vec![0; n];
+    out[n - 1] = c;
+    for r in (1..n - 1).rev() { c = back[r * (m + 1) + c] as usize; out[r] = c }
     out
 }
 
 fn middle(v: &mut [f64]) -> f64 { if v.is_empty() { return 0.0 } v.sort_unstable_by(f64::total_cmp); if v.len() % 2 == 1 { v[v.len() / 2] } else { (v[v.len() / 2 - 1] + v[v.len() / 2]) / 2.0 } }
 
 /// When each part of each line begins, and when what comes after the line does (seconds). `starts`/`ends`: where the lines
-/// are thought to be, give or take `slack`.
-fn begin(parts: &[Part], n: usize, starts: &[f64], ends: &[f64], slack: f64, need: usize) -> (Vec<Vec<(usize, f64)>>, Vec<f64>) {
+/// are thought to be, give or take `slack`; `pace`: how long a syllable usually is.
+fn begin(parts: &[Part], sung: &[Vec<(usize, String)>], starts: &[f64], ends: &[f64], slack: f64, pace: f64) -> (Vec<Vec<(usize, f64)>>, Vec<f64>) {
+    let n = sung.len();
     let (mut out, mut after) = (vec![vec![]; n], vec![f64::NAN; n]);
     for p in parts {
-        let cols = p.look.cols;
+        let m = p.look.cols;
         for k in p.lines.clone() {
             let Some(a) = p.of.iter().position(|o| o.0 == k) else { continue };
             let b = p.of.iter().rposition(|o| o.0 == k).unwrap_or(a) + 1;
             let col = |t: f64| ((t - p.from) * LOOKS as f64).max(0.0) as usize;
-            let c0 = col(starts[k] - slack).min(cols.saturating_sub(2));
-            let c1 = col(ends[k] + slack).max(c0 + (b - a) * need + 4).min(cols);
-            if c1 < c0 + 2 { continue }
-            // The piece before and the one after take the sound that is not this line's.
-            let before = (a > 0) as usize;
-            let s = path(&p.look, a - before..b + 1, c0..c1, need);
-            let time = |c: usize| p.from + c as f64 / LOOKS as f64;
-            for (i, o) in p.of[a..b].iter().enumerate() { if out[k].last().map_or(true, |l: &(usize, f64)| l.0 != o.1) { out[k].push((o.1, time(s[i + before]))) } }
+            let c0 = col(starts[k] - slack).min(m.saturating_sub(2));
+            let c1 = col(ends[k] + slack).max(c0 + (b - a) * 3 + 4).min(m);
+            if c1 < c0 + b - a + 4 { continue }
+            // The piece before and the one after take the sound that is not this line's; before the very first there is only quiet.
+            let mut q = Mat { rows: b - a + 2, cols: c1 - c0, v: Vec::with_capacity((b - a + 2) * (c1 - c0)) };
+            if a > 0 { q.v.extend_from_slice(&p.look.row(a - 1)[c0..c1]) } else { q.v.resize(c1 - c0, -0.2) }
+            for r in a..=b { q.v.extend_from_slice(&p.look.row(r)[c0..c1]) }
+            let expect: Vec<f32> = p.of[a..b].iter().map(|o| ((weight(&sung[k][o.1].1) / p.of[a..b].iter().filter(|x| x.1 == o.1).count() as f64).max(0.35) * pace) as f32 * LOOKS as f32).collect();
+            let s = path(&q, &expect);
+            let time = |c: usize| p.from + (c0 + c) as f64 / LOOKS as f64;
+            for (i, o) in p.of[a..b].iter().enumerate() { if out[k].last().map_or(true, |l: &(usize, f64)| l.0 != o.1) { out[k].push((o.1, time(s[i + 1]))) } }
             after[k] = time(s[s.len() - 1]);
         }
     }
     (out, after)
 }
 
-/// Listens to the song and finds its words. `stop`: nobody waits for the answer any more.
-pub fn find(m: &Model, sound: &[f32], lines: &[SyncedLine], stop: &dyn Fn() -> bool) -> Result<Option<Vec<SyncedLine>>> {
+/// Listens to the song. None: the words are not heard in it. `stop`: nobody waits for the answer any more.
+fn listen(m: &Model, sound: &[f32], lines: &[SyncedLine], stop: &dyn Fn() -> bool) -> Result<Option<Vec<Part>>> {
     let seconds = sound.len() as f64 / RATE as f64;
     ensure!((10.0..1500.0).contains(&seconds) && lines.len() >= 2, "too short or too long");
     let sung: Vec<Vec<(usize, String)>> = lines.iter().map(|l| units(&l.text)).collect();
@@ -285,13 +323,22 @@ pub fn find(m: &Model, sound: &[f32], lines: &[SyncedLine], stop: &dyn Fn() -> b
         let lang = match language { Some(l) => l, None => { let l = m.language(&heard)?; language = Some(l); l } };
         let look = m.look(&heard, lang, &pieces)?;
         sure.extend(look.sure);
-        parts.push(Part { from: (from * 100.0).floor() / 100.0, lines: new..range.end, pieces, of, look: combine(&look.heads) });
+        parts.push(Part { from: (from * 100.0).floor() / 100.0, lines: new..range.end, pieces, of, language: lang, look: combine(&look.heads) });
     }
     // How many of the pieces the model would have said by itself. With another song's words, or no singing, few.
     let share = sure.iter().filter(|p| **p > 0.1).count() as f64 / sure.len().max(1) as f64;
     let enough = if language == Some(0) { 0.4 } else { 0.13 };
-    if parts.iter().map(|p| p.pieces.len()).sum::<usize>() < 20 || share < enough { return Ok(None) }
-    Ok(Some(settle(&parts, lines, &sung)))
+    Ok((parts.iter().map(|p| p.pieces.len()).sum::<usize>() >= 20 && share >= enough).then_some(parts))
+}
+/// The same stretches through another model; both looks count.
+fn again(m: &Model, sound: &[f32], mut parts: Vec<Part>, stop: &dyn Fn() -> bool) -> Result<Vec<Part>> {
+    let picture = m.picture(sound);
+    for p in &mut parts {
+        ensure!(!stop(), "not needed any more");
+        let look = combine(&m.look(&m.hear(&picture, (p.from * 100.0).round() as usize)?, p.language, &p.pieces)?.heads);
+        if (look.rows, look.cols) == (p.look.rows, p.look.cols) { for (a, b) in p.look.v.iter_mut().zip(&look.v) { *a = *a * 0.45 + b * 0.55 } }
+    }
+    Ok(parts)
 }
 
 /// The language where the letters give it away (the model mixes up neighbours).
@@ -316,12 +363,14 @@ fn first_words(found: &mut [Vec<(usize, f64)>], sung: &[Vec<(usize, String)>]) -
 }
 
 /// From the looks to the times of the words.
-fn settle(parts: &[Part], lines: &[SyncedLine], sung: &[Vec<(usize, String)>]) -> Vec<SyncedLine> {
+fn settle(parts: &[Part], lines: &[SyncedLine]) -> Vec<SyncedLine> {
     let n = lines.len();
+    let sung: Vec<Vec<(usize, String)>> = lines.iter().map(|l| units(&l.text)).collect();
+    let sung = &sung[..];
     let starts: Vec<f64> = lines.iter().map(|l| l.time as f64 / 1000.0).collect();
     let ends: Vec<f64> = (0..n).map(|i| starts.get(i + 1).copied().unwrap_or(starts[i] + 8.0)).collect();
     // First freely: how far from their given times the lines really are in this recording…
-    let mut rough = begin(parts, n, &starts, &ends, 0.8, 1).0;
+    let mut rough = begin(parts, sung, &starts, &ends, 0.8, 0.22).0;
     let pace = first_words(&mut rough, sung);
     let off: Vec<Option<f64>> = (0..n).map(|k| rough[k].first().filter(|w| w.0 == 0).map(|w| w.1 - starts[k])).collect();
     // …as the lines around agree on (one line alone may be mistaken)…
@@ -329,11 +378,10 @@ fn settle(parts: &[Part], lines: &[SyncedLine], sung: &[Vec<(usize, String)>]) -
     let s2: Vec<f64> = (0..n).map(|k| starts[k] + near[k]).collect();
     let e2: Vec<f64> = (0..n).map(|k| ends[k] + near[(k + 1).min(n - 1)]).collect();
     // …then every line close to its place.
-    let (mut found, after) = begin(parts, n, &s2, &e2, 0.3, 3);
+    let (mut found, after) = begin(parts, sung, &s2, &e2, 0.3, pace);
     first_words(&mut found, sung);
     let ms = |t: f64| (t * 1000.0 - LATE).max(0.0).round() as i64;
     let people = lines.iter().filter(|l| !l.marks.is_empty()).count() * 2 >= n;
-    if people { return moved(lines, sung, &found, &ms) }
 
     let mut out: Vec<SyncedLine> = vec![];
     for k in 0..n {
@@ -355,7 +403,9 @@ fn settle(parts: &[Part], lines: &[SyncedLine], sung: &[Vec<(usize, String)>]) -
         for i in 1..l.marks.len() { l.marks[i].0 = l.marks[i].0.max(l.marks[i - 1].0) }
         out.push(l);
     }
-    out
+    if !people { return out }
+    // What people timed word by word stays theirs; the lines they did not (put in from another source) get what was heard.
+    moved(lines, sung, &found, &ms).into_iter().zip(out).map(|(p, o)| if p.marks.is_empty() && !o.marks.is_empty() { o } else { p }).collect()
 }
 
 /// Word times made by people are finer than what is found here — but some were made for another edition of the record. Those
@@ -414,13 +464,16 @@ mod tests {
     #[test]
     fn the_path_follows_the_light() {
         let m = lit(&[(0, 10), (10, 14), (14, 40), (40, 60)], 60);
-        assert_eq!(path(&m, 0..4, 0..60, 1), [0, 10, 14, 40]);
-        // A row nothing lights still gets the least it needs, in order.
-        let m = lit(&[(0, 20), (0, 0), (20, 60)], 60);
-        let p = path(&m, 0..3, 0..60, 3);
-        assert!(p[0] == 0 && p[1] >= 17 && p[2] >= p[1] + 3 && p[2] <= 23, "{p:?}");
+        assert_eq!(path(&m, &[5.0, 12.0])[1..], [10, 14, 40]);
+        // A row nothing lights still gets some of its usual time, in order.
+        let m = lit(&[(0, 20), (20, 40), (0, 0), (40, 60)], 60);
+        let p = path(&m, &[15.0, 10.0]);
+        assert!(p[1] == 20 && p[2] < p[3] && p[3] - p[2] >= 3, "{p:?}");
+        // A held note is no mistake.
+        let m = lit(&[(0, 5), (5, 105), (105, 115), (115, 130)], 130);
+        assert_eq!(path(&m, &[12.0, 12.0])[1..], [5, 105, 115]);
         // Fewer columns than rows: spread out, no panic.
-        assert_eq!(path(&m, 0..3, 5..7, 3).len(), 3);
+        assert_eq!(path(&lit(&[(0, 1), (0, 1), (1, 2), (1, 2)], 2), &[5.0, 5.0]).len(), 4);
     }
     #[test]
     fn lines_given_late_are_found_where_they_are() {
@@ -432,8 +485,8 @@ mod tests {
         let mut of = vec![];
         for i in 0..6 { let t = 2.1 + i as f64 * 4.0; rows.push((sec(t), sec(t + 0.5))); rows.push((sec(t + 0.5), sec(t + 1.0))); of.push((i, 0)); of.push((i, 1)) }
         rows.push((sec(23.1), sec(28.0)));
-        let p = Part { from: 0.0, lines: 0..6, pieces: vec![0; 12], of, look: lit(&rows, sec(28.0)) };
-        let out = settle(&[p], &lines, &sung);
+        let p = Part { from: 0.0, lines: 0..6, pieces: vec![0; 12], of, language: 0, look: lit(&rows, sec(28.0)) };
+        let out = settle(&[p], &lines);
         for (i, l) in out.iter().enumerate() {
             let want = 2000 + i as i64 * 4000;
             assert!((l.time - want).abs() <= 200, "line {i}: {} instead of {want}", l.time);
