@@ -106,18 +106,38 @@ object Settings {
     val linkSingle = pref("link_single", true)
 
     // Appearance
-    val themeBg = pref("theme_bg", 0xFF000000.toInt())
-    val themeAccent = pref("theme_accent", 0xFFFFFFFF.toInt())
+    /** The design's own background and accent: a deep blue-black and the warm red of the app's icon. */
+    const val NIGHT = 0xFF0B0B10.toInt()
+    const val EMBER = 0xFFFF5A4D.toInt()
+    val themeBg = pref("theme_bg", NIGHT)
+    val themeAccent = pref("theme_accent", EMBER)
+    /** The accent colour comes from the cover of the song that plays ([themeAccent] is used while nothing does). */
+    val themeAuto = pref("theme_auto", true)
+    /** The cover's light behind the interface. */
+    val themeAura = pref("theme_aura", true)
     val themeImage = pref("theme_image", false)
     val themeVideo = pref("theme_video", false)
     val themeDim = pref("theme_dim", 60)
     val themeBlur = pref("theme_blur", 0)
-    val themeCorner = pref("theme_corner", 4)
+    val themeCorner = pref("theme_corner", 12)
     val themeFont = pref("theme_font", 100)
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        migrate()
         all.forEach { it.load() }
+    }
+
+    /** The "living light" design: the old default look becomes the new one; colours the user picked stay as they are. */
+    private fun migrate() {
+        if (prefs.getInt("design", 0) >= 2) return
+        val e = prefs.edit().putInt("design", 2)
+        if (prefs.getInt("theme_bg", 0xFF000000.toInt()) == 0xFF000000.toInt()) e.remove("theme_bg")
+        // White was the old default accent, this red that of the old minimal style.
+        val old = prefs.getInt("theme_accent", 0xFFFFFFFF.toInt())
+        if (old == 0xFFFFFFFF.toInt() || old == 0xFFFA2D48.toInt()) e.remove("theme_accent") else e.putBoolean("theme_auto", false)
+        if (prefs.getInt("theme_corner", 4) == 4) e.remove("theme_corner")
+        e.commit()
     }
 
     /** Plain settings for the encrypted backup (never includes account cookies — those live in a separate store). */
@@ -127,8 +147,11 @@ object Settings {
 
     fun restore(o: org.json.JSONObject) {
         val e = prefs.edit()
+        // A backup made before the new design is brought to it like the settings of an update.
+        if (!o.has("design")) e.remove("design")
         o.keys().forEach { k -> when (val v = o.get(k)) { is Boolean -> e.putBoolean(k, v); is Int -> e.putInt(k, v); is String -> e.putString(k, v) } }
         e.commit()
+        migrate()
         all.forEach { it.load() }
     }
 

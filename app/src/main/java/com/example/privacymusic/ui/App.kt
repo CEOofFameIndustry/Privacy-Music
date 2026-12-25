@@ -6,7 +6,6 @@ import com.example.privacymusic.i18n.T
 import android.net.Uri
 import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.LinearOutSlowInEasing
@@ -16,34 +15,21 @@ import androidx.compose.animation.core.spring
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.navigation.NavBackStackEntry
-import com.example.privacymusic.ui.theme.Dim
-import com.example.privacymusic.ui.theme.Pal
-import com.example.privacymusic.ui.theme.ScreenBackground
-import com.example.privacymusic.ui.theme.AppBackground
+import com.example.privacymusic.ui.theme.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.LibraryMusic
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -64,15 +50,46 @@ sealed interface PlayContext {
     data class Local(val songs: List<Song>, val title: String?) : PlayContext
 }
 
-class AppController(val nav: NavHostController, val scope: CoroutineScope, val snackbar: SnackbarHostState) {
+class AppController(val nav: NavHostController, val scope: CoroutineScope, val snackbar: SnackbarHostState, opened: Boolean = false) {
     var menu by mutableStateOf<MenuRequest?>(null)
     var addToPlaylist by mutableStateOf<List<Song>?>(null)
     /** A playlist being shared (the share sheet is open). */
     var sharePlaylist by mutableStateOf<com.example.privacymusic.data.SharedPlaylist?>(null)
     /** Player sheet position: 0 = collapsed into the mini player, 1 = full screen. Follows the finger while dragging. */
-    val sheet = Animatable(0f)
+    val sheet = Animatable(if (opened) 1f else 0f)
     var sheetHeight = 2000f
-    private var open by mutableStateOf(false)
+    /** Where the dock, its small cover and the player's big cover lie (px, in the window): the player grows from one to the other. */
+    var dock by mutableStateOf(androidx.compose.ui.geometry.Rect.Zero)
+    var smallCover by mutableStateOf(androidx.compose.ui.geometry.Rect.Zero)
+    var bigCover by mutableStateOf(androidx.compose.ui.geometry.Rect.Zero)
+    /** The small cover in the player's corner (its left and top, px), and the screen's density. */
+    var cornerX by mutableFloatStateOf(0f)
+    var cornerY by mutableFloatStateOf(0f)
+    var scale = 1f
+    /** Likes a song (or takes the like back) here and, if asked for in Settings, in the account. */
+    fun like(s: Song, liked: Boolean) {
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { Library.setLiked(s, !liked) }
+        account(s, if (liked) null else true)
+    }
+    fun dislike(s: Song, disliked: Boolean) {
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { Library.setDisliked(s, !disliked) }
+        if (!disliked) next()
+        account(s, if (disliked) null else false)
+    }
+    private fun account(s: Song, like: Boolean?) {
+        if (Settings.accountSync.value && com.example.privacymusic.account.AccountStore.signedIn.value && !s.isLocal) scope.launch { runCatching { com.example.privacymusic.net.YouTubeMusic.like(s.id, like) } }
+    }
+    /** The tabs of the dock are folded away (the page is being scrolled down). */
+    var tabsFolded by mutableStateOf(false)
+    /** Which way the last skip went (1 = next, −1 = previous): titles and covers move that way. */
+    var skip by mutableIntStateOf(1)
+    fun next() { skip = 1; Playback.next() }
+    fun previous() { skip = -1; Playback.previous() }
+    /** The card or row whose cover flies to the page it opens (and back), see [flies]. */
+    var flight by mutableStateOf<String?>(null)
+    /** What is known about the page being opened: its cover and name are shown at once while the rest loads. */
+    var preview: YTItem? = null
+    private var open by mutableStateOf(opened)
     var playerOpen: Boolean
         get() = open
         set(v) = settle(v)
@@ -95,7 +112,7 @@ class AppController(val nav: NavHostController, val scope: CoroutineScope, val s
 
     fun settle(expand: Boolean, velocity: Float = 0f) {
         open = expand
-        scope.launch { sheet.animateTo(if (expand) 1f else 0f, spring(dampingRatio = 1f, stiffness = 420f), initialVelocity = velocity) }
+        scope.launch { sheet.animateTo(if (expand) 1f else 0f, spring(dampingRatio = if (expand) .88f else 1f, stiffness = if (expand) 300f else 380f), initialVelocity = velocity) }
     }
     // Position is tracked synchronously with the finger (the Animatable is only told about it), so a release
     // always sees exactly where the finger was.
@@ -151,6 +168,7 @@ class AppController(val nav: NavHostController, val scope: CoroutineScope, val s
     }
 
     fun open(item: YTItem, context: PlayContext? = null) {
+        if (item is AlbumItem || item is ArtistItem || item is PlaylistItem) preview = item
         when (item) {
             is Song -> when (context) {
                 is PlayContext.Remote -> Playback.playEndpoint(WatchEndpoint(item.id, context.playlistId), context.title)
@@ -174,23 +192,29 @@ class AppController(val nav: NavHostController, val scope: CoroutineScope, val s
 
 val LocalApp = staticCompositionLocalOf<AppController> { error("no app") }
 
-private data class Tab(val route: String, val label: String, val icon: ImageVector, val selectedIcon: ImageVector)
-private val tabs = listOf(
-    Tab("home", "Головна", Icons.Outlined.Home, Icons.Rounded.Home),
-    Tab("search", "Пошук", Icons.Outlined.Search, Icons.Rounded.Search),
-    Tab("library", "Медіатека", Icons.Outlined.LibraryMusic, Icons.Rounded.LibraryMusic),
-)
-
 private val tabRoutes = setOf("home", "search", "library")
 
-private val ease = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+// ---------- covers that fly between pages ----------
+val LocalShared = staticCompositionLocalOf<SharedTransitionScope?> { null }
+val LocalPage = compositionLocalOf<AnimatedVisibilityScope?> { null }
+/** The same cover on two pages: it flies from one place to the other while the pages change. [key] null = stays put. */
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun Modifier.flies(key: String?, shape: androidx.compose.ui.graphics.Shape): Modifier {
+    val shared = LocalShared.current; val page = LocalPage.current
+    if (key == null || shared == null || page == null) return this
+    return with(shared) { this@flies.sharedElement(rememberSharedContentState(key), page, boundsTransform = { _, _ -> com.example.privacymusic.ui.theme.glide() }, clipInOverlayDuringTransition = OverlayClip(shape)) }
+}
 
 @Composable
 fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
     val nav = rememberNavController()
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
-    val app = remember { AppController(nav, scope, snackbar) }
+    // A turn of the phone rebuilds the interface: the open player stays open.
+    var kept by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val app = remember { AppController(nav, scope, snackbar, kept) }
+    LaunchedEffect(app.playerOpen) { kept = app.playerOpen }
     val current by Playback.current.collectAsState()
     val error by Playback.error.collectAsState()
     val backStack by nav.currentBackStackEntryAsState()
@@ -206,23 +230,23 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
     // Music playing on the paired computer replaces the mini player (with remote controls), like Spotify Connect.
     val remoteDevice = com.example.privacymusic.ui.screens.rememberRemoteDevice()
 
-    // Screens are transparent over one shared AppBackground, so no transition may ever show two pages on top of each other.
-    // Tab switches use Material "fade-through": the old screen fades out completely BEFORE the new one fades in.
-    // Going deeper/back is a page turn: both screens move together, edge to edge, so nothing ever stacks on top.
+    LaunchedEffect(current?.thumbnail) { com.example.privacymusic.ui.theme.Aura.follow(ctx, current?.thumbnail) }
+
+    // Screens are transparent over one shared background, so two pages must never be seen on top of each other: the old
+    // one is gone (90 ms) before the new one is more than a hint. Deeper pages come from the right, back from the left,
+    // tabs from the front.
     val tabSwitch = { System.currentTimeMillis() - app.tabSwitchAt < 600 }
     val enter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-        if (tabSwitch()) fadeIn(tween(150, delayMillis = 90, easing = LinearOutSlowInEasing))
-        else slideInHorizontally(tween(340, easing = ease)) { it }
+        fadeIn(tween(260, delayMillis = 70, easing = LinearOutSlowInEasing)) + if (tabSwitch()) scaleIn(glide(), initialScale = .965f) else slideInHorizontally(glide(androidx.compose.ui.unit.IntOffset(1, 1))) { it / 7 }
     }
     val exit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-        if (tabSwitch()) fadeOut(tween(90, easing = FastOutLinearInEasing))
-        else slideOutHorizontally(tween(340, easing = ease)) { -it }
+        fadeOut(tween(90, easing = FastOutLinearInEasing)) + if (tabSwitch()) ExitTransition.None else slideOutHorizontally(tween(180)) { -it / 14 }
     }
     val popEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-        if (tabSwitch()) fadeIn(tween(150, delayMillis = 90)) else slideInHorizontally(tween(340, easing = ease)) { -it }
+        fadeIn(tween(260, delayMillis = 70, easing = LinearOutSlowInEasing)) + if (tabSwitch()) scaleIn(glide(), initialScale = .965f) else slideInHorizontally(glide(androidx.compose.ui.unit.IntOffset(1, 1))) { -it / 7 }
     }
     val popExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
-        if (tabSwitch()) fadeOut(tween(90)) else slideOutHorizontally(tween(340, easing = ease)) { it }
+        fadeOut(tween(90, easing = FastOutLinearInEasing)) + if (tabSwitch()) ExitTransition.None else slideOutHorizontally(tween(180)) { it / 14 }
     }
     // Edge-swipe (predictive) back. NavHost's default here shrinks the page in place, and since screens are transparent
     // over one shared background the two pages showed through each other. Instead the page follows the finger and the
@@ -236,104 +260,80 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
         slideOutHorizontally(tween(200, easing = LinearEasing)) { it }
     }
 
-    CompositionLocalProvider(LocalApp provides app) {
+    val glass = rememberGlass()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    app.scale = density.density
+    val songOn = current != null || remoteDevice != null
+    val low = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < LOW
+    val dockHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 8.dp + (if (low) MINI.dp else TABS.dp + (if (songOn) MINI.dp else 0.dp))
+    // Scrolling down folds the tabs of the dock away, scrolling up brings them back.
+    val folding = remember {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            var way = 0f
+            override fun onPostScroll(consumed: androidx.compose.ui.geometry.Offset, available: androidx.compose.ui.geometry.Offset, source: androidx.compose.ui.input.nestedscroll.NestedScrollSource): androidx.compose.ui.geometry.Offset {
+                val dy = consumed.y
+                if (dy != 0f) {
+                    way = if (way * dy < 0) dy else way + dy
+                    if (way < -with(density) { 56.dp.toPx() }) app.tabsFolded = true else if (way > with(density) { 24.dp.toPx() }) app.tabsFolded = false
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
+    LaunchedEffect(backStack?.id) { app.tabsFolded = false; folding.way = 0f }
+
+    CompositionLocalProvider(LocalApp provides app, LocalDock provides dockHeight) {
         Surface(Modifier.fillMaxSize(), color = Pal.bg, contentColor = Color.White) { Box(Modifier.fillMaxSize().onSizeChanged { app.sheetHeight = it.height.toFloat().coerceAtLeast(1f) }) {
-            AppBackground()
-            Scaffold(
-                containerColor = Color.Transparent,
-                // Screens add the status-bar inset themselves (TopBar); the Scaffold must not add it a second time.
-                contentWindowInsets = WindowInsets(0, 0, 0, 0),
-                snackbarHost = { SnackbarHost(snackbar) },
-                bottomBar = {
-                    // Tab order is user-arrangeable (pencil on any main page); defaults differ per interface style.
-                    val tabLayout by Settings.layoutTabs.state.collectAsState()
-                    val orderedTabs = com.example.privacymusic.ui.components.Layouts.arrange(tabLayout, com.example.privacymusic.ui.components.defaultTabs())
-                        .mapNotNull { (id, _) -> tabs.firstOrNull { it.route == id } }
-                    fun onTab(route: String, selected: Boolean) {
-                        // A screen belongs to the tab whose root is below it in the back stack (Settings opened from
-                        // Library is still "Library"); tapping the current tab again goes back to its root.
-                        if (route == "search") app.focusSearch = true
-                        if (!selected) app.tab(route)
-                        else if (backStack?.destination?.route != route) { app.tabSwitchAt = 0; nav.popBackStack(route, false) }
-                    }
-                    if (Pal.minimal) Column(Modifier.background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Pal.bg.copy(alpha = .9f), Pal.bg)))
-                        .navigationBarsPadding().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)) {
-                        // Minimal: a floating mini player above a floating, rounded tab bar.
-                        AnimatedVisibility(current != null || remoteDevice != null, enter = expandVertically(tween(260, easing = ease)) + fadeIn(), exit = shrinkVertically(tween(200)) + fadeOut()) {
-                            Box(Modifier.padding(bottom = 8.dp).graphicsLayer { alpha = 1f - (app.sheet.value * 2.5f).coerceAtMost(1f) }
-                                .shadow(10.dp, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
-                                .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp))) {
-                                if (remoteDevice != null) com.example.privacymusic.ui.screens.RemoteMiniPlayer(remoteDevice) else MiniPlayer(onOpen = { app.playerOpen = true })
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth().height(60.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(30.dp)).background(Pal.card)
-                            .border(0.5.dp, Color.White.copy(alpha = .08f), androidx.compose.foundation.shape.RoundedCornerShape(30.dp))) {
-                            orderedTabs.forEach { tab ->
-                                val selected = tab.route == currentTab
-                                val tint by animateColorAsState(if (selected) Pal.accent else Dim, tween(180), label = "tab")
-                                Column(Modifier.weight(1f).fillMaxHeight().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onTab(tab.route, selected) },
-                                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                                    Icon(if (selected) tab.selectedIcon else tab.icon, null, Modifier.size(24.dp), tint = tint)
-                                    Text(T(tab.label), color = tint, fontSize = 10.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
-                                }
-                            }
-                        }
-                    } else Column(Modifier.background(Pal.bar)) {
-                        AnimatedVisibility(current != null || remoteDevice != null, enter = expandVertically(tween(260, easing = ease)) + fadeIn(), exit = shrinkVertically(tween(200)) + fadeOut()) {
-                            Box(Modifier.graphicsLayer { alpha = 1f - (app.sheet.value * 2.5f).coerceAtMost(1f) }) {
-                                if (remoteDevice != null) com.example.privacymusic.ui.screens.RemoteMiniPlayer(remoteDevice) else MiniPlayer(onOpen = { app.playerOpen = true })
-                            }
-                        }
-                        NavigationBar(containerColor = Pal.bar, tonalElevation = 0.dp) {
-                            orderedTabs.forEach { tab ->
-                                val selected = tab.route == currentTab
-                                NavigationBarItem(selected = selected, onClick = { onTab(tab.route, selected) },
-                                    icon = { Icon(if (selected) tab.selectedIcon else tab.icon, null) }, label = { Text(T(tab.label)) },
-                                    colors = NavigationBarItemDefaults.colors(indicatorColor = Pal.chip, selectedIconColor = Color.White,
-                                        selectedTextColor = Color.White, unselectedIconColor = Dim, unselectedTextColor = Dim))
-                            }
-                        }
-                    }
-                },
-            ) { padding ->
-                NavHost(nav, startDestination = "home", modifier = Modifier.padding(padding),
+            Box(Modifier.fillMaxSize().underGlass(glass).graphicsLayer { val k = 1f - .05f * app.sheet.value.coerceIn(0f, 1f); scaleX = k; scaleY = k }) {
+                AppBackground()
+                SharedTransitionLayout(Modifier.nestedScroll(folding)) { CompositionLocalProvider(LocalShared provides this) {
+                  NavHost(nav, startDestination = "home",
                     enterTransition = enter, exitTransition = exit, popEnterTransition = popEnter, popExitTransition = popExit,
                     predictivePopEnterTransition = predictivePopEnter, predictivePopExitTransition = predictivePopExit) {
-                    composable("home") { ScreenBackground { HomeScreen() } }
-                    composable("search") { ScreenBackground { SearchScreen() } }
-                    composable("library") { ScreenBackground { LibraryScreen() } }
-                    composable("results?q={q}&p={p}", listOf(navArgument("q") { type = NavType.StringType; defaultValue = "" },
-                        navArgument("p") { type = NavType.StringType; nullable = true; defaultValue = null })) {
-                        ScreenBackground { SearchResultsScreen(it.arguments?.getString("q").orEmpty(), it.arguments?.getString("p")) }
-                    }
-                    composable("browse/{id}?p={p}", listOf(navArgument("id") { type = NavType.StringType },
-                        navArgument("p") { type = NavType.StringType; nullable = true; defaultValue = null })) {
-                        ScreenBackground { BrowseScreen(it.arguments?.getString("id").orEmpty(), it.arguments?.getString("p")) }
-                    }
-                    composable("local/{id}?edit={edit}", listOf(navArgument("id") { type = NavType.LongType },
-                        navArgument("edit") { type = NavType.BoolType; defaultValue = false })) {
-                        ScreenBackground { LocalPlaylistScreen(it.arguments?.getLong("id") ?: 0, it.arguments?.getBoolean("edit") ?: false) }
-                    }
-                    composable("liked") { ScreenBackground { LikedSongsScreen() } }
-                    composable("downloads") { ScreenBackground { DownloadedScreen() } }
-                    composable("settings") { ScreenBackground { SettingsScreen() } }
-                    composable("devices") { ScreenBackground { com.example.privacymusic.ui.screens.DevicesScreen() } }
-                    composable("privacy") { ScreenBackground { PrivacyScreen() } }
-                    composable("import") { ScreenBackground { ImportScreen() } }
-                    composable("stats") { ScreenBackground { StatsScreen() } }
-                    composable("backup") { ScreenBackground { BackupScreen() } }
-                    composable("appearance") { ScreenBackground { AppearanceScreen() } }
-                    composable("support") { ScreenBackground { SupportScreen() } }
-                    composable("report?kind={kind}", listOf(navArgument("kind") { type = NavType.StringType; defaultValue = "bug" })) {
-                        ScreenBackground { ReportScreen(it.arguments?.getString("kind") ?: "bug") }
-                    }
-                }
+                      composable("home") { Page { HomeScreen() } }
+                      composable("search") { Page { SearchScreen() } }
+                      composable("library") { Page { LibraryScreen() } }
+                      composable("results?q={q}&p={p}", listOf(navArgument("q") { type = NavType.StringType; defaultValue = "" },
+                          navArgument("p") { type = NavType.StringType; nullable = true; defaultValue = null })) {
+                          Page { SearchResultsScreen(it.arguments?.getString("q").orEmpty(), it.arguments?.getString("p")) }
+                      }
+                      composable("browse/{id}?p={p}", listOf(navArgument("id") { type = NavType.StringType },
+                          navArgument("p") { type = NavType.StringType; nullable = true; defaultValue = null })) {
+                          Page { BrowseScreen(it.arguments?.getString("id").orEmpty(), it.arguments?.getString("p")) }
+                      }
+                      composable("local/{id}?edit={edit}", listOf(navArgument("id") { type = NavType.LongType },
+                          navArgument("edit") { type = NavType.BoolType; defaultValue = false })) {
+                          Page { LocalPlaylistScreen(it.arguments?.getLong("id") ?: 0, it.arguments?.getBoolean("edit") ?: false) }
+                      }
+                      composable("liked") { Page { LikedSongsScreen() } }
+                      composable("downloads") { Page { DownloadedScreen() } }
+                      composable("settings") { Page { SettingsScreen() } }
+                      composable("devices") { Page { com.example.privacymusic.ui.screens.DevicesScreen() } }
+                      composable("privacy") { Page { PrivacyScreen() } }
+                      composable("import") { Page { ImportScreen() } }
+                      composable("stats") { Page { StatsScreen() } }
+                      composable("backup") { Page { BackupScreen() } }
+                      composable("appearance") { Page { AppearanceScreen() } }
+                      composable("support") { Page { SupportScreen() } }
+                      composable("report?kind={kind}", listOf(navArgument("kind") { type = NavType.StringType; defaultValue = "bug" })) {
+                          Page { ReportScreen(it.arguments?.getString("kind") ?: "bug") }
+                      }
+  }
+                } }
             }
-            // The full player is one sheet driven by app.sheet: it tracks the finger both ways (read only in the draw phase).
-            val showPlayer by remember { derivedStateOf { app.sheet.value > 0.001f } }
-            if (current != null && showPlayer) Box(Modifier.fillMaxSize().graphicsLayer { translationY = (1f - app.sheet.value) * size.height }) {
-                PlayerScreen(onClose = { app.playerOpen = false })
+            fun onTab(route: String) {
+                // A screen belongs to the tab whose root is below it in the back stack (Settings opened from
+                // Library is still "Library"); tapping the current tab again goes back to its root.
+                if (route == "search") app.focusSearch = true
+                if (route != currentTab) app.tab(route)
+                else if (backStack?.destination?.route != route) { app.tabSwitchAt = 0; nav.popBackStack(route, false) }
             }
+            Dock(glass, currentTab, current != null, remoteDevice, ::onTab)
+            // The player is one sheet driven by app.sheet: it grows out of the dock and tracks the finger both ways.
+            PlayerSheet()
+            // Messages: over the dock, or under the player's top row while it is open (its buttons are at the bottom).
+            SnackbarHost(snackbar, if (app.playerOpen) Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 68.dp, start = 14.dp, end = 14.dp)
+                else Modifier.align(Alignment.BottomCenter).padding(bottom = dockHeight + 10.dp, start = 14.dp, end = 14.dp)) { Note(it) }
             // Registered AFTER the NavHost, so Back / the back gesture closes the player instead of popping the page
             // underneath it. With predictive back the player follows the gesture down.
             // Composed only while the player is open, so its callback is added at that moment and is always the newest
@@ -352,5 +352,19 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
             val incoming by com.example.privacymusic.data.PlaylistShare.incoming.collectAsState()
             incoming?.let { IncomingPlaylistDialog(it) { com.example.privacymusic.data.PlaylistShare.incoming.value = null } }
         } }
+    }
+}
+
+/** One page of the app; covers can fly between pages (see [flies]). */
+@Composable
+private fun AnimatedVisibilityScope.Page(content: @Composable () -> Unit) { CompositionLocalProvider(LocalPage provides this) { ScreenBackground(Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))) { content() } } }
+
+/** A short message over the dock. */
+@Composable
+private fun Note(data: SnackbarData) {
+    val shape = RoundedCornerShape(24.dp)
+    Row(Modifier.shadow(18.dp, shape).clip(shape).background(Color.White).padding(start = 20.dp, end = if (data.visuals.actionLabel != null) 8.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(data.visuals.message, Modifier.weight(1f, fill = false).padding(vertical = 13.dp), color = Color(0xff14141a), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        data.visuals.actionLabel?.let { TextButton(onClick = data::performAction) { Text(it, color = Color(0xffc03028), fontWeight = FontWeight.Bold) } }
     }
 }

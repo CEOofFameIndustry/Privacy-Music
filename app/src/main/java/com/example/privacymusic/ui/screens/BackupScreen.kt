@@ -1,5 +1,10 @@
 package com.example.privacymusic.ui.screens
 
+import com.example.privacymusic.ui.components.PageList
+import com.example.privacymusic.ui.components.PillButton
+import com.example.privacymusic.ui.theme.title
+import com.example.privacymusic.ui.theme.press
+import androidx.compose.foundation.clickable
 import com.example.privacymusic.data.Settings
 
 import com.example.privacymusic.i18n.T
@@ -20,7 +25,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -30,7 +34,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -89,52 +92,49 @@ fun BackupScreen() {
 
     Column(Modifier.fillMaxSize()) {
         TopBar(T("Резервні копії"), onBack = { app.nav.popBackStack() })
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp)) {
+        PageList(sides = 16.dp) {
             item {
                 Text(T("Медіатека, плейлисти, лайки, історія, статистика, закріплене й налаштування зберігаються в один файл, який відкриває телефон чи комп'ютер з Privacy Music."),
                     color = Dim, fontSize = 14.sp, lineHeight = 20.sp)
                 Spacer(Modifier.height(6.dp))
                 Text(T("Не входять: cookie акаунта YouTube (з міркувань безпеки) та самі завантажені аудіофайли."), color = Dim, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
-                Card(colors = CardDefaults.cardColors(containerColor = Pal.card)) {
-                    Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Lock, null, tint = if (encrypt) Pal.accent else Dim)
-                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(T("Шифрувати копії"), fontWeight = FontWeight.Medium)
-                            Text(if (encrypt) T("Файл шифрується на телефоні (AES-256-GCM) ще до того, як потрапить у хмару: Google чи Proton бачать лише зашифрований файл. Відкрити його можна тільки ключем відновлення.")
-                                else T("Вимкнено: файл не зашифрований і відкривається без ключа. Прочитати його може будь-хто, у кого він опиниться."), color = Dim, fontSize = 12.sp)
-                        }
-                        Switch(encrypt, { Settings.backupEncrypt.set(it) })
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Pal.chip).clickable { Settings.backupEncrypt.set(!encrypt) }.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Lock, null, tint = if (encrypt) Pal.accent else Dim)
+                    Column(Modifier.weight(1f).padding(start = 15.dp, end = 12.dp)) {
+                        Text(T("Шифрувати копії"), style = title(16))
+                        Text(if (encrypt) T("Файл шифрується на телефоні (AES-256-GCM) ще до того, як потрапить у хмару: Google чи Proton бачать лише зашифрований файл. Відкрити його можна тільки ключем відновлення.")
+                            else T("Вимкнено: файл не зашифрований і відкривається без ключа. Прочитати його може будь-хто, у кого він опиниться."), Modifier.padding(top = 4.dp), color = Dim, fontSize = 13.sp)
                     }
+                    Knob(encrypt) { Settings.backupEncrypt.set(it) }
                 }
                 Spacer(Modifier.height(12.dp))
-                if (encrypt) Card(colors = CardDefaults.cardColors(containerColor = Pal.card)) {
-                    Column(Modifier.padding(16.dp)) {
+                androidx.compose.animation.AnimatedVisibility(encrypt) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Pal.chip).padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Key, null, tint = if (hasKey) Color.White else Danger)
-                            Text(if (hasKey) T("Ключ відновлення створено") else T("Ключа відновлення ще немає"), Modifier.padding(start = 12.dp), fontWeight = FontWeight.Bold)
+                            Icon(Icons.Rounded.Key, null, tint = if (hasKey) Pal.accent else Danger)
+                            Text(if (hasKey) T("Ключ відновлення створено") else T("Ключа відновлення ще немає"), Modifier.padding(start = 15.dp), style = title(16))
                         }
                         Text(T("Збережіть ключ окремо від телефону: у менеджері паролів, на папері. Без нього копію не відкрити — ми теж не зможемо."),
                             color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (!hasKey) Button(onClick = { showKey = Backup.newKey(context); keyIsNew = true; hasKey = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = Pal.accent, contentColor = Pal.onAccent)) { Text(T("Створити ключ")) }
+                        Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (!hasKey) PillButton(Icons.Rounded.Add, T("Створити ключ"), Modifier.fillMaxWidth(), main = true) { showKey = Backup.newKey(context); keyIsNew = true; hasKey = true }
                             else {
-                                OutlinedButton(onClick = {
+                                PillButton(Icons.Rounded.Visibility, T("Показати ключ"), Modifier.weight(1f)) {
                                     // Showing the key again requires the phone's screen lock, so someone holding an unlocked phone can't read it.
                                     val km = context.getSystemService(android.app.KeyguardManager::class.java)
                                     @Suppress("DEPRECATION")
                                     val intent = if (km?.isDeviceSecure == true) km.createConfirmDeviceCredentialIntent(T("Ключ відновлення"), T("Підтвердіть, що це ви")) else null
                                     if (intent != null) unlock.launch(intent) else { showKey = Backup.currentKey(context); keyIsNew = false }
-                                }) { Text(T("Показати ключ")) }
-                                OutlinedButton(onClick = { confirmNewKey = true }) { Text(T("Новий ключ")) }
+                                }
+                                PillButton(Icons.Rounded.Refresh, T("Новий ключ"), Modifier.weight(1f)) { confirmNewKey = true }
                             }
                         }
                     }
                 }
                 Spacer(Modifier.height(20.dp))
-                Text(T("Створити копію"), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                if (last > 0) Text(T("Остання: ") + java.text.SimpleDateFormat("d MMMM yyyy, HH:mm", com.example.privacymusic.i18n.I18n.locale()).format(java.util.Date(last)), color = Dim, fontSize = 13.sp)
+                Text(T("Створити копію"), Modifier.padding(start = 6.dp, top = 6.dp), style = title(20))
+                if (last > 0) Text(T("Остання: ") + java.text.SimpleDateFormat("d MMMM yyyy, HH:mm", com.example.privacymusic.i18n.I18n.locale()).format(java.util.Date(last)), Modifier.padding(start = 6.dp, top = 2.dp), color = Dim, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 10.dp), color = Pal.accent)
                 CloudButton("Google Drive", if (installed(context, DRIVE)) T("Відкриється застосунок Google Drive — виберіть папку") else T("Застосунок Google Drive не знайдено — відкриється вибір місця"), Icons.Rounded.AddToDrive, enabled = !busy) {
@@ -145,14 +145,14 @@ fun BackupScreen() {
                 }
                 CloudButton(T("Інше місце"), T("Будь-яка папка, флешка чи інший хмарний застосунок"), Icons.Rounded.FolderOpen, enabled = !busy) { saveAs.launch("privacymusic.pmbackup") }
                 Spacer(Modifier.height(20.dp))
-                Text(T("Відновити"), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                Text(T("Виберіть файл .pmbackup (з Google Drive, Proton Drive чи завантажень). Для зашифрованої копії знадобиться ключ. Поточна медіатека буде замінена."), color = Dim, fontSize = 13.sp)
+                Text(T("Відновити"), Modifier.padding(start = 6.dp, top = 6.dp, bottom = 4.dp), style = title(20))
+                Text(T("Виберіть файл .pmbackup (з Google Drive, Proton Drive чи завантажень). Для зашифрованої копії знадобиться ключ. Поточна медіатека буде замінена."), Modifier.padding(horizontal = 6.dp), color = Dim, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
                 RestoreBackupButton { hasKey = true }
                 Spacer(Modifier.height(20.dp))
-                Text(T("Чому без входу в Google Drive / Proton Drive?"), fontWeight = FontWeight.Bold)
+                Text(T("Чому без входу в Google Drive / Proton Drive?"), Modifier.padding(start = 6.dp, top = 6.dp, bottom = 4.dp), style = title(17))
                 Text(T("Застосунок не отримує доступу до ваших хмарних акаунтів: немає OAuth, немає Google SDK. Файл передається системним механізмом Android ") +
-                    T("у вже встановлений застосунок хмари, і завантажує його саме він."), color = Dim, fontSize = 13.sp, lineHeight = 19.sp)
+                    T("у вже встановлений застосунок хмари, і завантажує його саме він."), Modifier.padding(horizontal = 6.dp), color = Dim, fontSize = 13.5.sp)
             }
         }
     }
@@ -169,7 +169,7 @@ fun BackupScreen() {
                 Text(T("Запишіть або збережіть у менеджері паролів. Без цього ключа резервну копію неможливо розшифрувати."), fontSize = 14.sp)
                 Spacer(Modifier.height(12.dp))
                 SelectionContainer {
-                    Text(key, Modifier.clip(RoundedCornerShape(8.dp)).background(Pal.bar).padding(12.dp), fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 22.sp)
+                    Text(key, Modifier.clip(RoundedCornerShape(8.dp)).background(Pal.chip).padding(12.dp), fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 22.sp)
                 }
                 TextButton(onClick = {
                     val cm = context.getSystemService(ClipboardManager::class.java)
@@ -207,15 +207,13 @@ fun BackupScreen() {
 
 @Composable
 private fun CloudButton(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean, onClick: () -> Unit) {
-    Surface(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), shape = RoundedCornerShape(12.dp), color = Pal.card) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null)
-            Column(Modifier.padding(start = 14.dp).weight(1f)) {
-                Text(title, fontWeight = FontWeight.Medium)
-                Text(subtitle, color = Dim, fontSize = 12.sp)
-            }
-            Icon(Icons.Rounded.ChevronRight, null, tint = Dim)
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).press(.97f, enabled, onClick = onClick).clip(RoundedCornerShape(22.dp)).background(Pal.chip).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = Pal.accent)
+        Column(Modifier.padding(start = 15.dp).weight(1f)) {
+            Text(title, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, Modifier.padding(top = 2.dp), color = Dim, fontSize = 13.sp)
         }
+        Icon(Icons.Rounded.ChevronRight, null, tint = Dim)
     }
 }
 
@@ -228,7 +226,7 @@ fun RestoreBackupButton(onRestored: () -> Unit = {}) {
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) app.scope.launch { restoreBytes = withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } } }
     }
-    OutlinedButton(onClick = { open.launch(arrayOf("*/*")) }) { Icon(Icons.Rounded.Restore, null); Spacer(Modifier.width(8.dp)); Text(T("Відновити з файлу")) }
+    PillButton(Icons.Rounded.UploadFile, T("Відновити з файлу"), Modifier.fillMaxWidth()) { open.launch(arrayOf("*/*")) }
     restoreBytes?.let { bytes ->
         var key by remember { mutableStateOf("") }
         var error by remember { mutableStateOf<String?>(null) }

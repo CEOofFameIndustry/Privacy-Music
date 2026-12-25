@@ -1,5 +1,10 @@
 package com.example.privacymusic.ui.screens
 
+import com.example.privacymusic.ui.theme.title
+import com.example.privacymusic.ui.theme.press
+import com.example.privacymusic.ui.theme.glide
+import com.example.privacymusic.ui.theme.RoundButton
+import androidx.compose.ui.draw.shadow
 import com.example.privacymusic.i18n.T
 
 import androidx.compose.animation.core.*
@@ -19,7 +24,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -45,11 +50,11 @@ import kotlinx.coroutines.launch
  */
 enum class WrapCard { MINUTES, TOP_SONG, TOP_SONGS, TOP_ARTIST, TOP_ARTISTS, PERSONA, DISCOVERY, SUMMARY }
 
+private fun g(vararg c: Long) = c.map { Color(it) }
+// The same as on the computer.
 private val GRADIENTS = listOf(
-    listOf(Color(0xFFFF3D7F), Color(0xFFFF9A3D)), listOf(Color(0xFF5B2EFF), Color(0xFF00C2FF)),
-    listOf(Color(0xFF0BAB64), Color(0xFFC6F432)), listOf(Color(0xFFFF2E4C), Color(0xFF7A00FF)),
-    listOf(Color(0xFF00897B), Color(0xFF283593)), listOf(Color(0xFFFFB300), Color(0xFFFF4E00)),
-    listOf(Color(0xFF1E1B4B), Color(0xFFE91E63)), listOf(Color(0xFF111111), Color(0xFF3949AB)),
+    g(0xFFFF9A5A, 0xFFFF4F5E, 0xFFB3194F), g(0xFF35C4E8, 0xFF4A55F0, 0xFF3A1D9E), g(0xFFB9E34B, 0xFF17A673, 0xFF06594F), g(0xFFFF7A7A, 0xFFD62473, 0xFF5A14A8),
+    g(0xFF45D6B5, 0xFF14808F, 0xFF1B3B80), g(0xFFFFD15C, 0xFFFF8126, 0xFFC93A1C), g(0xFFF45B9B, 0xFF8A2A9B, 0xFF221A5C), g(0xFF5D7BFF, 0xFF2C3AA8, 0xFF14142E),
 )
 
 fun wrapCards(s: StatsCalc.Stats): List<WrapCard> = buildList {
@@ -103,20 +108,22 @@ fun WrapCardView(card: WrapCard, s: StatsCalc.Stats, period: String, modifier: M
     val app = LocalApp.current
     val g = GRADIENTS[card.ordinal % GRADIENTS.size]
     // A slowly turning glow behind the text, so the card feels alive.
-    val spin by rememberInfiniteTransition(label = "glow").animateFloat(0f, 360f, infiniteRepeatable(tween(18_000, easing = LinearEasing)), label = "spin")
-    Box(modifier.clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(g))) {
-        Box(Modifier.size(320.dp).align(Alignment.TopEnd).offset(110.dp, (-90).dp).rotate(spin)
-            .background(Brush.sweepGradient(listOf(Color.White.copy(alpha = .22f), Color.Transparent, Color.White.copy(alpha = .12f), Color.Transparent)), CircleShape))
+    val spin = rememberInfiniteTransition(label = "glow").animateFloat(0f, 360f, infiniteRepeatable(tween(18_000, easing = LinearEasing)), label = "spin")
+    Box(modifier.clip(RoundedCornerShape(30.dp)).background(Brush.linearGradient(g))) {
+        Box(Modifier.size(440.dp).align(Alignment.TopEnd).offset(170.dp, (-170).dp).graphicsLayer { rotationZ = spin.value; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.drawBehind {
+            drawRect(Brush.sweepGradient(listOf(.34f, 0f, .2f, 0f, .34f).map { Color.White.copy(alpha = it) }))
+            drawRect(Brush.radialGradient(0f to Color.Black, .55f to Color.Black.copy(alpha = .7f), 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
+        })
         Column(Modifier.fillMaxSize().padding(24.dp)) {
-            Text(period.uppercase(), Modifier.enter(0, play), color = Color.White.copy(alpha = .8f), fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+            Text(period, Modifier.enter(0, play), color = Color.White.copy(alpha = .85f), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(10.dp))
             when (card) {
                 WrapCard.MINUTES -> {
                     val min = s.totalMs / 60_000
-                    Text(T("Ви слухали"), Modifier.enter(1, play), fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Text(T("Ви слухали"), Modifier.enter(1, play), style = title(24))
                     Spacer(Modifier.weight(1f))
-                    Text("%,d".format(countUp(min, play)).replace(',', ' '), Modifier.enter(2, play), fontSize = 76.sp, fontWeight = FontWeight.Black, lineHeight = 76.sp)
-                    Text(T("хвилин музики"), Modifier.enter(3, play), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                    Text("%,d".format(countUp(min, play)).replace(',', ' '), Modifier.enter(2, play), style = title(76))
+                    Text(T("хвилин музики"), Modifier.enter(3, play), style = title(26))
                     Spacer(Modifier.weight(1f))
                     val days = s.totalMs / 86_400_000.0
                     Text(if (days >= 1) T("Це {0} діб без перерви.", "%.1f".format(days)) else T("Це {0} годин без перерви.", s.totalMs / 3_600_000),
@@ -126,21 +133,21 @@ fun WrapCardView(card: WrapCard, s: StatsCalc.Stats, period: String, modifier: M
                 }
                 WrapCard.TOP_SONG -> {
                     val (song, r) = s.topSongs.first()
-                    Text(T("Ваша пісня №1"), Modifier.enter(1, play), fontSize = 26.sp, fontWeight = FontWeight.Black)
+                    Text(T("Ваша пісня №1"), Modifier.enter(1, play), style = title(26))
                     Spacer(Modifier.weight(1f))
-                    Thumb(song.thumbnail, Modifier.enter(2, play).fillMaxWidth(0.72f).aspectRatio(1f).align(Alignment.CenterHorizontally), 720, RoundedCornerShape(14.dp))
+                    Thumb(song.thumbnail, Modifier.enter(2, play).fillMaxWidth(0.72f).aspectRatio(1f).align(Alignment.CenterHorizontally).shadow(26.dp, RoundedCornerShape(22.dp)), 720, RoundedCornerShape(22.dp))
                     Spacer(Modifier.weight(1f))
-                    Text(song.title, Modifier.enter(3, play), fontSize = 28.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 30.sp)
+                    Text(song.title, Modifier.enter(3, play), style = title(28), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(song.artistText, Modifier.enter(4, play), fontSize = 17.sp, color = Color.White.copy(alpha = .85f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(T("Ви слухали її {0} разів — {1}", countUp(r.plays.toLong(), play), prettyMinutesW(r.ms)), Modifier.enter(5, play).padding(top = 8.dp), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
                 WrapCard.TOP_SONGS -> {
-                    Text(T("Ваш топ пісень"), Modifier.enter(1, play), fontSize = 26.sp, fontWeight = FontWeight.Black)
+                    Text(T("Ваш топ пісень"), Modifier.enter(1, play), style = title(26))
                     Spacer(Modifier.height(14.dp))
                     s.topSongs.take(5).forEachIndexed { i, (song, r) ->
                         Row(Modifier.enter(i + 2, play).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("${i + 1}", Modifier.width(34.dp), fontSize = 26.sp, fontWeight = FontWeight.Black)
-                            Thumb(song.thumbnail, Modifier.size(54.dp), 200, RoundedCornerShape(6.dp))
+                            Text("${i + 1}", Modifier.width(34.dp), style = title(26))
+                            Thumb(song.thumbnail, Modifier.size(54.dp), 200, RoundedCornerShape(12.dp))
                             Column(Modifier.padding(start = 12.dp).weight(1f)) {
                                 Text(song.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(song.artistText + " • " + T("{0} разів", r.plays), color = Color.White.copy(alpha = .8f), fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -148,29 +155,26 @@ fun WrapCardView(card: WrapCard, s: StatsCalc.Stats, period: String, modifier: M
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    FilledTonalButton(onClick = { app.open(s.topSongs.first().first, PlayContext.Local(s.topSongs.map { it.first }, T("Ваш топ"))) }, Modifier.enter(8, play),
-                        colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White, contentColor = Color.Black)) {
-                        Icon(Icons.Rounded.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text(T("Слухати ваш топ"), fontWeight = FontWeight.Bold)
-                    }
+                    LightButton(Icons.Rounded.PlayArrow, T("Слухати ваш топ"), Modifier.enter(8, play)) { app.open(s.topSongs.first().first, PlayContext.Local(s.topSongs.map { it.first }, T("Ваш топ"))) }
                 }
                 WrapCard.TOP_ARTIST -> {
                     val a = s.topArtists.first()
-                    Text(T("Ваш виконавець №1"), Modifier.enter(1, play), fontSize = 26.sp, fontWeight = FontWeight.Black)
+                    Text(T("Ваш виконавець №1"), Modifier.enter(1, play), style = title(26))
                     Spacer(Modifier.weight(1f))
                     Thumb(a.thumbnail, Modifier.enter(2, play).fillMaxWidth(0.66f).aspectRatio(1f).align(Alignment.CenterHorizontally), 720, CircleShape)
                     Spacer(Modifier.weight(1f))
-                    Text(a.title, Modifier.enter(3, play), fontSize = 34.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = 36.sp)
+                    Text(a.title, Modifier.enter(3, play), style = title(34), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(T("{0} разом", prettyMinutesW(a.ms)), Modifier.enter(4, play).padding(top = 6.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                     val share = if (s.totalMs > 0) a.ms * 100 / s.totalMs else 0
                     Text(T("Це {0}% усього, що ви слухали.", share), Modifier.enter(5, play), color = Color.White.copy(alpha = .85f), fontSize = 14.sp)
                 }
                 WrapCard.TOP_ARTISTS -> {
-                    Text(T("Ваші улюблені виконавці"), Modifier.enter(1, play), fontSize = 26.sp, fontWeight = FontWeight.Black)
+                    Text(T("Ваші улюблені виконавці"), Modifier.enter(1, play), style = title(26))
                     Spacer(Modifier.height(14.dp))
                     s.topArtists.take(5).forEachIndexed { i, a ->
                         Row(Modifier.enter(i + 2, play).padding(vertical = 6.dp).then(if (a.id != null) Modifier.pointerInput(a.id) { detectTapGestures { app.browse(a.id) } } else Modifier),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text("${i + 1}", Modifier.width(34.dp), fontSize = 26.sp, fontWeight = FontWeight.Black)
+                            Text("${i + 1}", Modifier.width(34.dp), style = title(26))
                             Thumb(a.thumbnail, Modifier.size(54.dp), 200, CircleShape)
                             Column(Modifier.padding(start = 12.dp).weight(1f)) {
                                 Text(a.title, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -181,10 +185,10 @@ fun WrapCardView(card: WrapCard, s: StatsCalc.Stats, period: String, modifier: M
                 }
                 WrapCard.PERSONA -> {
                     val (name, text, icon) = persona(s)
-                    Text(T("Який ви слухач"), Modifier.enter(1, play), fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                    Text(T("Який ви слухач"), Modifier.enter(1, play), style = title(22))
                     Spacer(Modifier.weight(1f))
                     Icon(icon, null, Modifier.enter(2, play).size(88.dp))
-                    Text(name, Modifier.enter(3, play).padding(top = 10.dp), fontSize = 40.sp, fontWeight = FontWeight.Black, lineHeight = 42.sp)
+                    Text(name, Modifier.enter(3, play).padding(top = 10.dp), style = title(40))
                     Text(text, Modifier.enter(4, play).padding(top = 8.dp), fontSize = 16.sp)
                     Spacer(Modifier.weight(1f))
                     // Listening through the day, as bars.
@@ -196,10 +200,10 @@ fun WrapCardView(card: WrapCard, s: StatsCalc.Stats, period: String, modifier: M
                     if (wd != null && s.weekdays[wd] > 0) Text(T("Ваш наймузичніший день тижня — {0}.", weekday(wd)), Modifier.enter(6, play).padding(top = 10.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
                 WrapCard.DISCOVERY -> {
-                    Text(T("Ваші відкриття"), Modifier.enter(1, play), fontSize = 26.sp, fontWeight = FontWeight.Black)
+                    Text(T("Ваші відкриття"), Modifier.enter(1, play), style = title(26))
                     Spacer(Modifier.weight(1f))
                     @Composable fun big(i: Int, value: Long, label: String) = Column(Modifier.enter(i, play).padding(vertical = 8.dp)) {
-                        Text("%,d".format(countUp(value, play)).replace(',', ' '), fontSize = 52.sp, fontWeight = FontWeight.Black, lineHeight = 54.sp)
+                        Text("%,d".format(countUp(value, play)).replace(',', ' '), style = title(52))
                         Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                     }
                     big(2, s.newArtists.toLong(), T("нових для вас виконавців"))
@@ -212,7 +216,7 @@ fun WrapCardView(card: WrapCard, s: StatsCalc.Stats, period: String, modifier: M
                     }
                 }
                 WrapCard.SUMMARY -> {
-                    Text(T("Ваш підсумок"), Modifier.enter(1, play), fontSize = 26.sp, fontWeight = FontWeight.Black)
+                    Text(T("Ваш підсумок"), Modifier.enter(1, play), style = title(26))
                     Spacer(Modifier.height(16.dp))
                     Row(Modifier.enter(2, play)) {
                         Column(Modifier.weight(1f)) {
@@ -229,11 +233,11 @@ fun WrapCardView(card: WrapCard, s: StatsCalc.Stats, period: String, modifier: M
                     Row(Modifier.enter(3, play)) {
                         Column(Modifier.weight(1f)) {
                             Text(T("Хвилин"), color = Color.White.copy(alpha = .75f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text("%,d".format(s.totalMs / 60_000).replace(',', ' '), fontSize = 30.sp, fontWeight = FontWeight.Black)
+                            Text("%,d".format(s.totalMs / 60_000).replace(',', ' '), style = title(30))
                         }
                         Column(Modifier.weight(1f)) {
                             Text(T("Ваш типаж"), color = Color.White.copy(alpha = .75f), fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                            Text(persona(s).first, fontSize = 20.sp, fontWeight = FontWeight.Black, maxLines = 2)
+                            Text(persona(s).first, style = title(20), maxLines = 2)
                         }
                     }
                     Text("Privacy Music", Modifier.enter(4, play).padding(top = 14.dp), color = Color.White.copy(alpha = .6f), fontSize = 12.sp, fontWeight = FontWeight.Bold)
@@ -242,6 +246,12 @@ fun WrapCardView(card: WrapCard, s: StatsCalc.Stats, period: String, modifier: M
         }
     }
 }
+
+@Composable
+private fun LightButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) =
+    Row(modifier.height(46.dp).press(.95f, onClick = onClick).clip(CircleShape).background(Color.White).padding(start = 15.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(22.dp), tint = Color(0xff14141a)); Text(label, Modifier.padding(start = 7.dp), color = Color(0xff14141a), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
 
 internal fun prettyMinutesW(ms: Long): String { val m = ms / 60_000; return if (ms in 1 until 60_000) T("< 1 хв") else if (m >= 120) T("{0} год {1} хв", m / 60, m % 60) else T("{0} хв", m) }
 
@@ -273,7 +283,10 @@ fun WrappedStory(s: StatsCalc.Stats, period: String, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             androidx.compose.animation.AnimatedContent(page, transitionSpec = {
-                (androidx.compose.animation.fadeIn(tween(260)) + androidx.compose.animation.scaleIn(tween(320), initialScale = 0.94f)) togetherWith androidx.compose.animation.fadeOut(tween(200))
+                // The next card slides over the one that sinks back; going back, the top one is taken away.
+                val on = targetState > initialState
+                if (on) androidx.compose.animation.slideInHorizontally(glide(androidx.compose.ui.unit.IntOffset(1, 1))) { it } togetherWith (androidx.compose.animation.scaleOut(tween(340), .9f) + androidx.compose.animation.fadeOut(tween(340)))
+                else ((androidx.compose.animation.scaleIn(glide(), .9f) + androidx.compose.animation.fadeIn(tween(200))) togetherWith androidx.compose.animation.slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { it }).apply { targetContentZIndex = -1f }
             }, label = "story") { p ->
                 WrapCardView(cards[p], s, period, Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 26.dp, start = 6.dp, end = 6.dp, bottom = 64.dp))
             }
@@ -283,18 +296,15 @@ fun WrappedStory(s: StatsCalc.Stats, period: String, onClose: () -> Unit) {
             })
             Row(Modifier.statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 cards.indices.forEach { i ->
-                    Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = .3f))) {
+                    Box(Modifier.weight(1f).height(4.dp).clip(CircleShape).background(Color.White.copy(alpha = .26f))) {
                         Box(Modifier.fillMaxHeight().fillMaxWidth(when { i < page -> 1f; i == page -> progress.value; else -> 0f }).background(Color.White))
                     }
                 }
             }
             Row(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(12.dp).fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onClose) { Icon(Icons.Rounded.Close, T("Закрити"), tint = Color.White) }
-                if (page == cards.lastIndex) FilledTonalButton(onClick = { shareText(context, wrapText(s, period)) },
-                    colors = ButtonDefaults.filledTonalButtonColors(containerColor = Color.White, contentColor = Color.Black)) {
-                    Icon(Icons.Rounded.Share, null); Spacer(Modifier.width(6.dp)); Text(T("Поділитися підсумком"), fontWeight = FontWeight.Bold)
-                }
-                IconButton(onClick = { paused = !paused }) { Icon(if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, T("Пауза"), tint = Color.White) }
+                RoundButton(onClose, Modifier.size(48.dp), color = Color.White.copy(alpha = .14f)) { Icon(Icons.Rounded.Close, T("Закрити"), tint = Color.White) }
+                if (page == cards.lastIndex) LightButton(Icons.Rounded.Share, T("Поділитися підсумком")) { shareText(context, wrapText(s, period)) }
+                RoundButton({ paused = !paused }, Modifier.size(48.dp), color = Color.White.copy(alpha = .14f)) { PlayPause(!paused, 26.dp) }
             }
         }
     }
@@ -318,12 +328,11 @@ fun WrappedPager(s: StatsCalc.Stats, period: String, onStory: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             cards.indices.forEach { i ->
                 val on = pager.currentPage == i
-                Box(Modifier.padding(3.dp).size(if (on) 18.dp else 6.dp, 6.dp).clip(CircleShape).background(if (on) Color.White else Color.White.copy(alpha = .3f))
+                val wide by animateDpAsState(if (on) 20.dp else 6.dp, glide(), label = "dot")
+                Box(Modifier.padding(3.dp).size(wide, 6.dp).clip(CircleShape).background(if (on) Color.White else Color.White.copy(alpha = .3f))
                     .pointerInput(i) { detectTapGestures { scope.launch { pager.animateScrollToPage(i) } } })
             }
         }
-        FilledTonalButton(onClick = onStory, Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp)) {
-            Icon(Icons.Rounded.PlayArrow, null); Spacer(Modifier.width(6.dp)); Text(T("Переглянути як історію"), fontWeight = FontWeight.Bold)
-        }
+        com.example.privacymusic.ui.components.PillButton(Icons.Rounded.PlayArrow, T("Переглянути як історію"), Modifier.align(Alignment.CenterHorizontally).padding(top = 14.dp), onClick = onStory)
     }
 }

@@ -41,6 +41,10 @@ import com.example.privacymusic.ui.LocalApp
 import com.example.privacymusic.ui.components.Thumb
 import com.example.privacymusic.ui.components.subtitleText
 import com.example.privacymusic.ui.theme.Dim
+import com.example.privacymusic.ui.theme.press
+import com.example.privacymusic.ui.theme.title
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -49,29 +53,25 @@ import java.io.File
 
 @Composable
 private fun MenuEntry(icon: ImageVector, text: String, tint: Color = Color.White, onClick: () -> Unit) {
-    if (Pal.minimal) {
-        // Minimal: label first, icon on the right, hairline separators (context-menu style).
-        Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, Modifier.weight(1f), fontSize = 16.sp, color = tint)
-            Icon(icon, null, Modifier.size(20.dp), tint = tint)
-        }
-        HorizontalDivider(Modifier.padding(start = 20.dp), thickness = 0.5.dp, color = Pal.line)
-        return
-    }
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = tint)
-        Text(text, Modifier.padding(start = 20.dp), fontSize = 15.sp, color = tint)
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 22.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(23.dp), tint = if (tint == Color.White) Color.White.copy(alpha = .72f) else tint)
+        Text(text, Modifier.padding(start = 18.dp), fontSize = 16.sp, fontWeight = FontWeight.Medium, color = tint)
     }
 }
 
 @Composable
 private fun QuickAction(icon: ImageVector, text: String, modifier: Modifier, onClick: () -> Unit) {
-    Surface(onClick = onClick, modifier, shape = RoundedCornerShape(12.dp), color = Pal.chip) {
-        Column(Modifier.padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, null); Spacer(Modifier.height(6.dp)); Text(text, fontSize = 12.sp, maxLines = 1)
-        }
+    Column(modifier.press(.94f, onClick = onClick).clip(RoundedCornerShape(20.dp)).background(Pal.chip).padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(icon, null, tint = Pal.accent); Spacer(Modifier.height(7.dp)); Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
+
+/** Every bottom sheet: one surface, one shape, a small handle. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun Sheet(onDismiss: () -> Unit, state: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), content: @Composable ColumnScope.() -> Unit) =
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = Pal.sheet, contentColor = Color.White, scrimColor = Color.Black.copy(alpha = .55f), shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+        dragHandle = { Box(Modifier.padding(top = 12.dp, bottom = 8.dp).size(38.dp, 5.dp).clip(CircleShape).background(Color.White.copy(alpha = .22f))) }, content = content)
 
 fun shareUrl(item: YTItem): String? = when (item) {
     is Song -> if (item.isLocal) null else "https://music.youtube.com/watch?v=${item.id}"
@@ -150,28 +150,24 @@ fun ItemMenu(request: AppController.MenuRequest, onDismiss: () -> Unit) {
     }
     if (dialog != null) return
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, containerColor = Pal.card,
-        // Edge to edge like every other sheet: with side gaps and rounded lower corners the page showed around its bottom.
-        shape = if (Pal.minimal) RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) else BottomSheetDefaults.ExpandedShape,
-        dragHandle = if (Pal.minimal) ({ Spacer(Modifier.height(14.dp)) }) else ({ BottomSheetDefaults.DragHandle() })) {
-        LazyColumn(Modifier.padding(bottom = 16.dp)) {
+    Sheet(onDismiss, sheet) {
+        LazyColumn(contentPadding = PaddingValues(bottom = 16.dp)) {
             item {
-                Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Thumb(item.thumbnail, Modifier.size(48.dp), 160, if (item is ArtistItem) CircleShape else RoundedCornerShape(4.dp),
+                Row(Modifier.padding(horizontal = 22.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Thumb(item.thumbnail, Modifier.size(58.dp), 160, if (item is ArtistItem) CircleShape else RoundedCornerShape(14.dp),
                         if (item is LocalPlaylistItem) Icons.AutoMirrored.Rounded.QueueMusic else Icons.Rounded.MusicNote)
-                    Column(Modifier.padding(start = 14.dp)) {
-                        Text(item.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(item.subtitleText(), color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.padding(start = 15.dp)) {
+                        Text(item.title, style = title(17), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(item.subtitleText(), Modifier.padding(top = 3.dp), color = Dim, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (item is Song) Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (item is Song) Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     QuickAction(Icons.AutoMirrored.Rounded.PlaylistPlay, T("Наступною"), Modifier.weight(1f)) { act { Playback.playNext(listOf(item)); app.toast(T("Буде відтворено наступною")) } }
                     QuickAction(Icons.Rounded.PlaylistAdd, T("У плейлист"), Modifier.weight(1f)) { act { app.addToPlaylist = listOf(item) } }
                     QuickAction(Icons.Rounded.Share, T("Поділитися"), Modifier.weight(1f)) {
                         act { shareText(context, shareUrl(item) ?: "${item.artistText} — ${item.title}") }
                     }
-                }
-                HorizontalDivider(Modifier.padding(vertical = 6.dp), color = Pal.line)
+                } else HorizontalDivider(Modifier.padding(horizontal = 22.dp, vertical = 8.dp), color = Pal.line)
             }
             when (item) {
                 is Song -> item { SongEntries(item, request, ::act); pinEntry() }
@@ -258,7 +254,7 @@ private fun SongEntries(song: Song, request: AppController.MenuRequest, act: (()
             MenuEntry(Icons.Rounded.RemoveCircleOutline, T("Видалити з черги")) { act { Playback.removeAt(qi) } }
         }
     }
-    MenuEntry(if (liked) Icons.Rounded.ThumbUp else Icons.Rounded.ThumbUpOffAlt, if (liked) T("Видалити з «Сподобалися»") else T("Подобається")) {
+    MenuEntry(if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, if (liked) T("Видалити з «Сподобалися»") else T("Подобається")) {
         act {
             app.scope.launch(Dispatchers.IO) { Library.setLiked(song, !liked) }
             if (Settings.accountSync.value && AccountStore.signedIn.value && !song.isLocal) app.scope.launch { runCatching { YouTubeMusic.like(song.id, if (liked) null else true) } }
@@ -291,17 +287,18 @@ fun AddToPlaylistDialog(songs: List<Song>, onDismiss: () -> Unit) {
     AlertDialog(onDismissRequest = onDismiss, title = { Text(T("Зберегти в плейлист")) }, text = {
         LazyColumn(Modifier.heightIn(max = 420.dp)) {
             item {
-                Row(Modifier.fillMaxWidth().clickable { creating = true }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Add, null); Text(T("Новий плейлист"), Modifier.padding(start = 14.dp), fontWeight = FontWeight.Medium)
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { creating = true }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)).background(Pal.accent.copy(alpha = .18f)), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Add, null, tint = Pal.accent) }
+                    Text(T("Новий плейлист"), Modifier.padding(start = 14.dp), fontWeight = FontWeight.SemiBold)
                 }
             }
             items(playlists, key = { it.id }) { p ->
-                Row(Modifier.fillMaxWidth().clickable {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable {
                     app.scope.launch(Dispatchers.IO) { if (songs.size > 1 || songs.none { Library.playlistContains(p.id, it.id) }) Library.addToPlaylist(p.id, songs) }
                     app.toast(T("Збережено в «{0}»", p.name)); onDismiss()
-                }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Thumb(p.thumbnail, Modifier.size(40.dp), 120, fallback = Icons.AutoMirrored.Rounded.QueueMusic)
-                    Column(Modifier.padding(start = 12.dp)) { Text(p.name); Text(T("{0} треків", p.count), color = Dim, fontSize = 12.sp) }
+                }.padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Thumb(p.thumbnail, Modifier.size(46.dp), 160, RoundedCornerShape(13.dp), fallback = Icons.AutoMirrored.Rounded.QueueMusic)
+                    Column(Modifier.padding(start = 14.dp)) { Text(p.name, fontWeight = FontWeight.Medium); Text(T("{0} треків", p.count), color = Dim, fontSize = 12.sp) }
                 }
             }
         }

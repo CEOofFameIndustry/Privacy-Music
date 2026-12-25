@@ -10,14 +10,12 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,7 +23,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -36,7 +33,9 @@ import com.example.privacymusic.data.*
 import com.example.privacymusic.net.YouTubeMusic
 import com.example.privacymusic.ui.LocalApp
 import com.example.privacymusic.ui.components.*
-import com.example.privacymusic.ui.theme.Dim
+import com.example.privacymusic.ui.theme.*
+import androidx.compose.foundation.border
+import androidx.compose.ui.focus.onFocusChanged
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -76,52 +75,46 @@ fun SearchScreen() {
         delay(250)
         try { suggestions = YouTubeMusic.suggestions(query) } catch (e: CancellationException) { throw e } catch (_: Exception) { }
     }
+    // The keyboard belongs to this page: it goes when the page does, or when the search starts.
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    DisposableEffect(Unit) { onDispose { keyboard?.hide() } }
     fun submit(q: String) {
         val text = q.trim(); if (text.isEmpty()) return
-        keyboard?.hide()
+        focusManager.clearFocus(); keyboard?.hide()
         com.example.privacymusic.data.PlaylistShare.parseLink(text)?.let { query = ""; com.example.privacymusic.data.PlaylistShare.incoming.value = it; return }
         YouTubeMusic.parseLink(text)?.takeIf { text.contains("youtu") }?.let { query = ""; app.endpoint(it); return }
         scope.launch(Dispatchers.IO) { Library.addSearch(text) }
         app.search(text)
     }
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        if (Pal.minimal) {
-            // Minimal: large "Search" title, a compact grey field, and a Cancel link while typing.
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(T("Пошук"), Modifier.weight(1f), fontSize = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.6).sp)
-                IconButton(onClick = { editing = true }) { Icon(Icons.Rounded.Edit, T("Налаштувати сторінку")) }
-                IconButton(onClick = { app.nav.navigate("settings") { launchSingleTop = true } }) { Icon(Icons.Rounded.Settings, T("Налаштування")) }
+        val focused = remember { mutableStateOf(false) }
+        // The title steps aside while something is being typed.
+        androidx.compose.animation.AnimatedVisibility(query.isEmpty() && !focused.value, enter = androidx.compose.animation.expandVertically(glide()) + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.shrinkVertically(glide()) + androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90))) {
+            Row(Modifier.fillMaxWidth().height(68.dp).padding(start = 16.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(T("Пошук"), Modifier.weight(1f), style = title(29))
+                BarAction(Icons.Rounded.Edit, T("Налаштувати сторінку")) { editing = true }
+                BarAction(Icons.Rounded.Settings, T("Налаштування")) { app.nav.navigate("settings") { launchSingleTop = true } }
             }
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                androidx.compose.foundation.text.BasicTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus), singleLine = true,
-                    textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 17.sp),
-                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Pal.accent),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit(query) })) { inner ->
-                    Row(Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(10.dp)).background(Pal.chip).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Search, null, Modifier.size(20.dp), tint = Dim)
-                        Box(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                            if (query.isEmpty()) Text(T("Шукати пісні, виконавців, альбоми"), color = Dim, fontSize = 17.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                            inner()
-                        }
-                        if (query.isNotEmpty()) Icon(Icons.Rounded.Cancel, T("Очистити"), Modifier.size(18.dp).clickable { query = "" }, tint = Dim)
-                    }
-                }
-                if (query.isNotEmpty()) Text(T("Скасувати"), Modifier.padding(start = 12.dp).clickable { query = ""; keyboard?.hide() }, color = Pal.accent, fontSize = 17.sp)
-            }
-        } else
-        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus), singleLine = true,
-                placeholder = { Text(T("Шукати пісні, виконавців, альбоми")) },
-                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Dim) },
-                trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Close, T("Очистити")) } },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit(query) }),
-                shape = RoundedCornerShape(24.dp),
-                colors = TextFieldDefaults.colors(focusedContainerColor = Pal.chip, unfocusedContainerColor = Pal.chip,
-                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent, cursorColor = Pal.accent))
-            IconButton(onClick = { editing = true }) { Icon(Icons.Rounded.Edit, T("Налаштувати сторінку")) }
-            IconButton(onClick = { app.nav.navigate("settings") { launchSingleTop = true } }) { Icon(Icons.Rounded.Settings, T("Налаштування")) }
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            androidx.compose.foundation.text.BasicTextField(query, { query = it }, Modifier.weight(1f).focusRequester(focus).onFocusChanged { focused.value = it.isFocused }, singleLine = true,
+                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 16.5.sp), cursorBrush = androidx.compose.ui.graphics.SolidColor(Pal.accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit(query) })) { inner ->
+                val edge by androidx.compose.animation.animateColorAsState(if (focused.value) Pal.accent.copy(alpha = .8f) else Color.Transparent, label = "edge")
+                Row(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(25.dp)).background(Pal.chip).border(1.5.dp, edge, RoundedCornerShape(25.dp)).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Rounded.Search, null, Modifier.size(23.dp), tint = if (focused.value) Pal.accent else Dim)
+                    Box(Modifier.weight(1f).padding(horizontal = 11.dp)) {
+                        if (query.isEmpty()) Text(T("Шукати пісні, виконавців, альбоми"), color = Dim, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        inner()
+                    }
+                    if (query.isNotEmpty()) RoundButton({ query = "" }, Modifier.size(42.dp)) { Icon(Icons.Rounded.Close, T("Очистити"), Modifier.size(21.dp), tint = Dim) }
+                }
+            }
+            androidx.compose.animation.AnimatedVisibility(focused.value || query.isNotEmpty(), enter = androidx.compose.animation.expandHorizontally(glide()) + androidx.compose.animation.fadeIn(), exit = androidx.compose.animation.shrinkHorizontally(glide()) + androidx.compose.animation.fadeOut()) {
+                Text(T("Скасувати"), Modifier.padding(start = 14.dp).press { query = ""; keyboard?.hide(); focusManager.clearFocus() }, color = Pal.accent, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+            }
+        }
+        PageList {
             if (query.isBlank() && !searchHistory) item {
                 Text(T("Історію пошуку вимкнено в налаштуваннях приватності — запити не зберігаються."), Modifier.padding(16.dp), color = Dim, fontSize = 13.sp)
             }
@@ -134,7 +127,7 @@ fun SearchScreen() {
             // Nothing typed yet: show what used to be the "Огляд" tab (new releases, charts, moods & genres) right here.
             if (query.isBlank()) {
                 when {
-                    explore.loading && explore.page == null -> item { Loading() }
+                    explore.loading && explore.page == null -> item { Column { SkeletonShelf(); SkeletonShelf() } }
                     explore.error != null && explore.page == null -> item { ErrorBox(explore.error!!, { explore.refresh() }) }
                     else -> shelves(explore, actions, arrange = { list ->
                         // Explore shelves in the user's order; untitled shelves keep their place at the end.
@@ -148,11 +141,11 @@ fun SearchScreen() {
 
 @Composable
 private fun SuggestionRow(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String, onClick: () -> Unit, onFill: () -> Unit, onRemove: (() -> Unit)? = null) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 20.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = Dim)
-        Text(text, Modifier.weight(1f).padding(start = 20.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp)
-        if (onRemove != null) IconButton(onClick = onRemove) { Icon(Icons.Rounded.Close, T("Видалити з історії"), tint = Dim) }
-        IconButton(onClick = onFill) { Icon(Icons.Rounded.NorthWest, T("Вставити"), tint = Dim) }
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 20.dp, end = 6.dp, top = 2.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(22.dp), tint = Dim)
+        Text(text, Modifier.weight(1f).padding(start = 18.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 16.sp)
+        if (onRemove != null) RoundButton(onRemove, Modifier.size(44.dp)) { Icon(Icons.Rounded.Close, T("Видалити з історії"), Modifier.size(20.dp), tint = Dim) }
+        RoundButton(onFill, Modifier.size(44.dp)) { Icon(Icons.Rounded.NorthWest, T("Вставити"), Modifier.size(20.dp), tint = Dim) }
     }
 }
 
@@ -164,10 +157,11 @@ fun SearchResultsScreen(query: String, params: String?) {
     }
     val actions = remember { app.actions() }
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.statusBarsPadding().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { app.nav.popBackStack() }) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, T("Назад")) }
-            Surface(onClick = { app.focusSearch = true; app.nav.navigate("search") }, Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(24.dp), color = Pal.chip) {
-                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { Text(query, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+        Row(Modifier.statusBarsPadding().padding(start = 10.dp, end = 16.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            BackButton { app.nav.popBackStack() }
+            Row(Modifier.padding(start = 10.dp).weight(1f).height(48.dp).press(.98f) { app.focusSearch = true; app.nav.navigate("search") }.clip(RoundedCornerShape(24.dp)).background(Pal.chip).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Search, null, Modifier.size(21.dp), tint = Dim)
+                Text(query, Modifier.padding(start = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         val page = model.page
@@ -176,10 +170,10 @@ fun SearchResultsScreen(query: String, params: String?) {
             model.refresh(if (chip.selected) null else (chip.endpoint as? SearchEndpoint)?.params)
         }, Modifier.padding(vertical = 6.dp))
         when {
-            model.loading -> Loading(Modifier.fillMaxSize())
+            model.loading -> Column(Modifier.fillMaxSize()) { SkeletonRows(7); SkeletonShelf() }
             model.error != null -> ErrorBox(model.error!!, { model.refresh() })
             page != null && page.shelves.all { it.items.isEmpty() } -> EmptyState(Icons.Rounded.SearchOff, T("Нічого не знайдено"), T("Спробуйте інший запит або фільтр."))
-            else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) { shelves(model, actions) }
+            else -> PageList { shelves(model, actions) }
         }
     }
 }

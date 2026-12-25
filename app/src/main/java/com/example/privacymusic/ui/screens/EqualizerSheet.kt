@@ -1,25 +1,26 @@
 package com.example.privacymusic.ui.screens
 
+import com.example.privacymusic.ui.components.*
+import com.example.privacymusic.ui.theme.RoundButton
+import com.example.privacymusic.ui.theme.title
+import com.example.privacymusic.ui.theme.press
+import com.example.privacymusic.ui.theme.bounce
 import com.example.privacymusic.i18n.T
 import com.example.privacymusic.ui.theme.Pal
 import com.example.privacymusic.ui.theme.Dim
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -51,52 +52,41 @@ fun EqualizerSheet(song: Song?, onDismiss: () -> Unit) {
     val preset = Eq.PRESETS.firstOrNull { it.second == gains }?.first
     val mine = st.presets.firstOrNull { it.second == gains }?.first
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Pal.card) {
-        Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 24.dp)) {
+    Sheet(onDismiss) {
+        Column(Modifier.padding(horizontal = 18.dp).padding(bottom = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Equalizer, null, tint = Pal.accent)
-                Text(T("Еквалайзер"), Modifier.padding(start = 10.dp).weight(1f), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                if (!songMode) Switch(on, { Eq.setOn(it) })
+                Text(T("Еквалайзер"), Modifier.weight(1f).heightIn(min = 32.dp).wrapContentHeight(), style = title(22))
+                if (!songMode) Knob(on) { Eq.setOn(it) }
             }
             // Main setting / this song only.
-            Row(Modifier.padding(top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Pal.chip).padding(3.dp)) {
-                @Composable fun seg(label: String, sel: Boolean, enabled: Boolean, onClick: () -> Unit) =
-                    Box(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(if (sel) Pal.accent else Color.Transparent)
-                        .clickable(enabled = enabled, onClick = onClick).padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                        Text(label, color = if (sel) Pal.onAccent else if (enabled) Color.White else Dim, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                    }
-                seg(T("Для всіх пісень"), !songMode, true) { perSong = false }
-                seg(T("Для цієї пісні"), songMode, sid != null) { perSong = true }
+            Segments(2, if (songMode) 1 else 0, { perSong = it == 1 }, Modifier.padding(top = 14.dp).fillMaxWidth(), 44.dp, enabled = { it == 0 || sid != null }) { i, sel ->
+                Text(if (i == 0) T("Для всіх пісень") else T("Для цієї пісні"), color = if (sel) Color(0xff14141a) else if (i == 0 || sid != null) Color.White else Dim, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
             if (songMode) Text(if (on) T("Ця пісня звучить зі своїм налаштуванням.") else T("Змініть будь-яку смугу — і ця пісня завжди звучатиме саме так."),
                 Modifier.padding(top = 8.dp), color = Dim, fontSize = 13.sp)
 
             // Presets: built-in, then the user's own (× removes).
-            LazyRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(Eq.PRESETS) { (name, g) ->
-                    FilterChip(on && preset == name, { store(g) }, { Text(T(name)) })
-                }
+            LazyRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(Eq.PRESETS) { (name, g) -> Chip(T(name), on && preset == name) { store(g) } }
                 items(st.presets, key = { "my:" + it.first }) { (name, g) ->
-                    FilterChip(on && mine == name, { store(g) }, { Text(name) }, trailingIcon = {
-                        Icon(Icons.Rounded.Close, T("Видалити пресет"), Modifier.size(16.dp).clickable { Eq.deletePreset(name) })
-                    })
+                    Chip(name, on && mine == name, { Icon(Icons.Rounded.Close, T("Видалити пресет"), Modifier.padding(start = 6.dp).size(18.dp).press { Eq.deletePreset(name) }) }) { store(g) }
                 }
             }
 
             EqGraph(gains, on) { store(it) }
 
             naming?.let { n ->
-                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(n, { naming = it.take(30) }, Modifier.weight(1f), singleLine = true, placeholder = { Text(T("Назва пресета")) })
-                    TextButton(onClick = { naming = null }) { Text(T("Скасувати")) }
-                    TextButton(enabled = n.isNotBlank(), onClick = { Eq.savePreset(n.trim(), gains); naming = null }) { Text(T("Зберегти")) }
+                Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Field(n, { naming = it.take(30) }, T("Назва пресета"), Modifier.weight(1f))
+                    SmallButton(T("Зберегти"), enabled = n.isNotBlank(), main = true) { Eq.savePreset(n.trim(), gains); naming = null }
+                    RoundButton({ naming = null }, Modifier.size(40.dp)) { Icon(Icons.Rounded.Close, T("Скасувати"), tint = Dim) }
                 }
             }
-            Row(Modifier.padding(top = 6.dp).fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            Row(Modifier.padding(top = 14.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (naming == null && preset == null && mine == null && gains.any { kotlin.math.abs(it) > 0.05f })
-                    TextButton(onClick = { naming = "" }) { Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(6.dp)); Text(T("Зберегти як пресет")) }
-                if (songMode && on) TextButton(onClick = { Eq.clearSong(sid!!) }) { Text(T("Прибрати налаштування цієї пісні")) }
-                else TextButton(onClick = { store(Eq.FLAT) }) { Icon(Icons.Rounded.Refresh, null); Spacer(Modifier.width(6.dp)); Text(T("Скинути")) }
+                    PillButton(Icons.Rounded.Add, T("Зберегти як пресет"), Modifier.weight(1.4f)) { naming = "" }
+                if (songMode && on) PillButton(Icons.Rounded.Close, T("Прибрати налаштування цієї пісні"), Modifier.weight(1f)) { Eq.clearSong(sid!!) }
+                else PillButton(Icons.Rounded.Refresh, T("Скинути"), Modifier.weight(1f)) { store(Eq.FLAT) }
             }
         }
     }
@@ -107,18 +97,21 @@ fun EqualizerSheet(song: Song?, onDismiss: () -> Unit) {
 private fun EqGraph(gains: List<Float>, on: Boolean, onChange: (List<Float>) -> Unit) {
     val accent = if (on) Pal.accent else Dim
     val current by rememberUpdatedState(gains)
+    // A preset does not jump into place: the whole curve flows there (a band under the finger is followed at once).
+    var held by remember { mutableIntStateOf(-1) }
+    val shown = List(10) { i -> androidx.compose.animation.core.animateFloatAsState(gains[i], if (held == i) androidx.compose.animation.core.snap() else bounce(), label = "band") }
     Column(Modifier.padding(top = 14.dp)) {
         Row {
             gains.forEach { v ->
                 Text("%+.0f".format(v), Modifier.weight(1f), color = if (kotlin.math.abs(v) > 0.05f) accent else Dim, fontSize = 11.sp, textAlign = TextAlign.Center)
             }
         }
-        Canvas(Modifier.fillMaxWidth().height(190.dp).padding(vertical = 6.dp)
+        Canvas(Modifier.fillMaxWidth().height(200.dp).padding(vertical = 6.dp)
             .pointerInput(Unit) {
                 fun band(x: Float) = (x / size.width * 10).toInt().coerceIn(0, 9)
                 fun db(y: Float): Float { val pad = 10f; val half = size.height / 2f - pad; return (((size.height / 2f - y) / half) * 12f).coerceIn(-12f, 12f).let { Math.round(it).toFloat() } }
                 var b = 0
-                detectVerticalDragGestures(onDragStart = { b = band(it.x); onChange(current.toMutableList().also { g -> g[b] = db(it.y) }) }) { change, _ ->
+                detectVerticalDragGestures(onDragEnd = { held = -1 }, onDragCancel = { held = -1 }, onDragStart = { b = band(it.x); held = b; onChange(current.toMutableList().also { g -> g[b] = db(it.y) }) }) { change, _ ->
                     change.consume(); val v = db(change.position.y)
                     if (current[b] != v) onChange(current.toMutableList().also { g -> g[b] = v })
                 }
@@ -131,7 +124,8 @@ private fun EqGraph(gains: List<Float>, on: Boolean, onChange: (List<Float>) -> 
             listOf(12f, 6f, 0f, -6f, -12f).forEach { d ->
                 drawLine(Color.White.copy(alpha = if (d == 0f) .28f else .1f), Offset(0f, y(d)), Offset(w, y(d)), strokeWidth = if (d == 0f) 2f else 1f)
             }
-            val pts = buildList { add(Offset(0f, y(gains[0]))); gains.forEachIndexed { i, v -> add(Offset((i + 0.5f) / 10f * w, y(v))) }; add(Offset(w, y(gains[9]))) }
+            val now = shown.map { it.value }
+            val pts = buildList { add(Offset(0f, y(now[0]))); now.forEachIndexed { i, v -> add(Offset((i + 0.5f) / 10f * w, y(v))) }; add(Offset(w, y(now[9]))) }
             val line = Path().apply {
                 moveTo(pts[0].x, pts[0].y)
                 for (i in 0 until pts.size - 1) {
@@ -141,11 +135,11 @@ private fun EqGraph(gains: List<Float>, on: Boolean, onChange: (List<Float>) -> 
             }
             val area = Path().apply { addPath(line); lineTo(w, h / 2f); lineTo(0f, h / 2f); close() }
             drawPath(area, Brush.verticalGradient(listOf(accent.copy(alpha = .38f), accent.copy(alpha = .05f), accent.copy(alpha = .38f))))
-            drawPath(line, accent, style = Stroke(width = 5f))
-            gains.forEachIndexed { i, v ->
+            drawPath(line, accent, style = Stroke(width = 2.6.dp.toPx()))
+            now.forEachIndexed { i, v ->
                 val c = Offset((i + 0.5f) / 10f * w, y(v))
                 drawLine(Color.White.copy(alpha = .06f), Offset(c.x, pad), Offset(c.x, h - pad), strokeWidth = 1f)
-                drawCircle(Color.White, 11f, c); drawCircle(accent, 7f, c)
+                val r = (if (held == i) 9.dp else 6.dp).toPx(); drawCircle(Color.White, r, c); drawCircle(accent, r * .58f, c)
             }
         }
         Row {

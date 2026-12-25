@@ -1,12 +1,23 @@
 package com.example.privacymusic.ui.screens
 
+import androidx.compose.material.icons.automirrored.rounded.VolumeDown
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
+import com.example.privacymusic.ui.components.*
+import com.example.privacymusic.ui.theme.RoundButton
+import com.example.privacymusic.ui.theme.title
+import com.example.privacymusic.ui.theme.bounce
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -52,41 +63,37 @@ fun DevicesScreen() {
     DisposableEffect(Unit) { onDispose { if (Link.pairing.value !is Link.Pairing.Confirm) Link.cancelPairing() } }
     Column(Modifier.fillMaxSize()) {
         TopBar(T("Пристрої поруч"), onBack = { app.nav.popBackStack() })
-        LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
+        PageList {
             item {
                 Text(T("Телефон і комп'ютер знаходять одне одного лише у вашій мережі Wi‑Fi і спілкуються напряму, з наскрізним шифруванням. Жодних серверів чи акаунтів; якщо вимкнено, застосунок нічого не надсилає й не слухає."),
                     Modifier.padding(16.dp), color = Dim, fontSize = 13.sp)
             }
-            item { SectionTitle(T("Зв'язок")) }
-            item {
-                SettingRow(Icons.Rounded.Devices, T("Пристрої поруч"), T("Перемикати, де грає музика, керувати з телефона, синхронізувати медіатеку"), { enable(!enabled) }) {
-                    Switch(enabled, { enable(it) })
-                }
+            item { Group(T("Зв'язок")) {
+            SettingRow(Icons.Rounded.Devices, T("Пристрої поруч"), T("Перемикати, де грає музика, керувати з телефона, синхронізувати медіатеку"), { enable(!enabled) }) {
+                Knob(enabled) { enable(it) }
             }
-            if (denied) item { SettingRow(Icons.Rounded.Info, T("Немає доступу до локальної мережі"), T("Дозвольте «Пристрої поблизу» для Privacy Music у налаштуваннях Android")) }
-            item { GroupEnd() }
+            if (denied) { SettingRow(Icons.Rounded.Info, T("Немає доступу до локальної мережі"), T("Дозвольте «Пристрої поблизу» для Privacy Music у налаштуваннях Android")) }
+            } }
             if (enabled) {
-                item { SectionTitle(T("Під'єднані пристрої")) }
-                items(devices, key = { it.id }) { d ->
+                item { Group(T("Під'єднані пристрої")) {
+                devices.forEach { d ->
                     SettingRow(Icons.Rounded.Computer, d.name, if (d.online) T("У мережі") else T("Не в мережі")) {
-                        TextButton(onClick = { Link.forget(d.id); app.toast(T("Пристрій забуто")) }) { Text(T("Забути")) }
+                        SmallButton(T("Забути")) { Link.forget(d.id); app.toast(T("Пристрій забуто")) }
                     }
                 }
-                item { PairingBlock(pairing, found) }
-                item { GroupEnd() }
-                item { SectionTitle(T("Що спільне")) }
-                item { Toggle(Icons.Rounded.Sync, T("Синхронізація"), T("Телефон і комп'ютер обмінюються даними, щойно бачать одне одного. Нижче — що саме і в який бік."), Settings.linkSync) { if (it) Link.syncNow() } }
+                PairingBlock(pairing, found)
+                } }
+                item { Group(T("Що спільне")) {
+                Toggle(Icons.Rounded.Sync, T("Синхронізація"), T("Телефон і комп'ютер обмінюються даними, щойно бачать одне одного. Нижче — що саме і в який бік."), Settings.linkSync) { if (it) Link.syncNow() }
                 if (sync) {
-                    item { SyncDirections() }
-                    item {
-                        val last by Link.lastSync.collectAsState()
-                        SettingRow(Icons.Rounded.SyncAlt, T("Синхронізувати зараз"), last?.let { T("Останній обмін: {0}", java.text.SimpleDateFormat("HH:mm").format(java.util.Date(it))) },
-                            { Link.syncNow(); app.toast(T("Надіслано на комп'ютер")) })
-                    }
+                    SyncDirections()
+                    val last by Link.lastSync.collectAsState()
+                    SettingRow(Icons.Rounded.SyncAlt, T("Синхронізувати зараз"), last?.let { T("Останній обмін: {0}", java.text.SimpleDateFormat("HH:mm").format(java.util.Date(it))) },
+                        { Link.syncNow(); app.toast(T("Надіслано на комп'ютер")) })
                 }
-                item { Toggle(Icons.Rounded.Tune, T("Керування з інших пристроїв"), T("Комп'ютер може ставити на паузу, перемикати пісні, змінювати гучність і забирати музику на себе"), Settings.linkControl) }
-                item { Toggle(Icons.Rounded.Devices, T("Грати лише на одному пристрої"), T("Коли музика вмикається тут, вона ставиться на паузу на іншому пристрої (як у Spotify)"), Settings.linkSingle) }
-                item { GroupEnd() }
+                Toggle(Icons.Rounded.Tune, T("Керування з інших пристроїв"), T("Комп'ютер може ставити на паузу, перемикати пісні, змінювати гучність і забирати музику на себе"), Settings.linkControl)
+                Toggle(Icons.Rounded.Devices, T("Грати лише на одному пристрої"), T("Коли музика вмикається тут, вона ставиться на паузу на іншому пристрої (як у Spotify)"), Settings.linkSingle)
+                } }
             }
         }
     }
@@ -98,39 +105,31 @@ private fun SyncDirections() {
     val raw by Settings.linkDirs.state.collectAsState()
     val dirs = remember(raw) { com.example.privacymusic.net.SyncDirs.get() }
     val labels = mapOf(
-        "likes" to (T("Вподобані пісні") to Icons.Rounded.ThumbUp), "playlists" to (T("Плейлисти") to Icons.AutoMirrored.Rounded.QueueMusic),
+        "likes" to (T("Вподобані пісні") to Icons.Rounded.Favorite), "playlists" to (T("Плейлисти") to Icons.AutoMirrored.Rounded.QueueMusic),
         "saved" to (T("Збережені альбоми й виконавці") to Icons.Rounded.LibraryMusic), "stats" to (T("Статистика й історія прослуховувань") to Icons.Rounded.BarChart),
         "eq" to (T("Пресети еквалайзера") to Icons.Rounded.Equalizer))
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
         com.example.privacymusic.net.SyncDirs.CATS.forEach { cat ->
             val (title, icon) = labels.getValue(cat)
             val dir = dirs.getValue(cat)
             Column(Modifier.padding(vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, null, Modifier.size(20.dp), tint = Dim)
-                    Text(title, Modifier.padding(start = 10.dp).weight(1f), fontWeight = FontWeight.Medium)
+                    Icon(icon, null, Modifier.size(21.dp), tint = Pal.accent)
+                    Text(title, Modifier.padding(start = 12.dp).weight(1f), fontSize = 15.sp, fontWeight = FontWeight.Medium)
                     Text(when (dir) { "to_pc" -> T("Телефон → комп'ютер"); "to_phone" -> T("Комп'ютер → телефон"); "off" -> T("Не синхронізується"); else -> T("В обидва боки") },
                         color = Dim, fontSize = 12.sp)
                 }
-                Row(Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Pal.chip).padding(3.dp)) {
-                    com.example.privacymusic.net.SyncDirs.DIRS.forEach { d ->
-                        val on = d == dir
-                        Row(Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (on) Pal.accent else Color.Transparent)
-                            .clickable { com.example.privacymusic.net.SyncDirs.set(cat, d); Link.dirsChanged() }.padding(vertical = 9.dp),
-                            horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            val tint = if (on) Pal.onAccent else Color.White
-                            when (d) {
-                                "off" -> Icon(Icons.Rounded.SyncDisabled, T("Не синхронізувати"), Modifier.size(20.dp), tint = tint)
-                                else -> {
-                                    val (a, b) = if (d == "to_phone") Icons.Rounded.Computer to Icons.Rounded.Smartphone else Icons.Rounded.Smartphone to Icons.Rounded.Computer
-                                    Icon(a, null, Modifier.size(18.dp), tint = tint)
-                                    Icon(if (d == "both") Icons.Rounded.SyncAlt else Icons.AutoMirrored.Rounded.ArrowForward,
-                                        when (d) { "to_pc" -> T("Телефон → комп'ютер"); "to_phone" -> T("Комп'ютер → телефон"); else -> T("В обидва боки") },
-                                        Modifier.padding(horizontal = 3.dp).size(16.dp), tint = tint)
-                                    Icon(b, null, Modifier.size(18.dp), tint = tint)
-                                }
-                            }
-                        }
+                val all = com.example.privacymusic.net.SyncDirs.DIRS
+                Segments(all.size, all.indexOf(dir), { com.example.privacymusic.net.SyncDirs.set(cat, all[it]); Link.dirsChanged() }, Modifier.padding(top = 9.dp).fillMaxWidth(), 42.dp, Pal.accent) { i, on ->
+                    val tint = if (on) Pal.onAccent else Color.White.copy(alpha = .8f)
+                    val d = all[i]
+                    if (d == "off") Icon(Icons.Rounded.SyncDisabled, T("Не синхронізувати"), Modifier.size(20.dp), tint = tint)
+                    else Row(verticalAlignment = Alignment.CenterVertically) {
+                        val (a, b) = if (d == "to_phone") Icons.Rounded.Computer to Icons.Rounded.Smartphone else Icons.Rounded.Smartphone to Icons.Rounded.Computer
+                        Icon(a, null, Modifier.size(18.dp), tint = tint)
+                        Icon(if (d == "both") Icons.Rounded.SyncAlt else Icons.AutoMirrored.Rounded.ArrowForward,
+                            when (d) { "to_pc" -> T("Телефон → комп'ютер"); "to_phone" -> T("Комп'ютер → телефон"); else -> T("В обидва боки") }, Modifier.padding(horizontal = 3.dp).size(15.dp), tint = tint)
+                        Icon(b, null, Modifier.size(18.dp), tint = tint)
                     }
                 }
             }
@@ -159,7 +158,7 @@ private fun PairingBlock(pairing: Link.Pairing, found: List<Link.Pairable>) {
                     text = {
                         Column {
                             Text(T("Її показано на комп'ютері під час під'єднання, наприклад 192.168.1.20"), color = Dim, fontSize = 13.sp)
-                            OutlinedTextField(text, { manual = it.trim() }, Modifier.padding(top = 8.dp), singleLine = true)
+                            Field(text, { manual = it.trim() }, "192.168.1.20", Modifier.padding(top = 14.dp))
                         }
                     },
                     confirmButton = { TextButton(onClick = { val a = text; manual = null; Link.pairWithAddress(a) }, enabled = text.isNotBlank()) { Text(T("Під'єднати")) } },
@@ -167,13 +166,21 @@ private fun PairingBlock(pairing: Link.Pairing, found: List<Link.Pairable>) {
             }
         }
         is Link.Pairing.Connecting -> SettingRow(null, T("З'єднання з «{0}»…", pairing.name), null) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Pal.accent) }
-        is Link.Pairing.Confirm -> Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).background(Pal.card).padding(16.dp)) {
+        is Link.Pairing.Confirm -> Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp)) {
             Text(T("Перевірте, що на «{0}» показано той самий код:", pairing.name))
-            Text(pairing.code.chunked(3).joinToString(" "), Modifier.padding(vertical = 10.dp), fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 6.sp)
+            // The digits come one after another.
+            Row(Modifier.padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                pairing.code.forEachIndexed { i, c ->
+                    val up = remember(pairing.code) { androidx.compose.animation.core.Animatable(0f) }
+                    LaunchedEffect(pairing.code) { delay(i * 45L); up.animateTo(1f, bounce()) }
+                    if (i == pairing.code.length / 2) Spacer(Modifier.width(6.dp))
+                    Box(Modifier.weight(1f).height(58.dp).graphicsLayer { scaleX = up.value; scaleY = up.value; alpha = up.value.coerceIn(0f, 1f) }.clip(RoundedCornerShape(15.dp)).background(Color.White.copy(alpha = .1f)), contentAlignment = Alignment.Center) { Text(c.toString(), style = title(27)) }
+                }
+            }
             Text(T("Якщо коди відрізняються, хтось у мережі намагається втрутитися — скасуйте."), color = Dim, fontSize = 13.sp)
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Button(onClick = { Link.confirmPairing(true) }, colors = ButtonDefaults.buttonColors(containerColor = Pal.accent, contentColor = Pal.onAccent)) { Text(T("Код збігається")) }
-                OutlinedButton(onClick = { Link.confirmPairing(false) }) { Text(T("Скасувати")) }
+                PillButton(Icons.Rounded.Check, T("Код збігається"), Modifier.weight(1.4f), main = true) { Link.confirmPairing(true) }
+                PillButton(Icons.Rounded.Close, T("Скасувати"), Modifier.weight(1f)) { Link.confirmPairing(false) }
             }
         }
         else -> {
@@ -194,9 +201,9 @@ fun DevicesSheet(onDismiss: () -> Unit) {
     val controlling by Link.controlling.collectAsState()
     val playing by Playback.isPlaying.collectAsState()
     val current by Playback.current.collectAsState()
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Pal.card) {
-        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-            Text(T("Пристрої поруч"), Modifier.padding(horizontal = 20.dp, vertical = 8.dp), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+    Sheet(onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(bottom = 20.dp)) {
+            Text(T("Пристрої поруч"), Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 12.dp), style = title(22))
             // Everything happens right here: switch on, find the computer, compare the code.
             var denied by remember { mutableStateOf(false) }
             val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
@@ -206,11 +213,9 @@ fun DevicesSheet(onDismiss: () -> Unit) {
                 Text(T("Перемикайте, де грає музика, керуйте комп'ютером з телефона й синхронізуйте медіатеку. Лише у вашій локальній мережі, із наскрізним шифруванням."),
                     Modifier.padding(horizontal = 20.dp, vertical = 6.dp), color = Dim, fontSize = 14.sp)
                 if (denied) Text(T("Дозвольте «Пристрої поблизу» для Privacy Music у налаштуваннях Android"), Modifier.padding(horizontal = 20.dp), color = Dim, fontSize = 13.sp)
-                Button(onClick = {
+                PillButton(Icons.Rounded.Devices, T("Увімкнути й під'єднати комп'ютер"), Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), main = true) {
                     if (Link.needsPermission() && !Link.hasPermission()) permission.launch(Link.PERMISSION)
                     else { Settings.link.set(true); Link.apply(); Link.startPairing() }
-                }, Modifier.padding(horizontal = 20.dp, vertical = 8.dp), colors = ButtonDefaults.buttonColors(containerColor = Pal.accent, contentColor = Pal.onAccent)) {
-                    Text(T("Увімкнути й під'єднати комп'ютер"))
                 }
                 return@Column
             }
@@ -220,8 +225,8 @@ fun DevicesSheet(onDismiss: () -> Unit) {
                 val r = d.remote
                 val status = when { !d.online -> T("Не в мережі"); r?.playing == true && r.song != null -> T("Грає: {0}", r.song.title); else -> T("У мережі") }
                 DeviceLine(Icons.Rounded.Computer, d.name, status, controlling == d.id && !playing, enabled = d.online) {
-                    if (d.online && current != null && (playing || r?.playing != true)) TextButton(onClick = { Link.handOff(d.id); onDismiss() }) { Text(T("Грати там")) }
-                    if (d.online && r?.playing == true) TextButton(onClick = { Link.pull(d.id); onDismiss() }) { Text(T("Слухати тут")) }
+                    if (d.online && current != null && (playing || r?.playing != true)) SmallButton(T("Грати там")) { Link.handOff(d.id); onDismiss() }
+                    if (d.online && r?.playing == true) SmallButton(T("Слухати тут"), main = true) { Link.pull(d.id); onDismiss() }
                 }
             }
             // No computer yet: start looking at once and show what was found, the code, the manual address.
@@ -229,21 +234,20 @@ fun DevicesSheet(onDismiss: () -> Unit) {
             val found by Link.pairable.collectAsState()
             LaunchedEffect(devices.isEmpty()) { if (devices.isEmpty() && pairing !is Link.Pairing.Searching && pairing !is Link.Pairing.Confirm) Link.startPairing() }
             if (devices.isEmpty() || pairing !is Link.Pairing.Idle) PairingBlock(pairing, found)
-            TextButton(onClick = { onDismiss(); app.nav.navigate("devices") }, Modifier.padding(horizontal = 12.dp)) { Text(T("Налаштування пристроїв")) }
+            PillButton(Icons.Rounded.Settings, T("Налаштування пристроїв"), Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp)) { onDismiss(); app.nav.navigate("devices") }
         }
     }
 }
 
 @Composable
 private fun DeviceLine(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, status: String, active: Boolean, enabled: Boolean = true, actions: @Composable RowScope.() -> Unit) {
-    val tint = if (active) Pal.accent else Color.White
-    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = if (enabled) tint else Dim)
+    val back by androidx.compose.animation.animateColorAsState(if (active) Pal.accent.copy(alpha = .17f) else Pal.chip, label = "device")
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 5.dp).clip(RoundedCornerShape(24.dp)).background(back).padding(13.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.size(46.dp).clip(CircleShape).background(if (active) Pal.accent else Color.White.copy(alpha = .1f)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = if (active) Pal.onAccent else if (enabled) Color.White else Dim) }
         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text(name, color = if (enabled) tint else Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(status, color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(name, color = if (enabled) Color.White else Dim, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(status, color = if (active) Pal.accent else Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (active) Icon(Icons.Rounded.GraphicEq, null, Modifier.size(20.dp), tint = Pal.accent)
         actions()
     }
 }
@@ -255,7 +259,7 @@ fun DevicesButton(tint: Color = Color.White) {
     val devices by Link.devices.collectAsState()
     var open by remember { mutableStateOf(false) }
     val online = enabled && devices.any { it.online }
-    IconButton(onClick = { open = true }) { Icon(Icons.Rounded.Devices, T("Пристрої поруч"), tint = if (online) Pal.accent else tint) }
+    RoundButton({ open = true }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Devices, T("Пристрої поруч"), tint = if (online) Pal.accent else tint) }
     if (open) DevicesSheet { open = false }
 }
 
@@ -278,20 +282,22 @@ fun RemoteMiniPlayer(device: Link.Device) {
     LaunchedEffect(r.playing) { while (r.playing) { delay(500); tick++ } }
     LaunchedEffect(device.id) { if (Link.controlling.value != device.id) Link.controlling.value = device.id }
     val pos = remember(tick, r) { r.position() }
-    Column(Modifier.fillMaxWidth().background(if (Pal.minimal) Pal.card else Pal.chip).clickable { sheet = true }) {
-        if (!Pal.minimal) LinearProgressIndicator({ if (r.dur > 0) pos.toFloat() / r.dur else 0f }, Modifier.fillMaxWidth().height(2.dp), color = Pal.accent, trackColor = Pal.line, drawStopIndicator = {})
-        Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Thumb(song.thumbnail, Modifier.size(44.dp), 160)
-            Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 14.sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.Computer, null, Modifier.size(13.dp), tint = Pal.accent)
-                    Text(" " + T("Відтворюється на «{0}»", device.name), maxLines = 1, overflow = TextOverflow.Ellipsis, color = Pal.accent, fontSize = 12.sp)
-                }
+    // The same row as the phone's own song in the dock, only it says where the music is.
+    Row(Modifier.fillMaxWidth().height(com.example.privacymusic.ui.MINI.dp).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { sheet = true }.padding(start = 9.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Thumb(song.thumbnail, Modifier.size(45.dp), 160, RoundedCornerShape(13.dp))
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Computer, null, Modifier.size(14.dp), tint = Pal.accent)
+                Text(T("Відтворюється на «{0}»", device.name), Modifier.padding(start = 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, color = Pal.accent, fontSize = 12.5.sp)
             }
-            IconButton(onClick = { Link.remote(device.id, "toggle") }) { Icon(if (r.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, T("Відтворити/пауза"), Modifier.size(30.dp)) }
-            IconButton(onClick = { Link.remote(device.id, "next") }) { Icon(Icons.Rounded.SkipNext, T("Наступна"), Modifier.size(28.dp)) }
         }
+        val accent = Pal.accent; val part = if (r.dur > 0) (pos.toFloat() / r.dur).coerceIn(0f, 1f) else 0f
+        RoundButton({ Link.remote(device.id, "toggle") }, Modifier.size(48.dp).drawBehind {
+            val k = 19.dp.toPx(); val st = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round); val box = Size(k * 2, k * 2); val at = center - Offset(k, k)
+            drawArc(Color.White.copy(alpha = .16f), 0f, 360f, false, at, box, style = st); drawArc(accent, -90f, 360f * part, false, at, box, style = st)
+        }) { PlayPause(r.playing, 24.dp) }
+        RoundButton({ Link.remote(device.id, "next") }, Modifier.size(46.dp)) { Icon(Icons.Rounded.SkipNext, T("Наступна"), Modifier.size(28.dp)) }
     }
     if (sheet) RemoteSheet(device) { sheet = false }
 }
@@ -305,41 +311,33 @@ private fun RemoteSheet(device: Link.Device, onDismiss: () -> Unit) {
     val r = d.remote
     var tick by remember { mutableIntStateOf(0) }
     LaunchedEffect(r?.playing) { while (r?.playing == true) { delay(500); tick++ } }
-    var seeking by remember { mutableStateOf<Float?>(null) }
     var vol by remember(d.id) { mutableStateOf<Float?>(null) }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Pal.card) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Computer, null, Modifier.size(16.dp), tint = Pal.accent)
-                Text(" " + T("Відтворюється на «{0}»", d.name), color = Pal.accent, fontSize = 13.sp)
+    Sheet(onDismiss) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.clip(CircleShape).background(Pal.accent.copy(alpha = .16f)).padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Computer, null, Modifier.size(17.dp), tint = Pal.accent)
+                Text(T("Відтворюється на «{0}»", d.name), Modifier.padding(start = 8.dp), color = Pal.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val song = r?.song
             if (song != null) {
-                Thumb(song.thumbnail, Modifier.padding(top = 16.dp).size(220.dp), 544, RoundedCornerShape(12.dp))
-                Text(song.title, Modifier.padding(top = 16.dp), fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(song.artistText, color = Dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val still by androidx.compose.animation.core.animateFloatAsState(if (r.playing) 1f else .86f, bounce(), label = "cover")
+                Thumb(song.thumbnail, Modifier.padding(top = 18.dp).size(230.dp).graphicsLayer { scaleX = still; scaleY = still }, 544, RoundedCornerShape(24.dp))
+                Text(song.title, Modifier.padding(top = 18.dp), style = title(23), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(song.artistText, Modifier.padding(top = 3.dp), color = Color.White.copy(alpha = .7f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (r != null) {
-                val pos = remember(tick, r) { r.position() }
-                Slider(seeking ?: (if (r.dur > 0) pos.toFloat() / r.dur else 0f), { seeking = it },
-                    onValueChangeFinished = { seeking?.let { Link.remote(d.id, "seek", (it * r.dur).toLong()) }; seeking = null },
-                    modifier = Modifier.padding(top = 12.dp), colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Pal.accent))
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                    IconButton(onClick = { Link.remote(d.id, "prev") }, Modifier.size(56.dp)) { Icon(Icons.Rounded.SkipPrevious, T("Попередня"), Modifier.size(38.dp)) }
-                    FilledIconButton(onClick = { Link.remote(d.id, "toggle") }, Modifier.size(68.dp), colors = IconButtonDefaults.filledIconButtonColors(containerColor = Pal.accent, contentColor = Pal.onAccent)) {
-                        Icon(if (r.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, T("Відтворити/пауза"), Modifier.size(40.dp))
-                    }
-                    IconButton(onClick = { Link.remote(d.id, "next") }, Modifier.size(56.dp)) { Icon(Icons.Rounded.SkipNext, T("Наступна"), Modifier.size(38.dp)) }
+                SeekLine({ tick; r.position() }, r.dur, r.playing, Modifier.padding(top = 14.dp)) { Link.remote(d.id, "seek", it) }
+                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                    RoundButton({ Link.remote(d.id, "prev") }, Modifier.size(60.dp)) { Icon(Icons.Rounded.SkipPrevious, T("Попередня"), Modifier.size(42.dp)) }
+                    RoundButton({ Link.remote(d.id, "toggle") }, Modifier.size(74.dp), color = Color.White) { PlayPause(r.playing, 44.dp, Color(0xff14141a)) }
+                    RoundButton({ Link.remote(d.id, "next") }, Modifier.size(60.dp)) { Icon(Icons.Rounded.SkipNext, T("Наступна"), Modifier.size(42.dp)) }
                 }
-                Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.VolumeDown, null, tint = Dim)
-                    Slider(vol ?: r.vol, { vol = it }, Modifier.weight(1f), onValueChangeFinished = { vol?.let { Link.remote(d.id, "vol", it.toDouble()) } },
-                        colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White))
-                    Icon(Icons.Rounded.VolumeUp, null, tint = Dim)
+                Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.AutoMirrored.Rounded.VolumeDown, null, tint = Dim)
+                    SoftSlider(vol ?: r.vol, { vol = it }, Modifier.weight(1f).padding(horizontal = 12.dp), color = Color.White) { vol?.let { Link.remote(d.id, "vol", it.toDouble()) } }
+                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = Dim)
                 }
-                Button(onClick = { Link.pull(d.id); onDismiss() }, Modifier.padding(top = 10.dp), colors = ButtonDefaults.buttonColors(containerColor = Pal.accent, contentColor = Pal.onAccent)) {
-                    Icon(Icons.Rounded.Smartphone, null); Text("  " + T("Слухати на телефоні"))
-                }
+                PillButton(Icons.Rounded.Smartphone, T("Слухати на телефоні"), Modifier.fillMaxWidth().padding(top = 12.dp), main = true) { Link.pull(d.id); onDismiss() }
             }
         }
     }

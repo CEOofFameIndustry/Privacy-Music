@@ -2,32 +2,33 @@ package com.example.privacymusic.ui.components
 
 import com.example.privacymusic.i18n.T
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import com.example.privacymusic.data.Settings
 import com.example.privacymusic.ui.theme.Dim
 import com.example.privacymusic.ui.theme.Pal
+import com.example.privacymusic.ui.theme.RoundButton
+import com.example.privacymusic.ui.theme.title
 
 /**
  * User-arranged page layouts: the order of a page's blocks and which are hidden, stored as a plain local setting
@@ -70,59 +71,36 @@ fun LayoutEditor(title: String, pref: Settings.Pref<String>, entries: List<Pair<
     val tabs = remember { Layouts.arrange(Settings.layoutTabs.value, defaultTabs()).toMutableStateList() }
     fun save() { pref.set(Layouts.encode(blocks)); Settings.layoutTabs.set(Layouts.encode(tabs)) }
     BackHandler { save(); onDone() }
+    val list = rememberLazyListState()
+    fun SnapshotStateList<Pair<String, Boolean>>.put(from: Int, to: Int) = add(to, removeAt(from))
+    val order = rememberReorder(list, { blocks.map { "b:" + it.first } }, { a, b -> blocks.put(a, b) })
+    val tabOrder = rememberReorder(list, { tabs.map { "t:" + it.first } }, { a, b -> tabs.put(a, b) })
     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            TextButton(onClick = {
+        Row(Modifier.fillMaxWidth().height(68.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, Modifier.weight(1f), style = title(26), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            SmallButton(T("Скинути")) {
                 blocks.clear(); blocks.addAll(Layouts.arrange("", entries.map { it.first }))
                 tabs.clear(); tabs.addAll(Layouts.arrange("", defaultTabs()))
-            }) { Text(T("Скинути"), color = Dim) }
-            Button(onClick = { save(); onDone() }, colors = ButtonDefaults.buttonColors(containerColor = Pal.accent, contentColor = Pal.onAccent)) { Text(T("Готово")) }
-        }
-        Text(T("Перетягніть ≡, щоб змінити порядок. Око — показати або сховати блок. Зберігається лише на цьому пристрої."),
-            Modifier.padding(horizontal = 16.dp, vertical = 8.dp), color = Dim, fontSize = 13.sp)
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
-            item { DragList(blocks, { labels[it] ?: it }, canHide = true) }
-            item {
-                Text(T("Вкладки внизу"), Modifier.padding(start = 16.dp, top = 22.dp, bottom = 6.dp), fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                DragList(tabs, { tabLabels[it] ?: it }, canHide = false)
             }
+            SmallButton(T("Готово"), main = true) { save(); onDone() }
+        }
+        PageList(list, sides = 12.dp) {
+            item(key = "how") { Text(T("Перетягніть ≡, щоб змінити порядок. Око — показати або сховати блок. Зберігається лише на цьому пристрої."), Modifier.padding(start = 6.dp, end = 6.dp, bottom = 12.dp), color = Dim, fontSize = 13.sp) }
+            items(blocks, key = { "b:" + it.first }) { (id, on) ->
+                BlockRow(order, "b:$id", labels[id] ?: id, on) { val i = blocks.indexOfFirst { it.first == id }; blocks[i] = id to !on }
+            }
+            item(key = "tabs") { Text(T("Вкладки внизу"), Modifier.padding(start = 6.dp, top = 26.dp, bottom = 10.dp), style = title(19)) }
+            items(tabs, key = { "t:" + it.first }) { (id, _) -> BlockRow(tabOrder, "t:$id", tabLabels[id] ?: id, true, null) }
         }
     }
 }
 
 @Composable
-private fun DragList(list: SnapshotStateList<Pair<String, Boolean>>, label: (String) -> String, canHide: Boolean) {
-    var dragging by remember { mutableStateOf<String?>(null) }
-    var offset by remember { mutableFloatStateOf(0f) }
-    val rowPx = with(LocalDensity.current) { 60.dp.toPx() }
-    Column(Modifier.padding(horizontal = 12.dp)) {
-        list.forEach { (id, on) ->
-            val isDragged = dragging == id
-            key(id) {
-                Row(Modifier.fillMaxWidth().height(56.dp).padding(vertical = 2.dp).zIndex(if (isDragged) 1f else 0f)
-                    .graphicsLayer { translationY = if (isDragged) offset else 0f; shadowElevation = if (isDragged) 12f else 0f }
-                    .background(if (isDragged) Pal.chip else Pal.card, RoundedCornerShape(12.dp)),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.DragHandle, T("Перетягнути"), Modifier.padding(horizontal = 12.dp).pointerInput(id) {
-                        detectDragGestures(
-                            onDragStart = { dragging = id; offset = 0f },
-                            onDragEnd = { dragging = null; offset = 0f },
-                            onDragCancel = { dragging = null; offset = 0f },
-                        ) { change, drag ->
-                            change.consume()
-                            offset += drag.y
-                            val i = list.indexOfFirst { it.first == id }
-                            if (offset > rowPx / 2 && i < list.lastIndex) { list.add(i + 1, list.removeAt(i)); offset -= rowPx }
-                            else if (offset < -rowPx / 2 && i > 0) { list.add(i - 1, list.removeAt(i)); offset += rowPx }
-                        }
-                    }, tint = Dim)
-                    Text(label(id), Modifier.weight(1f), fontSize = 16.sp, color = if (on) Color.White else Dim)
-                    if (canHide) IconButton(onClick = { val i = list.indexOfFirst { it.first == id }; list[i] = id to !on }) {
-                        Icon(if (on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, if (on) T("Сховати") else T("Показати"), tint = if (on) Pal.accent else Dim)
-                    }
-                }
-            }
-        }
+private fun LazyItemScope.BlockRow(order: Reorder, key: String, label: String, on: Boolean, onHide: (() -> Unit)?) {
+    val lit by animateFloatAsState(if (on) 1f else .45f, label = "lit")
+    Row(movable(order, key).fillMaxWidth().padding(vertical = 3.dp).height(56.dp).clip(RoundedCornerShape(18.dp)).background(Pal.chip).padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        DragMark(order, key, Modifier.fillMaxHeight())
+        Text(label, Modifier.weight(1f).padding(start = 6.dp).graphicsLayer { alpha = lit }, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (onHide != null) RoundButton(onHide, Modifier.size(46.dp)) { Icon(if (on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, if (on) T("Сховати") else T("Показати"), Modifier.size(22.dp), tint = if (on) Pal.accent else Dim) }
     }
 }

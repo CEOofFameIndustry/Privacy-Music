@@ -1,5 +1,10 @@
 package com.example.privacymusic.ui.screens
 
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.background
+import com.example.privacymusic.ui.theme.title
+import com.example.privacymusic.ui.theme.press
 import com.example.privacymusic.i18n.T
 import com.example.privacymusic.ui.theme.Pal
 import com.example.privacymusic.ui.theme.Dim
@@ -38,9 +43,9 @@ fun SharePlaylistSheet(p: SharedPlaylist, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val link = remember(p) { PlaylistShare.link(p.name, p.songs) }
     val online = p.songs.count { !it.isLocal }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = Pal.card) {
-        Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-            Text(T("Поділитися плейлистом"), fontWeight = FontWeight.Bold, fontSize = 18.sp)
+    Sheet(onDismiss) {
+        Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
+            Text(T("Поділитися плейлистом"), Modifier.padding(top = 4.dp, bottom = 4.dp), style = title(22))
             Text("${p.name} · " + T("{0} пісень", online), color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (p.songs.size > online) Text(T("Файли з цього телефона не передаються — лише пісні з YouTube Music."), Modifier.padding(top = 4.dp), color = Dim, fontSize = 12.sp)
             Spacer(Modifier.height(10.dp))
@@ -67,13 +72,11 @@ fun SharePlaylistSheet(p: SharedPlaylist, onDismiss: () -> Unit) {
 
 @Composable
 private fun ShareOption(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String?, enabled: Boolean = true, onClick: () -> Unit) {
-    Surface(onClick = onClick, enabled = enabled, color = Pal.chip, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, null, tint = if (enabled) Pal.accent else Dim)
-            Column(Modifier.padding(start = 14.dp)) {
-                Text(title, fontWeight = FontWeight.SemiBold, color = if (enabled) androidx.compose.ui.graphics.Color.White else Dim)
-                if (sub != null) Text(sub, color = Dim, fontSize = 12.sp)
-            }
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).press(.97f, enabled, onClick = onClick).clip(RoundedCornerShape(22.dp)).background(Pal.chip).padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, tint = if (enabled) Pal.accent else Dim)
+        Column(Modifier.padding(start = 15.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold, color = if (enabled) androidx.compose.ui.graphics.Color.White else Dim)
+            if (sub != null) Text(sub, Modifier.padding(top = 2.dp), color = Dim, fontSize = 12.5.sp)
         }
     }
 }
@@ -93,7 +96,7 @@ fun IncomingPlaylistDialog(p: SharedPlaylist, onDismiss: () -> Unit) {
         }
     }
     val name = p.name.ifBlank { T("Плейлист від друга") }
-    AlertDialog(onDismissRequest = onDismiss, containerColor = Pal.card,
+    AlertDialog(onDismissRequest = onDismiss, containerColor = Pal.sheet,
         icon = { Icon(Icons.Rounded.QueueMusic, null, tint = Pal.accent) },
         title = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {

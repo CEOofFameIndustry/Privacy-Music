@@ -9,6 +9,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -17,6 +18,7 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -27,25 +29,28 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-val Dim = Color(0xffaaaaaa)
+val Dim = Color(0xffaeaeb8)
 /** Destructive actions stay red whatever accent the user picks. */
 val Danger = Color(0xffff5a5a)
 
 /**
- * The user-customisable palette. Every colour is derived from two user choices (background + accent), read from
- * snapshot-backed settings, so changing them in the Appearance screen updates the whole app instantly.
+ * The palette. Every colour is derived from the background and the accent, read from snapshot-backed state, so a change
+ * in Appearance (or a new song, when the accent follows the cover) is seen everywhere at once. Surfaces are veils of
+ * white over the light behind the interface; only what must hide things under it ([sheet]) is solid.
  */
 object Pal {
     val bg: Color get() = Color(Settings.themeBg.value)
-    val accent: Color get() = Color(Settings.themeAccent.value)
-    val onAccent: Color get() = if (accent.luminance() > 0.45f) Color.Black else Color.White
+    /** The colour of the cover that plays (black-and-white covers: white), or the one chosen in Appearance. */
+    val accent: Color get() = (if (Settings.themeAuto.value) Aura.current?.let { it.accent ?: Color.White } else null) ?: Color(Settings.themeAccent.value)
+    val onAccent: Color get() = if (accent.luminance() > 0.4f) Color(0xff0e0e14) else Color.White
     private fun mix(f: Float) = lerp(bg, Color.White, f)
-    val bar: Color get() = mix(.06f)
-    val card: Color get() = mix(.10f)
-    val chip: Color get() = mix(.15f)
-    val line: Color get() = mix(.20f)
+    val card: Color get() = Color.White.copy(alpha = .065f)
+    val chip: Color get() = Color.White.copy(alpha = .11f)
+    val line: Color get() = Color.White.copy(alpha = .09f)
+    /** Solid: menus, dialogs, bottom sheets, a row being dragged. */
+    val sheet: Color get() = mix(.10f)
     val corner get() = Settings.themeCorner.value.dp
-    /** Clean, minimal interface (large titles, floating bars, airy player) instead of the YouTube Music look. */
+    /** The airy interface (bigger covers and titles, the player shows only what matters) instead of the dense one. */
     val minimal: Boolean get() = Settings.uiStyle.value == "minimal"
 
     /** Decoded, pre-blurred background picture (null = plain colour). */
@@ -134,25 +139,46 @@ fun AppBackground() {
     Box(Modifier.fillMaxSize().background(Pal.bg))
     val video = Pal.video
     if (video != null && !Pal.videoFailed) { androidx.compose.runtime.key(video) { VideoBackground(video) }; return }
-    Pal.image?.let { img ->
-        Image(img, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
-        Box(Modifier.fillMaxSize().background(Pal.bg.copy(alpha = Settings.themeDim.value / 100f)))
+    val own = Pal.image
+    if (own == null) { if (Settings.themeAura.value) Light(Aura.current, .62f, listOf(.38f, .70f, .92f)); return }
+    Image(own, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
+    Box(Modifier.fillMaxSize().background(Pal.bg.copy(alpha = Settings.themeDim.value / 100f)))
+}
+
+/**
+ * The light of a cover over the whole space: [strength] of the light, then a veil of the background colour that thickens
+ * from top to bottom ([veil]), so text always reads. Another cover's light rises through the previous one's.
+ * [drift] (0–1, read only while drawing) lets it move slowly.
+ */
+@Composable
+fun Light(light: CoverLight?, strength: Float, veil: List<Float>, modifier: Modifier = Modifier, drift: (() -> Float)? = null) {
+    val bg = Pal.bg
+    Box(modifier.fillMaxSize()) {
+        androidx.compose.animation.Crossfade(light, animationSpec = androidx.compose.animation.core.tween(1300), label = "light") { l ->
+            if (l != null) Image(l.picture, null, Modifier.fillMaxSize().graphicsLayer {
+                alpha = strength
+                val t = drift?.invoke() ?: 0f
+                val s = kotlin.math.sin(t * 2f * Math.PI.toFloat()); val c = kotlin.math.cos(t * 2f * Math.PI.toFloat())
+                val k = if (drift == null) 1.12f else 1.34f + .07f * s
+                scaleX = k; scaleY = k; rotationZ = if (drift == null) 0f else 7f * c; translationX = size.width * .05f * s; translationY = size.height * .03f * c
+            }, contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Medium)
+        }
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(veil.map { bg.copy(alpha = it) })))
     }
 }
 
 @Composable
 fun PrivacyMusicTheme(content: @Composable () -> Unit) {
-    val bg = Pal.bg; val accent = Pal.accent
+    val bg = Pal.bg; val accent = Pal.accent; val onAccent = Pal.onAccent
     val scheme = remember(bg, accent) {
         fun mix(f: Float) = lerp(bg, Color.White, f)
         darkColorScheme(
-            primary = accent, onPrimary = if (accent.luminance() > 0.45f) Color.Black else Color.White,
-            secondary = accent, onSecondary = if (accent.luminance() > 0.45f) Color.Black else Color.White,
+            primary = accent, onPrimary = onAccent, secondary = accent, onSecondary = onAccent,
             background = bg, onBackground = Color.White,
             surface = mix(.06f), onSurface = Color.White,
             surfaceVariant = mix(.15f), onSurfaceVariant = Dim,
-            surfaceContainerLowest = bg, surfaceContainerLow = mix(.06f), surfaceContainer = mix(.10f),
-            surfaceContainerHigh = mix(.15f), surfaceContainerHighest = mix(.18f),
+            surfaceContainerLowest = bg, surfaceContainerLow = mix(.08f), surfaceContainer = mix(.10f),
+            surfaceContainerHigh = mix(.11f), surfaceContainerHighest = mix(.17f),
             secondaryContainer = mix(.18f), onSecondaryContainer = Color.White,
             outline = mix(.24f), outlineVariant = mix(.17f), error = Danger,
         )
@@ -160,7 +186,8 @@ fun PrivacyMusicTheme(content: @Composable () -> Unit) {
     val base = LocalDensity.current
     val density = remember(base, Settings.themeFont.value) { Density(base.density, base.fontScale * Settings.themeFont.value / 100f) }
     CompositionLocalProvider(LocalDensity provides density) {
-        MaterialTheme(colorScheme = scheme, typography = Typography, content = content)
+        MaterialTheme(colorScheme = scheme, typography = Typography, shapes = Shapes(extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(14.dp), medium = RoundedCornerShape(18.dp),
+            large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(30.dp)), content = content)
     }
 }
 

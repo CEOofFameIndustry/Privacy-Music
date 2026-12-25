@@ -7,4 +7,6 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <!-- The app's own background: the window opens in it, so nothing flashes at the start. -->
+    <color name="night">#FF0B0B10</color>
 </resources>

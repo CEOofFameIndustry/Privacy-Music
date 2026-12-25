@@ -1,5 +1,11 @@
 package com.example.privacymusic.ui.screens
 
+import com.example.privacymusic.ui.components.PageList
+import kotlinx.coroutines.withContext
+import androidx.compose.animation.animateContentSize
+import com.example.privacymusic.ui.components.SmallButton
+import com.example.privacymusic.ui.theme.glide
+import com.example.privacymusic.ui.theme.press
 import com.example.privacymusic.i18n.T
 import com.example.privacymusic.i18n.I18n
 
@@ -38,62 +44,60 @@ import com.example.privacymusic.playback.Downloads
 import com.example.privacymusic.playback.Playback
 import com.example.privacymusic.ui.LocalApp
 import com.example.privacymusic.ui.theme.Dim
+import com.example.privacymusic.ui.theme.bounce
+import com.example.privacymusic.ui.theme.title
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
+/** A group of settings: its name, and the card its rows lie on. Rows that come and go push the others apart softly. */
 @Composable
-internal fun SectionTitle(text: String) {
-    if (Pal.minimal) {
-        // Minimal: small grey caption above a rounded, inset group.
-        Text(text.uppercase(), Modifier.padding(start = 32.dp, top = 22.dp, bottom = 6.dp), color = Dim, fontSize = 12.sp, letterSpacing = 0.4.sp)
-        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(6.dp).background(Pal.card, RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)))
-    } else Text(text, Modifier.padding(start = 16.dp, top = 24.dp, bottom = 6.dp), color = Pal.accent, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-}
-
-/** Closes a minimal-style group (rounded bottom edge). Draws nothing in the other style. */
-@Composable
-internal fun GroupEnd() {
-    if (Pal.minimal) Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(6.dp).background(Pal.card, RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)))
+internal fun Group(title: String?, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    if (title != null) Text(title, Modifier.padding(start = 16.dp, top = 26.dp, bottom = 10.dp), color = Dim, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Pal.card).animateContentSize(glide()).padding(vertical = 6.dp), content = content)
 }
 
 @Composable
 internal fun SettingRow(icon: ImageVector?, title: String, subtitle: String? = null, onClick: (() -> Unit)? = null, trailing: @Composable (() -> Unit)? = null) {
-    if (Pal.minimal) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).background(Pal.card)) {
-            Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 14.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                if (icon != null) {
-                    Box(Modifier.size(30.dp).background(Pal.accent, RoundedCornerShape(7.dp)), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(18.dp), tint = Pal.onAccent) }
-                    Spacer(Modifier.width(14.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text(title, fontSize = 16.sp)
-                    if (subtitle != null) Text(subtitle, color = Dim, fontSize = 13.sp)
-                }
-                if (trailing != null) trailing() else if (onClick != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Dim)
-            }
-            HorizontalDivider(Modifier.padding(start = if (icon != null) 58.dp else 14.dp), thickness = 0.5.dp, color = Pal.line)
-        }
-        return
-    }
-    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 16.dp, vertical = 12.dp),
+    Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(horizontal = 18.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        if (icon != null) { Icon(icon, null, tint = Dim); Spacer(Modifier.width(18.dp)) }
+        if (icon != null) { Icon(icon, null, Modifier.size(23.dp), tint = Pal.accent); Spacer(Modifier.width(17.dp)) }
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 15.sp)
-            if (subtitle != null) Text(subtitle, color = Dim, fontSize = 13.sp)
+            Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.Medium)
+            if (subtitle != null) Text(subtitle, Modifier.padding(top = 2.dp), color = Dim, fontSize = 13.sp)
         }
-        trailing?.invoke()
+        if (trailing != null) { Spacer(Modifier.width(12.dp)); trailing() } else if (onClick != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.padding(start = 6.dp).size(22.dp), tint = Dim)
     }
+}
+
+/** A quiet button whose words may take two lines. */
+@Composable
+private fun WideButton(text: String, onClick: () -> Unit) = Box(Modifier.fillMaxWidth().press(.97f, onClick = onClick).clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = .1f)).padding(horizontal = 18.dp, vertical = 13.dp), contentAlignment = Alignment.Center) {
+    Text(text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+}
+
+/** The app's switch: the knob stretches under the finger and swings into its place. */
+@Composable
+fun Knob(on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val held by source.collectIsPressedAsState()
+    val at by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, bounce(), label = "knob")
+    val wide by androidx.compose.animation.core.animateDpAsState(if (held) 26.dp else 22.dp, label = "wide")
+    val back by androidx.compose.animation.animateColorAsState(if (on) Pal.accent else Color.White.copy(alpha = .2f), label = "back")
+    val dot by androidx.compose.animation.animateColorAsState(if (on) Pal.onAccent else Color.White, label = "dot")
+    Box(Modifier.size(48.dp, 29.dp).clip(RoundedCornerShape(15.dp)).background(back).toggleable(on, source, null, enabled, androidx.compose.ui.semantics.Role.Switch, onChange).drawBehind {
+        val w = wide.toPx(); val h = 22.dp.toPx(); val pad = 3.5.dp.toPx()
+        drawRoundRect(dot, androidx.compose.ui.geometry.Offset(pad + (size.width - pad * 2 - w) * at, (size.height - h) / 2), androidx.compose.ui.geometry.Size(w, h), androidx.compose.ui.geometry.CornerRadius(h / 2))
+    })
 }
 
 @Composable
 internal fun Toggle(icon: ImageVector?, title: String, subtitle: String?, pref: Settings.Pref<Boolean>, onChange: (Boolean) -> Unit = {}) {
     val value by pref.state.collectAsState()
-    SettingRow(icon, title, subtitle, { pref.set(!value); onChange(!value) }) {
-        Switch(value, { pref.set(it); onChange(it) }, colors = if (Pal.minimal) SwitchDefaults.colors(checkedTrackColor = Color(0xff34c759), checkedThumbColor = Color.White,
-            checkedBorderColor = Color.Transparent, uncheckedTrackColor = Pal.line, uncheckedThumbColor = Color.White, uncheckedBorderColor = Color.Transparent) else SwitchDefaults.colors())
-    }
+    SettingRow(icon, title, subtitle, { pref.set(!value); onChange(!value) }) { Knob(value) { pref.set(it); onChange(it) } }
 }
 
 @Composable
@@ -101,8 +105,9 @@ private fun <T> ChoiceDialog(title: String, options: List<Pair<T, String>>, sele
     AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
         LazyColumn(Modifier.heightIn(max = 420.dp)) {
             items(options) { (v, label) ->
-                Row(Modifier.fillMaxWidth().clickable { onPick(v); onDismiss() }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RadioButton(v == selected, { onPick(v); onDismiss() }); Text(label)
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable { onPick(v); onDismiss() }.background(if (v == selected) Pal.accent.copy(alpha = .16f) else Color.Transparent).padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, Modifier.weight(1f), color = if (v == selected) Pal.accent else Color.White, fontWeight = if (v == selected) FontWeight.SemiBold else FontWeight.Normal)
+                    if (v == selected) Icon(Icons.Rounded.Check, null, tint = Pal.accent)
                 }
             }
         }
@@ -124,109 +129,103 @@ fun SettingsScreen() {
     var dialog by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxSize()) {
         TopBar(T("Налаштування"), onBack = { app.nav.popBackStack() })
-        LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
+        PageList {
             item {
-                Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(containerColor = Pal.card)) {
-                    Column(Modifier.padding(16.dp)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(24.dp)).background(Pal.chip)) {
+                    Column(Modifier.padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (signedIn) Icons.Rounded.AccountCircle else Icons.Rounded.Shield, null, Modifier.size(36.dp), tint = if (signedIn) Color.White else Pal.accent)
                             Column(Modifier.padding(start = 12.dp)) {
-                                Text(if (signedIn) T("Акаунт YouTube Music підключено") else T("Гостьовий режим"), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                                Text(if (signedIn) T("Акаунт YouTube Music підключено") else T("Гостьовий режим"), style = title(18))
                                 Text(if (signedIn) T("Пошук, потоки й рекомендації за замовчуванням ідуть без акаунта") else T("Без акаунта, без cookie, без ідентифікаторів пристрою"),
                                     color = Dim, fontSize = 13.sp)
                             }
                         }
                         Spacer(Modifier.height(12.dp))
                         if (!signedIn) {
-                            OutlinedButton(onClick = { dialog = "login" }) { Text(T("Увійти — лише якщо є YouTube Music Premium")) }
+                            WideButton(T("Увійти — лише якщо є YouTube Music Premium")) { dialog = "login" }
                             Text(T("Необов'язково. Після входу YouTube бачитиме більше про вас. Якість звуку від входу не змінюється."),
                                 Modifier.padding(top = 8.dp), color = Dim, fontSize = 12.sp)
-                        } else OutlinedButton(onClick = { dialog = "logout" }) { Text(T("Вийти з акаунта")) }
+                        } else WideButton(T("Вийти з акаунта")) { dialog = "logout" }
                     }
                 }
             }
             if (signedIn) {
-                item { SectionTitle(T("Що можна брати з акаунта")) }
-                item { Toggle(Icons.Rounded.LibraryMusic, T("Медіатека акаунта"), T("Показувати ваші плейлисти, лайки й альбоми з YouTube Music у Медіатеці"), Settings.accountLibrary) }
-                item { Toggle(Icons.Rounded.Home, T("Персональна головна"), T("Головна й огляд з вашими рекомендаціями (Google бачитиме, що ви відкриваєте застосунок)"), Settings.accountHome) }
-                item { Toggle(Icons.Rounded.Sync, T("Надсилати дії в акаунт"), T("Лайки, підписки й збережені альбоми також записуються у ваш акаунт"), Settings.accountSync) }
-                item { GroupEnd() }
+                item { Group(T("Що можна брати з акаунта")) {
+                Toggle(Icons.Rounded.LibraryMusic, T("Медіатека акаунта"), T("Показувати ваші плейлисти, лайки й альбоми з YouTube Music у Медіатеці"), Settings.accountLibrary)
+                Toggle(Icons.Rounded.Home, T("Персональна головна"), T("Головна й огляд з вашими рекомендаціями (Google бачитиме, що ви відкриваєте застосунок)"), Settings.accountHome)
+                Toggle(Icons.Rounded.Sync, T("Надсилати дії в акаунт"), T("Лайки, підписки й збережені альбоми також записуються у ваш акаунт"), Settings.accountSync)
+                } }
             }
-            item { SectionTitle(T("Мова")) }
-            item {
-                val ui = Settings.uiLanguage.value
-                val name = I18n.languages.firstOrNull { it.first == ui }?.second ?: T("Як у системі")
-                SettingRow(Icons.Rounded.Translate, T("Мова інтерфейсу"), name, { dialog = "ui" })
-            }
-            item { GroupEnd() }
-            item { SectionTitle(T("Оформлення")) }
-            item { SettingRow(Icons.Rounded.Palette, T("Кольори, фон і обкладинки"), T("Стиль інтерфейсу, кольори, фон, розмір тексту"), { app.nav.navigate("appearance") }) }
-            item { GroupEnd() }
-            item { SectionTitle(T("Відтворення")) }
-            item { SettingRow(Icons.Rounded.HighQuality, T("Якість звуку"), Settings.audioQuality.label, { dialog = "quality" }) }
-            item { Toggle(Icons.Rounded.AllInclusive, T("Автовідтворення"), T("Коли черга закінчується, продовжувати схожими піснями (як у YouTube Music)"), Settings.autoplay) }
-            item { Toggle(Icons.Rounded.PlayCircle, T("Грати після закриття застосунку"), T("Вимкнено: коли ви змахуєте застосунок зі списку недавніх, музика зупиняється"), Settings.playAfterClose) }
-            item { Toggle(Icons.Rounded.GraphicEq, T("Пропускати тишу"), null, Settings.skipSilence) { Playback.setSkipSilence(it) } }
-            item {
-                val secs = Settings.crossfade.value
-                SettingRow(Icons.Rounded.Tune, T("Плавний перехід між піснями"), if (secs <= 0) T("Вимкнено") else T("{0} с", secs), { dialog = "crossfade" })
-            }
-            if (Settings.crossfade.value > 0) item {
+            item { Group(T("Мова")) {
+            val ui = Settings.uiLanguage.value
+            val name = I18n.languages.firstOrNull { it.first == ui }?.second ?: T("Як у системі")
+            SettingRow(Icons.Rounded.Translate, T("Мова інтерфейсу"), name, { dialog = "ui" })
+            } }
+            item { Group(T("Оформлення")) {
+            SettingRow(Icons.Rounded.Palette, T("Кольори, фон і обкладинки"), T("Стиль інтерфейсу, кольори, фон, розмір тексту"), { app.nav.navigate("appearance") })
+            } }
+            item { Group(T("Відтворення")) {
+            SettingRow(Icons.Rounded.HighQuality, T("Якість звуку"), Settings.audioQuality.label, { dialog = "quality" })
+            Toggle(Icons.Rounded.AllInclusive, T("Автовідтворення"), T("Коли черга закінчується, продовжувати схожими піснями (як у YouTube Music)"), Settings.autoplay)
+            Toggle(Icons.Rounded.PlayCircle, T("Грати після закриття застосунку"), T("Вимкнено: коли ви змахуєте застосунок зі списку недавніх, музика зупиняється"), Settings.playAfterClose)
+            Toggle(Icons.Rounded.GraphicEq, T("Пропускати тишу"), null, Settings.skipSilence) { Playback.setSkipSilence(it) }
+            val secs = Settings.crossfade.value
+            SettingRow(Icons.Rounded.Tune, T("Плавний перехід між піснями"), if (secs <= 0) T("Вимкнено") else T("{0} с", secs), { dialog = "crossfade" })
+            if (Settings.crossfade.value > 0) {
                 Toggle(Icons.Rounded.Album, T("Альбоми без переходу"), T("Пісні одного альбому йдуть одна за одною без накладання, як задумав виконавець. Вимкніть, щоб плавний перехід був і в альбомах (наприклад, у збірках і саундтреках)"), Settings.albumGapless)
             }
-            item {
-                val eq by com.example.privacymusic.playback.Eq.state.collectAsState()
-                SettingRow(Icons.Rounded.Equalizer, T("Еквалайзер"), if (eq.on) T("Увімкнено") else T("Вимкнено"), { dialog = "eq" })
-            }
-            item { Toggle(Icons.Rounded.Restore, T("Пам'ятати чергу"), T("Зберігати поточну чергу на пристрої між запусками"), Settings.persistQueue) { if (!it) Playback.forgetQueueFile() } }
-            item { GroupEnd() }
-            item { SectionTitle(T("Пристрої поруч")) }
-            item { SettingRow(Icons.Rounded.Devices, T("Пристрої поруч"), T("Комп'ютер у вашій мережі: перемикати, де грає музика, керувати й синхронізувати медіатеку"), { app.nav.navigate("devices") }) }
-            item { GroupEnd() }
-            item { SectionTitle(T("Вміст")) }
-            item { SettingRow(Icons.Rounded.Language, T("Мова вмісту YouTube"), languages.firstOrNull { it.first == hl }?.second ?: hl, { dialog = "hl" }) }
-            item { SettingRow(Icons.Rounded.Public, T("Регіон вмісту"), regions.firstOrNull { it.first == gl }?.second ?: gl, { dialog = "gl" }) }
-            item { GroupEnd() }
-            item { SectionTitle(T("Приватність")) }
-            item { SettingRow(Icons.Rounded.Security, T("Що бачить YouTube"), T("Що він отримує, а що ні • журнал мережі"), { app.nav.navigate("privacy") }) }
-            item { SettingRow(Icons.Rounded.Shield, T("Максимальна приватність"), T("Вимкнути все необов'язкове одним натиском"), { dialog = "max_privacy" }) }
-            item { Toggle(Icons.Rounded.CloudOff, T("Офлайн-режим"), T("Застосунок не виходить у мережу взагалі: грають лише завантажені пісні й файли з пристрою"), Settings.offline) }
-            item { Toggle(Icons.Rounded.Search, T("Підказки під час пошуку"), T("Вимкнено: YouTube отримує запит лише після натискання «Шукати», а не кожну набрану літеру"), Settings.searchSuggestions) }
-            item { Toggle(Icons.Rounded.History, T("Історія прослуховування"), T("Записується тільки на цьому пристрої"), Settings.history) }
-            item { Toggle(Icons.Rounded.ManageSearch, T("Історія пошуку"), T("Записується тільки на цьому пристрої"), Settings.searchHistory) }
-            item { Toggle(Icons.Rounded.Lyrics, T("Синхронізовані тексти (LRCLIB)"), T("Вимкнено: тексти лише з YouTube Music. Увімкнено: назва й виконавець надсилаються на lrclib.net"), Settings.lrclib) }
-            item { Toggle(Icons.Rounded.Lyrics, T("Текст слово в слово (Better Lyrics, NetEase)"), T("Час кожного слова, як в Apple Music. Увімкнено: назва, виконавець, альбом і тривалість пісні надсилаються на api.betterlyrics.org і music.163.com"), Settings.wordLyrics) }
-            item { Toggle(Icons.Rounded.Lyrics, T("Поступове заповнення тексту"), T("Увімкнено: рядок заповнюється так, як його співають. Вимкнено: рядок підсвічується цілком"), Settings.lyricsFlow) }
-            item { SettingRow(Icons.Rounded.DeleteSweep, T("Очистити історію прослуховування"), null, { dialog = "clear_history" }) }
-            item { SettingRow(Icons.Rounded.SearchOff, T("Очистити історію пошуку"), null, { app.scope.launch(Dispatchers.IO) { Library.clearSearches() }; app.toast(T("Історію пошуку очищено")) }) }
-            item { GroupEnd() }
-            item { SectionTitle(T("Статистика")) }
-            item { Toggle(Icons.Rounded.BarChart, T("Збирати статистику прослуховування"), T("Хвилини, топ пісень і виконавців, години — лише на цьому пристрої"), Settings.stats) }
-            item { SettingRow(Icons.Rounded.Insights, T("Відкрити статистику"), null, { app.nav.navigate("stats") }) }
-            item { GroupEnd() }
-            item { SectionTitle(T("Резервні копії")) }
-            item { SettingRow(Icons.Rounded.CloudUpload, T("Резервна копія"), if (Settings.backupEncrypt.value) T("Google Drive, Proton Drive або файл • ключ зберігаєте ви") else T("Google Drive, Proton Drive або файл • шифрування — за бажанням"), { app.nav.navigate("backup") }) }
-            item { GroupEnd() }
-            item { SectionTitle(T("Сховище")) }
-            item { SettingRow(Icons.Rounded.Storage, T("Кеш аудіо"), T("{0} МБ • зміни застосуються після перезапуску", cacheMb), { dialog = "cache" }) }
-            item { SettingRow(Icons.Rounded.CleaningServices, T("Очистити кеш"), T("Аудіо й обкладинки, які зберігалися для швидкого відтворення"), {
+            val eq by com.example.privacymusic.playback.Eq.state.collectAsState()
+            SettingRow(Icons.Rounded.Equalizer, T("Еквалайзер"), if (eq.on) T("Увімкнено") else T("Вимкнено"), { dialog = "eq" })
+            Toggle(Icons.Rounded.Restore, T("Пам'ятати чергу"), T("Зберігати поточну чергу на пристрої між запусками"), Settings.persistQueue) { if (!it) Playback.forgetQueueFile() }
+            } }
+            item { Group(T("Пристрої поруч")) {
+            SettingRow(Icons.Rounded.Devices, T("Пристрої поруч"), T("Комп'ютер у вашій мережі: перемикати, де грає музика, керувати й синхронізувати медіатеку"), { app.nav.navigate("devices") })
+            } }
+            item { Group(T("Вміст")) {
+            SettingRow(Icons.Rounded.Language, T("Мова вмісту YouTube"), languages.firstOrNull { it.first == hl }?.second ?: hl, { dialog = "hl" })
+            SettingRow(Icons.Rounded.Public, T("Регіон вмісту"), regions.firstOrNull { it.first == gl }?.second ?: gl, { dialog = "gl" })
+            } }
+            item { Group(T("Приватність")) {
+            SettingRow(Icons.Rounded.Security, T("Що бачить YouTube"), T("Що він отримує, а що ні • журнал мережі"), { app.nav.navigate("privacy") })
+            SettingRow(Icons.Rounded.Shield, T("Максимальна приватність"), T("Вимкнути все необов'язкове одним натиском"), { dialog = "max_privacy" })
+            Toggle(Icons.Rounded.CloudOff, T("Офлайн-режим"), T("Застосунок не виходить у мережу взагалі: грають лише завантажені пісні й файли з пристрою"), Settings.offline)
+            Toggle(Icons.Rounded.Search, T("Підказки під час пошуку"), T("Вимкнено: YouTube отримує запит лише після натискання «Шукати», а не кожну набрану літеру"), Settings.searchSuggestions)
+            Toggle(Icons.Rounded.History, T("Історія прослуховування"), T("Записується тільки на цьому пристрої"), Settings.history)
+            Toggle(Icons.Rounded.ManageSearch, T("Історія пошуку"), T("Записується тільки на цьому пристрої"), Settings.searchHistory)
+            Toggle(Icons.Rounded.Lyrics, T("Синхронізовані тексти (LRCLIB)"), T("Вимкнено: тексти лише з YouTube Music. Увімкнено: назва й виконавець надсилаються на lrclib.net"), Settings.lrclib)
+            Toggle(Icons.Rounded.Lyrics, T("Текст слово в слово (Better Lyrics, NetEase)"), T("Час кожного слова, як в Apple Music. Увімкнено: назва, виконавець, альбом і тривалість пісні надсилаються на api.betterlyrics.org і music.163.com"), Settings.wordLyrics)
+            Toggle(Icons.Rounded.Lyrics, T("Поступове заповнення тексту"), T("Увімкнено: рядок заповнюється так, як його співають. Вимкнено: рядок підсвічується цілком"), Settings.lyricsFlow)
+            SettingRow(Icons.Rounded.DeleteSweep, T("Очистити історію прослуховування"), null, { dialog = "clear_history" })
+            SettingRow(Icons.Rounded.SearchOff, T("Очистити історію пошуку"), null, { app.scope.launch(Dispatchers.IO) { Library.clearSearches() }; app.toast(T("Історію пошуку очищено")) })
+            } }
+            item { Group(T("Статистика")) {
+            Toggle(Icons.Rounded.BarChart, T("Збирати статистику прослуховування"), T("Хвилини, топ пісень і виконавців, години — лише на цьому пристрої"), Settings.stats)
+            SettingRow(Icons.Rounded.Insights, T("Відкрити статистику"), null, { app.nav.navigate("stats") })
+            } }
+            item { Group(T("Резервні копії")) {
+            SettingRow(Icons.Rounded.CloudUpload, T("Резервна копія"), if (Settings.backupEncrypt.value) T("Google Drive, Proton Drive або файл • ключ зберігаєте ви") else T("Google Drive, Proton Drive або файл • шифрування — за бажанням"), { app.nav.navigate("backup") })
+            } }
+            item { Group(T("Сховище")) {
+            SettingRow(Icons.Rounded.Storage, T("Кеш аудіо"), T("{0} МБ • зміни застосуються після перезапуску", cacheMb), { dialog = "cache" })
+            SettingRow(Icons.Rounded.CleaningServices, T("Очистити кеш"), T("Аудіо й обкладинки, які зберігалися для швидкого відтворення"), {
                 app.scope.launch(Dispatchers.IO) {
                     Playback.cache.keys.toList().forEach { runCatching { Playback.cache.removeResource(it) } }
                     context.cacheDir.resolve("artwork").deleteRecursively()
                 }
                 app.toast(T("Кеш очищено"))
-            }) }
-            item { SettingRow(Icons.Rounded.DeleteForever, T("Стерти всі дані"), T("Медіатека, історія, плейлисти, завантаження, кеш і акаунт"), { dialog = "wipe" }) }
-            item { GroupEnd() }
-            item { SectionTitle(T("Підтримка")) }
-            item { SettingRow(Icons.Rounded.Favorite, T("Підтримати автора"), null, { app.nav.navigate("support") }) }
-            item { SettingRow(Icons.Rounded.BugReport, T("Повідомити про помилку"), T("Або запропонувати ідею"), { app.nav.navigate("report?kind=bug") }) }
-            item { GroupEnd() }
-            item { SectionTitle(T("Про застосунок")) }
-            item { SettingRow(Icons.Rounded.Info, "Privacy Music " + remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }, T("Без Google SDK, без Play Services, без OAuth, без аналітики. Каталог — YouTube Music, потоки — NewPipe Extractor.")) }
-            item { UpdateRow() }
-            item { Toggle(Icons.Rounded.NewReleases, T("Повідомляти про оновлення"), T("Раз на день запитувати в GitHub номер нової версії. GitHub бачить лише IP-адресу"), Settings.updateCheck) }
-            item { GroupEnd() }
+            })
+            SettingRow(Icons.Rounded.DeleteForever, T("Стерти всі дані"), T("Медіатека, історія, плейлисти, завантаження, кеш і акаунт"), { dialog = "wipe" })
+            } }
+            item { Group(T("Підтримка")) {
+            SettingRow(Icons.Rounded.Favorite, T("Підтримати автора"), null, { app.nav.navigate("support") })
+            SettingRow(Icons.Rounded.BugReport, T("Повідомити про помилку"), T("Або запропонувати ідею"), { app.nav.navigate("report?kind=bug") })
+            } }
+            item { Group(T("Про застосунок")) {
+            SettingRow(Icons.Rounded.Info, "Privacy Music " + remember { runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty() }, T("Без Google SDK, без Play Services, без OAuth, без аналітики. Каталог — YouTube Music, потоки — NewPipe Extractor."))
+            UpdateRow()
+            Toggle(Icons.Rounded.NewReleases, T("Повідомляти про оновлення"), T("Раз на день запитувати в GitHub номер нової версії. GitHub бачить лише IP-адресу"), Settings.updateCheck)
+            } }
         }
     }
     when (dialog) {
@@ -250,7 +249,7 @@ fun SettingsScreen() {
                 dialog = null
                 Playback.clearQueue(); Playback.forgetQueueFile(); AccountStore.signOut(); YouTubeMusic.resetSession()
                 app.scope.launch(Dispatchers.IO) {
-                    Downloads.deleteAll(); Library.wipeAll()
+                    Downloads.deleteAll(); Library.wipeAll(); withContext(Dispatchers.Main) { com.example.privacymusic.ui.components.Seen.forget() }
                     Playback.cache.keys.toList().forEach { runCatching { Playback.cache.removeResource(it) } }
                     context.cacheDir.resolve("artwork").deleteRecursively()
                 }
@@ -291,10 +290,10 @@ fun SettingsScreen() {
 
 @Composable
 private fun PrivacyBlock(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, points: List<String>) {
-    Card(colors = CardDefaults.cardColors(containerColor = Pal.card)) {
-        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+    Column(Modifier.clip(RoundedCornerShape(24.dp)).background(Pal.chip)) {
+        Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, tint = Pal.accent); Text(title, Modifier.padding(start = 10.dp), fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Icon(icon, null, tint = Pal.accent); Text(title, Modifier.padding(start = 12.dp), style = title(18))
             }
             points.forEach { p ->
                 Row(Modifier.padding(top = 8.dp)) { Text("•", color = Dim, modifier = Modifier.width(14.dp)); Text(p, color = Dim, fontSize = 14.sp, lineHeight = 20.sp) }
@@ -311,7 +310,7 @@ fun PrivacyScreen() {
     val signedIn by AccountStore.signedIn.collectAsState()
     Column(Modifier.fillMaxSize()) {
         TopBar(T("Приватність"), onBack = { app.nav.popBackStack() })
-        LazyColumn(contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, 32.dp)) {
+        PageList(sides = 16.dp) {
             item {
                 val lrclib by Settings.lrclib.state.collectAsState()
                 val wordLyrics by Settings.wordLyrics.state.collectAsState()
@@ -341,8 +340,8 @@ fun PrivacyScreen() {
                 })
                 Spacer(Modifier.height(16.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(T("Мережевий фаєрвол"), Modifier.weight(1f), fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                    TextButton(onClick = Firewall::clearLog) { Text(T("Очистити")) }
+                    Text(T("Мережевий фаєрвол"), Modifier.weight(1f), style = title(20))
+                    SmallButton(T("Очистити"), onClick = Firewall::clearLog)
                 }
                 Text(T("Дозволено запитів: {0} • заблоковано: {1}", allowed, blocked.size), color = Dim, fontSize = 13.sp)
                 Spacer(Modifier.height(8.dp))
