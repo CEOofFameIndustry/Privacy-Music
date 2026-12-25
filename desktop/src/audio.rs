@@ -251,8 +251,10 @@ impl RemoteSource {
                 }
             }
             let status = child.wait();
-            let mut err = String::new();
-            if let Some(mut e) = child.stderr.take() { let _ = e.read_to_string(&mut err); }
+            // (Windows' own code page, not UTF-8: read as text, the reason was lost.)
+            let mut err = vec![];
+            if let Some(mut e) = child.stderr.take() { let _ = e.read_to_end(&mut err); }
+            let err = String::from_utf8_lossy(&err);
             let (m, cv) = &*b;
             let mut g = m.lock();
             if g.data.is_empty() || !status.map(|s| s.success()).unwrap_or(false) {
