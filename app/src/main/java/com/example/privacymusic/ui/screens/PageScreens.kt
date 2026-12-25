@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -123,21 +124,30 @@ fun LazyListScope.shelves(model: PageModel, actions: ItemActions, numbered: Bool
 fun TopBar(title: String?, onBack: (() -> Unit)? = null, globalActions: Boolean = onBack == null, actions: @Composable RowScope.() -> Unit = {}) {
     val app = LocalApp.current
     val signedIn by AccountStore.signedIn.collectAsState()
-    Row(Modifier.fillMaxWidth().statusBarsPadding().height(if (onBack == null) 68.dp else 60.dp).padding(start = if (onBack == null) 16.dp else 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().statusBarsPadding().height(if (onBack != null) 60.dp else if (Pal.minimal) 86.dp else 68.dp).padding(start = if (onBack == null) Look.side else 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) { BackButton(onBack); Spacer(Modifier.width(12.dp)) }
-        val big = if (onBack == null) 29 else 21
+        val big = if (onBack != null) 21 else if (Pal.minimal) 37 else 29
         // On a narrow screen a long title gets smaller instead of losing its end.
-        Text(title.orEmpty(), Modifier.weight(1f), style = title(big), maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased((big * .62f).sp, big.sp, .5.sp))
-        actions()
-        // Settings only on the main tabs (search has its own tab right below); inner screens just have Back.
-        if (globalActions) RoundButton({ app.nav.navigate("settings") { launchSingleTop = true } }, Modifier.size(44.dp)) {
-            Icon(if (signedIn) Icons.Rounded.AccountCircle else Icons.Rounded.Settings, T("Налаштування"))
+        Text(title.orEmpty(), Modifier.weight(1f).padding(end = 12.dp), style = title(big), maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased((big * .62f).sp, big.sp, .5.sp))
+        BarGroup {
+            actions()
+            // Settings only on the main tabs (search has its own tab right below); inner screens just have Back.
+            if (globalActions) RoundButton({ app.nav.navigate("settings") { launchSingleTop = true } }, Modifier.size(44.dp)) {
+                Icon(if (signedIn) Icons.Rounded.AccountCircle else Icons.Rounded.Settings, T("Налаштування"))
+            }
         }
     }
 }
 
+/** The actions in the row above a page lie together on one piece of glass (nothing is drawn if there are none). */
 @Composable
-fun BackButton(onBack: () -> Unit) = RoundButton(onBack, Modifier.size(42.dp), color = Color.White.copy(alpha = .13f)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, T("Назад"), Modifier.size(23.dp)) }
+fun BarGroup(content: @Composable RowScope.() -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
+    Row(Modifier.then(if (liquid) Modifier.padding(end = 8.dp).floating(shape) else Modifier), verticalAlignment = Alignment.CenterVertically, content = content)
+}
+
+@Composable
+fun BackButton(onBack: () -> Unit) = RoundButton(onBack, Modifier.size(44.dp), color = Color.White.copy(alpha = .13f), glass = liquid) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, T("Назад"), Modifier.size(23.dp)) }
 
 /** An action in the row above a page. */
 @Composable
@@ -160,7 +170,8 @@ fun HeadedPage(title: String?, light: CoverLight?, list: androidx.compose.founda
     val app = LocalApp.current
     val past by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 330 * app.scale } }
     val bar by androidx.compose.animation.core.animateFloatAsState(if (past) 1f else 0f, androidx.compose.animation.core.tween(220), label = "bar")
-    Box(Modifier.fillMaxSize()) {
+    val under = rememberGlass()
+    Box(Modifier.fillMaxSize()) { Box(Modifier.fillMaxSize().then(if (liquid) Modifier.underGlass(under) else Modifier)) {
         if (Settings.themeAura.value) androidx.compose.animation.Crossfade(light, Modifier.fillMaxWidth().height(520.dp).graphicsLayer {
             // It goes up with the page and fades out downwards.
             translationY = -(if (list.firstVisibleItemIndex > 0) size.height else list.firstVisibleItemScrollOffset.toFloat()); compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
@@ -169,12 +180,13 @@ fun HeadedPage(title: String?, light: CoverLight?, list: androidx.compose.founda
             if (l != null) androidx.compose.foundation.Image(l.picture, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds, filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium)
         }
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = dockPadding(), content = content)
-        Row(Modifier.fillMaxWidth().drawBehind { if (bar > 0f) drawRect(Brush.verticalGradient(0f to Pal.bg.copy(alpha = .98f * bar), .7f to Pal.bg.copy(alpha = .96f * bar), .84f to Pal.bg.copy(alpha = .62f * bar), 1f to Color.Transparent), size = size.copy(height = size.height + 30.dp.toPx())) }
+        }
+        CompositionLocalProvider(LocalPageGlass provides under.takeIf { liquid }) { Row(Modifier.fillMaxWidth().drawBehind { if (bar > 0f) drawRect(Brush.verticalGradient(0f to Pal.bg.copy(alpha = .98f * bar), .7f to Pal.bg.copy(alpha = (if (liquid) .84f else .96f) * bar), .84f to Pal.bg.copy(alpha = .62f * bar), 1f to Color.Transparent), size = size.copy(height = size.height + 30.dp.toPx())) }
             .statusBarsPadding().height(60.dp).padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton { app.nav.popBackStack() }
             Text(title.orEmpty(), Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { alpha = bar; translationY = (1 - bar) * 14.dp.toPx() }, style = title(18), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            actions()
-        }
+            BarGroup(actions)
+        } }
     }
 }
 
@@ -184,12 +196,12 @@ fun HeadCover(url: String?, fallback: androidx.compose.ui.graphics.vector.ImageV
     val app = LocalApp.current
     // Only the page the flight was started for takes part in it.
     val flown = androidx.compose.runtime.saveable.rememberSaveable { app.flight != null }
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(if (Pal.minimal) 32.dp else 24.dp)
     // The shadow waits for the cover to land.
     var landed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(!flown) }
     LaunchedEffect(Unit) { if (!landed) { kotlinx.coroutines.delay(380); landed = true } }
     val rise by androidx.compose.animation.core.animateDpAsState(if (landed) 26.dp else 0.dp, androidx.compose.animation.core.tween(320), label = "shadow")
-    Box(modifier.fillMaxWidth(if (Pal.minimal) .7f else .6f).aspectRatio(1f).shadow(rise, shape, ambientColor = Pal.accent, spotColor = Color.Black)) {
+    Box(modifier.fillMaxWidth(if (Pal.minimal) .78f else .6f).aspectRatio(1f).shadow(rise, shape, ambientColor = Pal.accent, spotColor = Color.Black)) {
         Thumb(url, Modifier.flies(if (flown && app.flight != null) "cover" else null, shape).fillMaxSize(), 720, shape, fallback, small = 400)
         overlay()
     }
@@ -229,7 +241,7 @@ fun HomeScreen() {
                 when (block) {
                     "greeting" -> {
                         if (personal.empty) item("welcome") {
-                            Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(24.dp)).background(Pal.chip)) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = Look.side, vertical = 16.dp).drop(RoundedCornerShape(24.dp))) {
                                 Column(Modifier.padding(20.dp)) {
                                     Text(T("Ваші добірки з'являться тут"), Modifier.padding(bottom = 6.dp), style = title(18))
                                     Text(T("Слухайте й ставте лайки — і тут з'являться «Швидкий вибір», мікси й новинки ваших виконавців. ") +
@@ -238,7 +250,12 @@ fun HomeScreen() {
                             }
                         }
                     }
-                    "pins" -> if (pins.isNotEmpty()) item("pins") {
+                    // The airy style: large covers to walk along instead of small tiles.
+                    "pins" -> if (pins.isNotEmpty() && Pal.minimal) item("pins") {
+                        LazyRow(Modifier.padding(top = 10.dp), contentPadding = PaddingValues(horizontal = Look.side), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            items(pins, key = { it.key }) { Poster(it, { actions.open(it, pins) }, { actions.menu(it) }, Modifier.animateItem()) }
+                        }
+                    } else if (pins.isNotEmpty()) item("pins") {
                         Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                             pins.chunked(2).forEach { row -> Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                                 row.forEach { ItemTile(it, { actions.open(it, pins) }, { actions.menu(it) }, Modifier.weight(1f)) }
@@ -335,10 +352,10 @@ fun BrowseScreen(browseId: String, params: String?) {
         shelves(model, actions, numbered = header?.type == PageType.ALBUM)
         if (header?.type == PageType.ARTIST && header.description != null) item("about") {
             ShelfHeader(T("Про виконавця"))
-            ExpandableText(header.description, Modifier.padding(horizontal = 16.dp), 5)
+            ExpandableText(header.description, Modifier.padding(horizontal = Look.side), 5)
         }
         if (header?.type == PageType.ALBUM || header?.type == PageType.PLAYLIST) item("footer") {
-            if (header.secondSubtitle.isNotBlank()) Text(header.secondSubtitle, Modifier.padding(16.dp), color = Dim, fontSize = 13.sp)
+            if (header.secondSubtitle.isNotBlank()) Text(header.secondSubtitle, Modifier.padding(horizontal = Look.side, vertical = 16.dp), color = Dim, fontSize = 13.sp)
         }
     }
     if (headed) HeadedPage(top.title, if (top.type == PageType.ARTIST) null else rememberLight(top.thumbnail), list, {
@@ -366,20 +383,33 @@ fun BrowseScreen(browseId: String, params: String?) {
     }
 }
 
+/** Play and Shuffle under a header: two equal buttons, or, in the airy style, one large round one with the other beside it. */
+@Composable
+fun PlayRow(ready: Boolean, onPlay: () -> Unit, onShuffle: () -> Unit) {
+    if (!Pal.minimal) Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        PillButton(Icons.Rounded.PlayArrow, T("Відтворити"), Modifier.weight(1f), ready, main = true, onClick = onPlay)
+        PillButton(Icons.Rounded.Shuffle, T("Перемішати"), Modifier.weight(1f), ready, onClick = onShuffle)
+    } else Row(Modifier.fillMaxWidth().padding(top = 24.dp).graphicsLayer { alpha = if (ready) 1f else .4f }, horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+        // As wide as the button on the other side, so the large one stays in the middle.
+        Spacer(Modifier.size(56.dp))
+        Box(Modifier.size(78.dp).press(.9f, ready, onClick = onPlay).drop(androidx.compose.foundation.shape.CircleShape, color = Pal.accent), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.PlayArrow, T("Відтворити"), Modifier.size(46.dp), tint = Pal.onAccent) }
+        Box(Modifier.size(56.dp).press(.9f, ready, onClick = onShuffle).drop(androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Shuffle, T("Перемішати"), Modifier.size(26.dp)) }
+    }
+}
+
 /** Cover, name, artists and the two big buttons of an album or playlist. [ready]: the page has loaded (before that only the name is known). */
 @Composable
 private fun CollectionHeader(h: Header, songs: List<Song>, ready: Boolean) {
     val app = LocalApp.current
-    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 58.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = Look.side, end = Look.side, top = 58.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         HeadCover(h.thumbnail)
         Text(h.title, Modifier.padding(top = 20.dp), style = title(27), textAlign = TextAlign.Center)
         if (h.artists.isNotEmpty()) Row(Modifier.padding(top = 7.dp)) {
             h.artists.forEachIndexed { i, a -> Text((if (i > 0) ", " else "") + a.name, Modifier.clickable(enabled = a.id != null) { a.id?.let { app.browse(it) } }, fontWeight = FontWeight.SemiBold, fontSize = 16.5.sp) }
         }
         if (h.subtitle.isNotBlank()) Text(h.subtitle, Modifier.padding(top = 4.dp), color = Color.White.copy(alpha = .66f), fontSize = 13.5.sp, textAlign = TextAlign.Center)
-        Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton(Icons.Rounded.PlayArrow, T("Відтворити"), Modifier.weight(1f), ready, main = true) { h.play?.let { Playback.playEndpoint(it, h.title) } ?: if (songs.isNotEmpty()) Playback.playQueue(songs, title = h.title) else Unit }
-            PillButton(Icons.Rounded.Shuffle, T("Перемішати"), Modifier.weight(1f), ready) { h.play?.let { Playback.playEndpoint(it, h.title, shuffled = true) } ?: Playback.playQueue(songs, title = h.title, shuffled = true) }
+        PlayRow(ready, { h.play?.let { Playback.playEndpoint(it, h.title) } ?: if (songs.isNotEmpty()) Playback.playQueue(songs, title = h.title) else Unit }) {
+            h.play?.let { Playback.playEndpoint(it, h.title, shuffled = true) } ?: Playback.playQueue(songs, title = h.title, shuffled = true)
         }
         if (h.description != null) ExpandableText(h.description, Modifier.fillMaxWidth().padding(top = 16.dp), 2)
     }
@@ -398,7 +428,7 @@ private fun ArtistHeader(h: Header, browseId: String) {
                 drawRect(Brush.verticalGradient(0f to Color.Black.copy(alpha = .34f), .28f to Color.Transparent, .5f to Color.Transparent, .86f to Color.Black.copy(alpha = .5f), 1f to Color.Black.copy(alpha = .5f)))
                 drawRect(Brush.verticalGradient(0f to Color.Black, .5f to Color.Black, .8f to Color.Black.copy(alpha = .5f), 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
             }, contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
+            Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = Look.side, end = Look.side, bottom = 6.dp), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
                     Text(h.title, style = title(if (h.title.length > 16) 34 else 42))
                     val about = h.secondSubtitle.ifBlank { h.subtitle }
@@ -407,7 +437,7 @@ private fun ArtistHeader(h: Header, browseId: String) {
                 h.play?.let { p -> RoundButton({ Playback.playEndpoint(p, h.title, shuffled = true) }, Modifier.size(60.dp), color = Pal.accent) { Icon(Icons.Rounded.PlayArrow, T("Відтворити"), Modifier.size(36.dp), tint = Pal.onAccent) } }
             }
         }
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.padding(horizontal = Look.side, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PillButton(if (subscribed) Icons.Rounded.Star else Icons.Rounded.StarBorder, if (subscribed) T("Ви підписані") else T("Підписатися"), Modifier.weight(1f)) {
                 scope.launch(Dispatchers.IO) { Library.save(ArtistItem(browseId, h.title, h.subtitle, h.thumbnail), !subscribed) }
                 if (Settings.accountSync.value && AccountStore.signedIn.value) scope.launch { runCatching { YouTubeMusic.subscribe(browseId, !subscribed) } }

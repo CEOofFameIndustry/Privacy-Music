@@ -8,6 +8,8 @@ pub mod player;
 pub mod settings_ui;
 pub mod stats;
 #[cfg(target_os = "linux")]
+#[cfg(target_os = "linux")]
+mod glass;
 mod smooth;
 pub mod wrapped;
 
@@ -142,6 +144,8 @@ pub static PLAYING: GlobalMemo<bool> = Signal::global_memo(|| PSTATE.read().play
 /// The cover of the song in the player ("" = none) and its colours.
 pub static COVER: GlobalMemo<String> = Signal::global_memo(|| PSTATE.read().current().and_then(|s| s.thumbnail.clone()).unwrap_or_default());
 pub static LIGHT: GlobalSignal<Option<crate::aura::Light>> = Signal::global(|| None);
+/// The rims of the glass are drawn by the shader (glass.rs), not by the style sheet.
+static LENS: GlobalSignal<bool> = Signal::global(|| false);
 pub static SETTINGS: GlobalSignal<crate::settings::Settings> = Signal::global(crate::settings::get);
 pub static MENU: GlobalSignal<Option<MenuReq>> = Signal::global(|| None);
 pub static TOAST: GlobalSignal<Option<String>> = Signal::global(|| None);
@@ -240,6 +244,7 @@ pub fn App() -> Element {
             settings.set_enable_smooth_scrolling(true);
         }
         smooth::attach(&view, crate::settings::get().anim_full);
+        glass::attach(&view);
         // What must go on while nobody sees the window: it is not drawn then, and Dioxus waits for that, so its own loop stands still.
         let window = dioxus::desktop::window();
         gtk::glib::timeout_add_local(std::time::Duration::from_millis(400), move || {
@@ -362,6 +367,8 @@ pub fn App() -> Element {
                 // Settings changed outside the window (the phone changed what is synced, the volume…).
                 let v = crate::settings::version();
                 if v != settings_v { settings_v = v; let s = crate::settings::get(); if *SETTINGS.peek() != s { *SETTINGS.write() = s } }
+                #[cfg(target_os = "linux")]
+                { let on = glass::works() == Some(true); if *LENS.peek() != on { *LENS.write() = on } }
                 let sh = playback::shared();
                 let p = sh.position_ms();
                 // In the tray nobody sees the progress bar: it is drawn again when the window comes back.
@@ -417,9 +424,13 @@ pub fn App() -> Element {
     {
         let full = s.anim_full;
         use_effect(use_reactive!(|full| { use dioxus::desktop::wry::WebViewExtUnix; smooth::set(&dioxus::desktop::window().webview.webview(), full) }));
+        let clear = s.theme_glass;
+        use_effect(use_reactive!(|clear, light| { glass::turn(clear, light); document::eval("window.pmGlass && window.pmGlass()"); }));
     }
+    // Drawn without the graphics card (main.rs decides it), WebKit blurs nothing.
+    let milky = cfg!(target_os = "linux") && ["WEBKIT_DISABLE_DMABUF_RENDERER", "WEBKIT_DISABLE_COMPOSITING_MODE"].iter().any(|v| std::env::var_os(v).is_some_and(|v| v != "0"));
     let mut cls = String::from("app");
-    for (on, c) in [(light, " light"), (s.theme_image, " has-bg"), (!s.theme_aura, " no-aura"), (*FULL.read(), " stage")] { if on { cls += c } }
+    for (on, c) in [(light, " light"), (s.theme_image, " has-bg"), (!s.theme_aura, " no-aura"), (*FULL.read(), " stage"), (!s.theme_glass, " plain"), (s.theme_glass && *LENS.read(), " lens"), (milky, " milky")] { if on { cls += c } }
     rsx! {
         style { "{css}" }
         div { class: "{cls}", style: "{vars}", "data-playing": if *PLAYING.read() { "1" } else { "0" }, tabindex: "0",
@@ -473,6 +484,8 @@ pub fn App() -> Element {
                 }
             }
             player::SidePanel {}
+            components::WarmSink {}
+            components::GlassSink {}
             player::PlayerOverlay {}
             player::PlayerBar {}
             if MENU.read().is_some() { components::Menu {} }

@@ -23,7 +23,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.privacymusic.data.Settings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -49,6 +52,8 @@ object Pal {
     val line: Color get() = Color.White.copy(alpha = .09f)
     /** Solid: menus, dialogs, bottom sheets, a row being dragged. */
     val sheet: Color get() = mix(.10f)
+    /** Words on the chosen part of a strip: a drop of clear glass (or, matte, a white patch). */
+    val picked: Color get() = if (liquid) Color.White else Color(0xff14141a)
     val corner get() = Settings.themeCorner.value.dp
     /** The airy interface (bigger covers and titles, the player shows only what matters) instead of the dense one. */
     val minimal: Boolean get() = Settings.uiStyle.value == "minimal"
@@ -122,6 +127,21 @@ object Pal {
             image = bmp.asImageBitmap()
         }
     }
+}
+
+/** The measures in which the two styles of the interface differ: in the airy one everything is larger and has more room around it. */
+object Look {
+    private val airy get() = Pal.minimal
+    /** From the screen's edge to what is on a page. */
+    val side: Dp get() = if (airy) 20.dp else 16.dp
+    /** A cover in a list, the room over and under its row, and the words next to it. */
+    val cover: Dp get() = if (airy) 62.dp else 50.dp
+    val row: Dp get() = if (airy) 9.dp else 7.dp
+    val name: TextUnit get() = if (airy) 17.sp else 15.5.sp
+    val note: TextUnit get() = if (airy) 14.sp else 13.sp
+    /** A card on a shelf, and the shelf's title. */
+    val card: Dp get() = if (airy) 208.dp else 156.dp
+    val shelf: Int get() = if (airy) 27 else 21
 }
 
 /**

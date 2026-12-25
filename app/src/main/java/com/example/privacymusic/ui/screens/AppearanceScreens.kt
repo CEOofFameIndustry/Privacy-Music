@@ -1,5 +1,7 @@
 package com.example.privacymusic.ui.screens
 
+import com.example.privacymusic.ui.components.AlertDialog
+import com.example.privacymusic.ui.theme.drop
 import com.example.privacymusic.ui.theme.title
 import com.example.privacymusic.ui.theme.press
 import com.example.privacymusic.ui.theme.bounce
@@ -87,7 +89,7 @@ private fun ColorPickerDialog(title: String, initial: Int, maxValue: Float, onPi
     var sat by remember { mutableFloatStateOf(hsv[1]) }
     var v by remember { mutableFloatStateOf(hsv[2].coerceAtMost(maxValue)) }
     val color = Color(android.graphics.Color.HSVToColor(floatArrayOf(h, sat, v)))
-    AlertDialog(onDismissRequest = onDismiss, containerColor = Pal.sheet, title = { Text(title) }, text = {
+    AlertDialog(onDismissRequest = onDismiss, title = { Text(title) }, text = {
         Column {
             Box(Modifier.fillMaxWidth().height(72.dp).clip(RoundedCornerShape(20.dp)).background(color))
             Text("#%06X".format(color.toArgb() and 0xFFFFFF), Modifier.padding(top = 6.dp), color = Dim, fontSize = 13.sp)
@@ -106,7 +108,7 @@ private fun ColorPickerDialog(title: String, initial: Int, maxValue: Float, onPi
 @Composable
 private fun StyleOption(modifier: Modifier, selected: Boolean, airy: Boolean, title: String, text: String, onClick: () -> Unit) {
     val edge by animateColorAsState(if (selected) Pal.accent else Color.Transparent, label = "edge")
-    Column(modifier.fillMaxHeight().press(.96f, onClick = onClick).clip(RoundedCornerShape(26.dp)).background(Pal.chip).border(2.dp, edge, RoundedCornerShape(26.dp)).padding(14.dp)) {
+    Column(modifier.fillMaxHeight().press(.96f, onClick = onClick).drop(RoundedCornerShape(26.dp)).border(2.dp, edge, RoundedCornerShape(26.dp)).padding(14.dp)) {
         val accent = Pal.accent
         Canvas(Modifier.fillMaxWidth().height(118.dp).clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = .3f))) {
             val g = 10.dp.toPx(); val w = size.width - g * 2; val soft = Color.White.copy(alpha = .24f); val dim = Color.White.copy(alpha = .12f)
@@ -158,6 +160,7 @@ fun AppearanceScreen() {
         PageList {
             item { Group(null) {
                 Toggle(Icons.Rounded.Flare, T("Живе світло"), T("Застосунок підсвічується кольорами обкладинки, що грає"), Settings.themeAura)
+                if (com.example.privacymusic.ui.theme.canBlur) Toggle(Icons.Rounded.WaterDrop, T("Рідке скло"), T("Панелі, меню й кнопки з прозорого скла, край якого заломлює те, що довкола. Без нього вони матові"), Settings.themeGlass)
                 Toggle(Icons.Rounded.AutoAwesome, T("Колір з обкладинки"), T("Кнопки й позначки беруть колір пісні, що грає"), Settings.themeAuto)
             } }
             item { Head(T("Акцентний колір")) }
@@ -213,7 +216,7 @@ fun AppearanceScreen() {
             } }
             item {
                 PillButton(Icons.Rounded.Restore, T("Скинути оформлення"), Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 22.dp)) {
-                    Settings.themeBg.set(Settings.NIGHT); Settings.themeAccent.set(Settings.EMBER); Settings.themeAuto.set(true); Settings.themeAura.set(true); Settings.themeDim.set(60)
+                    Settings.themeBg.set(Settings.NIGHT); Settings.themeAccent.set(Settings.EMBER); Settings.themeAuto.set(true); Settings.themeAura.set(true); Settings.themeGlass.set(true); Settings.themeDim.set(60)
                     Settings.themeBlur.set(0); Settings.themeCorner.set(12); Settings.themeFont.set(100); Pal.clearImage(context); Pal.clearVideo(context)
                 }
             }
@@ -260,7 +263,7 @@ fun SupportScreen() {
                         (context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
                             .setPrimaryClip(android.content.ClipData.newPlainText(d.coin, d.address))
                         app.toast(T("Адресу скопійовано"))
-                    } else Modifier).clip(RoundedCornerShape(24.dp)).background(Pal.chip).padding(16.dp)) {
+                    } else Modifier).drop(RoundedCornerShape(24.dp)).padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         coinLogo(d.coin)?.let { androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(it), null, Modifier.padding(end = 12.dp).size(32.dp)) }
                         Text(d.coin, fontWeight = FontWeight.Bold, fontSize = 15.sp)
@@ -300,7 +303,7 @@ fun ReportScreen(initialKind: String) {
         PageList(sides = 16.dp) {
             item {
                 Segments(2, if (kind == "bug") 0 else 1, { kind = if (it == 0) "bug" else "idea" }, Modifier.fillMaxWidth().padding(bottom = 14.dp), 46.dp) { i, on ->
-                    Text(if (i == 0) T("Помилка") else T("Ідея"), color = if (on) Color(0xff14141a) else Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (i == 0) T("Помилка") else T("Ідея"), color = if (on) Pal.picked else Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Field(text, { text = it }, if (kind == "bug") T("Що сталося і як це повторити?") else T("Опишіть ідею"), Modifier.fillMaxWidth(), lines = 6)
                 if (kind == "bug") Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -16,12 +16,16 @@
         // Taken anywhere, also by a name or a button on it: without moving, the press stays a press.
         if (!row || e.target.closest('input, select, textarea')) return;
         const x = e.clientX, y = e.clientY;
+        // The press that takes a row is not the start of a selection through half the page.
+        const no = ev => ev.preventDefault();
+        for (const t of ['selectstart', 'dragstart']) addEventListener(t, no, true);
         const move = ev => {
             if (d) { d.x = ev.clientX; d.y = ev.clientY; }
             else if (Math.hypot(ev.clientX - x, ev.clientY - y) >= START && row.isConnected) take(row, x, y, ev);
         };
         const end = ev => {
             for (const t of ['pointermove', 'pointerup', 'pointercancel', 'blur']) removeEventListener(t, t === 'pointermove' ? move : end, true);
+            for (const t of ['selectstart', 'dragstart']) removeEventListener(t, no, true);
             if (!d) return;
             // The release is not a click on what happens to lie there.
             const stop = c => { c.stopPropagation(); c.preventDefault(); };
@@ -51,6 +55,7 @@
         d = {list, row, key: row.dataset.key, from, to: from, h, n: +list.dataset.rows || list.querySelectorAll(':scope > [data-i]').length, plate, cover, scroller, box: scroller.getBoundingClientRect(),
             base: r.top - from * h, scrolled: scroller.scrollTop, left: r.left, height: r.height, gx: x - r.left, gy: y - r.top, x: ev.clientX, y: ev.clientY, px: ev.clientX, lean: 0, last: performance.now()};
         place();
+        getSelection()?.removeAllRanges();
         app().appendChild(cover);
         row.style.visibility = 'hidden';
         plate.animate([{scale: '1'}, {scale: '1.035'}], {duration: ms(220), easing: 'cubic-bezier(.3,1.5,.5,1)', fill: 'forwards'});

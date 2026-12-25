@@ -7,7 +7,7 @@
     const app = () => document.querySelector('.app');
     // Every duration follows the chosen speed (Settings → Appearance; 0 = no movement at all).
     const ms = t => t * (window.pmPace ?? 1), still = () => calm.matches || window.pmPace === 0;
-    const FLY = 480;   // the way back to the dock; the page behind it waits for that (.player-overlay)
+    const OPEN = 620, FLY = 480;   // out of the dock, and the way back; the page waits for that (.player-overlay)
     let GLIDE = 'cubic-bezier(.25,1.05,.4,1)', SPRING = 'cubic-bezier(.34,1.45,.55,1)';
     addEventListener('DOMContentLoaded', () => setTimeout(() => { GLIDE = css('--glide'); SPRING = css('--spring'); }, 0));
     /** From box `a` to box `b`, as the transform that makes an element lying at `b` look as if it lay at `a`. */
@@ -30,18 +30,31 @@
         setTimeout(() => ghost.remove(), ms(300) + 60);
     }
 
-    // ---------- the cover on the player page ----------
+    // ---------- the player page grows out of the dock ----------
+    // The dock's cover becomes the big one, and goes back when the page closes; the buttons glide to their new place. The dock's glass
+    // and its words fade where they lay: they must not turn up a second time where the wider dock is.
     let lastCover = '';
     const artImage = box => box?.querySelector('.full-art img')?.src || '';
-    // The dock changes its place at once when the page opens; its parts then glide there from where they were. Where that was
-    // is noted whenever the dock's size changes (offsets: they know nothing of a glide under way).
-    let dock = null, dockBar = null;
+    /** Where something lies in the window, whatever movement it is in. */
+    const place = el => {
+        if (!el?.offsetWidth) return null;
+        let left = 0, top = 0;
+        for (let p = el; p && !p.classList.contains('app'); p = p.offsetParent) { left += p.offsetLeft; top += p.offsetTop; }
+        return {left, top, width: el.offsetWidth, height: el.offsetHeight};
+    };
     const dockNow = () => {
         const bar = document.querySelector('.playerbar'); if (!bar) return null;
-        const at = el => el?.offsetWidth ? {left: bar.offsetLeft + el.offsetLeft, top: bar.offsetTop + el.offsetTop, width: el.offsetWidth, height: el.offsetHeight} : null;
-        return {cover: at(bar.querySelector('.pb-cover')), parts: [...bar.querySelectorAll(':scope > .pb-center, :scope > .pb-right')].map(el => [el, at(el)])};
+        return {bar: place(bar), cover: place(bar.querySelector('.pb-cover')), song: place(bar.querySelector('.pb-song')),
+            parts: [...bar.querySelectorAll(':scope > .pb-center, :scope > .pb-right')].map(el => [el, place(el)])};
     };
-    const dockSize = new ResizeObserver(() => { dock = dockNow(); });
+    // Noted at every press, before the app hears of it: once the page is open the dock has already changed.
+    let dock = null, dockBar = null;
+    const note = () => { if (!app()?.classList.contains('stage')) dock = dockNow(); };
+    addEventListener('pointerdown', note, {capture: true, passive: true});
+    addEventListener('keydown', note, true);
+    let noting = 0;
+    const noteSoon = () => { if (!noting) noting = requestAnimationFrame(() => { noting = 0; note(); }); };
+    const dockSize = new ResizeObserver(note);
     function watchDock() { const bar = document.querySelector('.playerbar'); if (bar && bar !== dockBar) { dockBar = bar; dockSize.disconnect(); dockSize.observe(bar); } }
     function glideDock(was, now) {
         for (const [el, to] of now?.parts || []) {
@@ -50,38 +63,55 @@
             el.animate([{transform: `translate(${from.left + from.width / 2 - to.left - to.width / 2}px, ${from.top - to.top}px)`}, {transform: 'none'}], {duration: ms(560), easing: GLIDE});
         }
     }
-    /** Opening: the dock's cover grows into the big one. Closing: it goes back, to where the dock is then. In flight it is in
-     *  front of everything, the dock's glass too. */
+    /** `el` flies between `there` and its own place. Turned back halfway, it goes on from where it is. */
+    function fly(el, there, open) {
+        const live = el.getAnimations().some(a => a.id === 'fly' && a.playState === 'running') ? getComputedStyle(el).transform : '';
+        for (const a of el.getAnimations()) if (a.id === 'fly') a.cancel();
+        el.style.transformOrigin = '0 0'; el.style.transition = 'none';
+        const far = {transform: live || there}, here = {transform: 'none'};
+        const a = el.animate(open ? [far, here] : [live ? {...here, transform: live} : here, {transform: there}], {id: 'fly', duration: ms(open ? OPEN : FLY), easing: GLIDE, fill: open ? 'none' : 'forwards'});
+        const done = () => { if (el.getAnimations().some(x => x.id === 'fly' && x !== a)) return; el.style.transition = el.style.transformOrigin = ''; window.pmLook?.(); };
+        a.onfinish = a.oncancel = done;
+        return a;
+    }
     function stage(open) {
-        const box = document.querySelector('.art-box'), page = box?.closest('.player-overlay'), was = dock, now = dock = dockNow();
+        const box = document.querySelector('.art-box'), page = box?.closest('.player-overlay'), bar = document.querySelector('.playerbar');
+        const was = dock, now = dockNow();
+        if (!open) dock = now;
         lastCover = artImage(box);
+        if (!bar || !now) return;
+        // The glass stays where it was.
+        const b0 = was?.bar, b1 = now.bar;
+        for (const [k, v] of Object.entries(open && b0 && b1 ? {'--gt': b0.top - b1.top, '--gl': b0.left - b1.left, '--gr': b1.left + b1.width - b0.left - b0.width, '--gb': b1.top + b1.height - b0.top - b0.height} : {'--gt': 0, '--gl': 0, '--gr': 0, '--gb': 0})) bar.style.setProperty(k, v + 'px');
         if (still()) return;
         glideDock(was, now);
-        if (!box || !box.offsetParent) return;
-        const small = document.querySelector('.pb-cover .thumb');
-        // Turned back halfway: it goes on from where it is.
-        const midway = box.getAnimations().some(a => a.playState === 'running') ? getComputedStyle(box).transform : '';
-        for (const a of box.getAnimations()) a.cancel();
-        const a = (open ? was : now)?.cover, b = box.getBoundingClientRect();
-        if (!a || !small || !b.width) {
-            // No cover in the dock (a narrow window): there is nowhere to fly, it just goes.
-            if (!open) box.animate([{opacity: 1}, {opacity: 0}], {duration: ms(200), fill: 'forwards'});
+        const small = open ? was : now, to = place(box);
+        if (!page || !to || !small?.cover) {
+            // No cover in the dock (a very narrow window): there is nowhere to fly, it just goes.
+            if (!open && box) box.animate([{opacity: 1}, {opacity: 0}], {duration: ms(200), fill: 'forwards'});
             return;
         }
-        // A paused cover is drawn smaller than its box; it is the cover that has to fit, not the box.
-        const art = box.querySelector('.full-art'), k = box.classList.contains('paused') ? .86 : 1, w = a.width / k, off = (w - a.width) / 2;
-        box.style.transformOrigin = '0 0';
-        box.style.zIndex = '5';
         page.style.zIndex = '21';
-        const there = {transform: over({left: a.left - off, top: a.top - off, width: w, height: w}, b)}, here = {transform: 'none'};
-        const time = {duration: ms(open ? 640 : FLY), easing: GLIDE, fill: open ? 'none' : 'forwards'};
-        const flight = box.animate(open ? [midway ? {transform: midway} : there, here] : [midway ? {transform: midway} : here, there], time);
+        // A paused cover is drawn smaller than its box; it is the cover that has to fit, not the box.
+        const a = small.cover, art = box.querySelector('.full-art'), k = box.classList.contains('paused') ? .86 : 1, w = a.width / k, off = (w - a.width) / 2;
+        box.style.zIndex = '5';
+        const flight = fly(box, over({left: a.left - off, top: a.top - off, width: w, height: w}, to), open);
         // Its corners are the small cover's when it is small.
-        const far = {borderRadius: getComputedStyle(art).borderRadius}, near = {borderRadius: `${parseFloat(getComputedStyle(small).borderRadius) * b.width / a.width}px`};
-        art.animate(open ? [near, far] : [far, near], time);
-        // The dock shows its own cover when this one has landed on it.
-        if (!open) small.animate([{opacity: 0}, {opacity: 0}], {duration: ms(FLY)});
-        flight.onfinish = flight.oncancel = () => { box.style.zIndex = page.style.zIndex = ''; };
+        const far = {borderRadius: getComputedStyle(art).borderRadius}, near = {borderRadius: `${parseFloat(getComputedStyle(bar.querySelector('.pb-cover .thumb')).borderRadius) * to.width / a.width}px`};
+        art.animate(open ? [near, far] : [far, near], {duration: ms(open ? OPEN : FLY), easing: GLIDE, fill: open ? 'none' : 'forwards'});
+        // The words. (In a narrow window the song's place in the dock is taken by its buttons.)
+        const song = bar.querySelector('.pb-song'), words = song.querySelector('.row-text'), whole = getComputedStyle(song).opacity === '0' ? song : song.querySelector('.pb-open');
+        if (open) {
+            const p = was.song, q = now.song, stay = p && q ? `translate(${p.left - q.left}px, ${p.top - q.top}px)` : 'none';
+            whole.animate([{opacity: 1, transform: stay}, {opacity: 0, transform: stay}], {duration: ms(150), easing: 'ease-out'});
+            song.querySelector('.pb-cover').animate([{opacity: 0}, {opacity: 0}], {duration: ms(150)});
+        } else {
+            words?.animate([{opacity: 0}, {opacity: 0, offset: .45}, {opacity: 1}], {duration: ms(FLY)});
+            for (const b of song.querySelectorAll(':scope > .icon-btn')) b.animate([{opacity: 0}, {opacity: 0, offset: .45}, {opacity: 1}], {duration: ms(FLY)});
+            // The dock shows its own cover again when this one has landed on it.
+            song.querySelector('.pb-cover').animate([{opacity: 0}, {opacity: 0}], {duration: ms(FLY)});
+        }
+        flight.finished.then(() => { if (!box.getAnimations().some(x => x.id === 'fly' && x.playState === 'running')) box.style.zIndex = page.style.zIndex = ''; }, () => {});
     }
     /** Another song while the page is open: its cover comes in from the side of the skip and the old one leaves the other way. */
     function nextCover(box) {
@@ -113,36 +143,21 @@
         el.querySelector('.row-text')?.animate([{opacity: 0, transform: 'translateY(9px)'}, {opacity: 1, transform: 'none'}], {duration: ms(460), easing: GLIDE});
     }
 
-    // ---------- a card's cover becomes the cover of its page ----------
-    let picked = null;
-    addEventListener('click', e => {
-        const from = e.target.closest?.('.card, .row, .yl-item');
-        const art = from?.querySelector('.thumb'), img = art?.querySelector('img');
-        picked = img && !e.target.closest('button') ? {rect: art.getBoundingClientRect(), look: art.cloneNode(true), radius: getComputedStyle(art).borderRadius, at: performance.now()} : null;
-        const like = e.target.closest?.('.like');
-        if (like && !like.classList.contains('on')) sparks(like);
-    }, true);
-    function arrive(page) {
-        const p = picked, art = page.querySelector('.big-art > .thumb');
-        picked = null;
-        if (!p || !art || performance.now() - p.at > 900 || still()) return;
-        // Measured where it will rest, not where the header's own entrance has it now.
-        const head = art.closest('.collection-head');
-        head.style.animation = 'none';
-        const to = art.getBoundingClientRect();
-        head.style.animation = '';
-        if (!to.width || p.rect.width < 8) return;
-        // The very picture that was clicked flies (a playlist's four covers too).
-        const fly = p.look, end = getComputedStyle(art).borderRadius;
-        for (const el of [fly, ...fly.querySelectorAll('[data-dioxus-id]')]) el.removeAttribute('data-dioxus-id');
-        fly.className = 'fly thumb' + (fly.classList.contains('mosaic') ? ' mosaic' : '');
-        fly.style.cssText = `left:${to.left}px;top:${to.top}px;width:${to.width}px;height:${to.height}px;border-radius:${end}`;
-        app().appendChild(fly);
-        art.style.visibility = 'hidden';
-        const done = () => { art.style.visibility = ''; fly.remove(); };
-        const k = to.width / p.rect.width;
-        fly.animate([{transform: over(p.rect, to), borderRadius: `calc(${p.radius} * ${k.toFixed(2)})`}, {transform: 'none', borderRadius: end}], {duration: ms(560), easing: GLIDE}).onfinish = done;
-        setTimeout(done, ms(560) + 340);
+    // ---------- a like ----------
+    addEventListener('click', e => { const like = e.target.closest?.('.like'); if (like && !like.classList.contains('on')) sparks(like); }, true);
+
+    // ---------- the side panel ----------
+    // With it the page beside it is laid out anew, which takes a moment. The panel moves only after that, or half its way would be
+    // over before the first picture.
+    const settled = then => requestAnimationFrame(() => requestAnimationFrame(then));
+    const AWAY = 'translateX(calc(100% + 26px))';
+    function panel(el, open) {
+        const from = el.getAnimations().some(a => a.id === 'panel') ? getComputedStyle(el).transform : '';
+        for (const a of el.getAnimations()) if (a.id === 'panel') a.cancel();
+        if (still()) return;
+        const go = (frames, time, easing) => el.animate(frames, {id: 'panel', duration: ms(time), easing, fill: open ? 'none' : 'forwards'});
+        if (open) { const wait = el.animate([{transform: from || AWAY}, {transform: from || AWAY}], {id: 'panel', duration: 2000}); settled(() => { wait.cancel(); go([{transform: from || AWAY}, {transform: 'none'}], 560, GLIDE); }); }
+        else settled(() => { if (el.classList.contains('closing')) go([{transform: from || 'none'}, {transform: AWAY}], 330, 'cubic-bezier(.45,.05,.75,.4)'); });
     }
 
     let freshTimer = 0;
@@ -156,13 +171,15 @@
         for (const m of ms) {
             if (m.type === 'attributes') {
                 const t = m.target;
-                if (m.attributeName === 'class') { if (t.classList.contains('app')) { const was = / stage\b/.test(m.oldValue || ''), is = t.classList.contains('stage'); if (was !== is) { stage(is); drifting(); } } }
-                else if (t.dataset.song !== m.oldValue) t.classList.contains('art-box') ? nextCover(t) : nextInDock(t);
+                if (m.attributeName === 'class') { if (t.classList.contains('app')) { const was = / stage\b/.test(m.oldValue || ''), is = t.classList.contains('stage'); if (was !== is) { stage(is); drifting(); } } else if (t.classList.contains('sidepanel')) { const was = /closing/.test(m.oldValue || ''), is = t.classList.contains('closing'); if (was !== is) panel(t, !is); } }
+                else if (t.dataset.song !== m.oldValue) { if (t.classList.contains('art-box')) nextCover(t); else { nextInDock(t); note(); } }
                 continue;
             }
             for (const n of m.removedNodes) leave(n, m.target);
+            if (m.target.closest?.('.playerbar')) noteSoon();
             if (!dockBar?.isConnected) watchDock();
-            for (const n of m.addedNodes) if (n.nodeType === 1 && n.classList.contains('page') && m.target.classList.contains('content')) { fresh(m.target); arrive(n); scrolled(m.target); }
+            for (const n of m.addedNodes) if (n.nodeType === 1 && n.classList.contains('sidepanel')) panel(n, true);
+            for (const n of m.addedNodes) if (n.nodeType === 1 && n.classList.contains('page') && m.target.classList.contains('content')) { fresh(m.target); scrolled(m.target); }
         }
     }).observe(document, {subtree: true, childList: true, attributes: true, attributeOldValue: true, attributeFilter: ['class', 'data-song']});
 

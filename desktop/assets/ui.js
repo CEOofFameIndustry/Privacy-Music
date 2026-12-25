@@ -99,12 +99,63 @@
         for (const c of lists) flip(c);
         watchLists();
         watchShelves();
+        watchWheels();
     }).observe(document.documentElement, {childList: true, subtree: true});
+
+    // ---------- the wheel over a volume or an equalizer band ----------
+    // Listened to on these alone. One listener for the whole window that may say "no" would have every step of every scroll wait
+    // for its answer.
+    const wheeled = new WeakSet();
+    function watchWheels() {
+        for (const v of document.querySelectorAll('.vol, .eq-band')) {
+            if (wheeled.has(v)) continue;
+            wheeled.add(v);
+            let rest = 0;
+            v.addEventListener('wheel', e => {
+                e.preventDefault();
+                const s = v.querySelector('input[type=range]'), step = v.classList.contains('vol') ? 5 : 1;
+                // A touchpad comes in crumbs: a step for every notch's worth of them.
+                rest += e.deltaMode ? Math.sign(e.deltaY) * 40 : e.deltaY;
+                const n = Math.trunc(rest / 40);
+                if (!s || !n) return;
+                rest -= n * 40;
+                const to = Math.max(+s.min, Math.min(+s.max, +s.value - n * step));
+                if (to !== +s.value) { s.value = to; s.dispatchEvent(new Event('input', {bubbles: true})); }
+            }, {passive: false});
+        }
+    }
+
+    // ---------- the pointer over songs ----------
+    // A song it rests on for a moment, or that is being pressed, is looked up ahead ([data-warm], components.rs WarmSink).
+    let restId = '', restTimer = 0, scrolledAt = -1e9, entered = null;
+    const warm = id => { const s = document.querySelector('.warm-sink'); if (s && id) { s.value = id; s.dispatchEvent(new Event('input', {bubbles: true})); } };
+    document.addEventListener('pointermove', e => {
+        const id = e.target.closest?.('[data-warm]')?.dataset.warm || '';
+        if (id === restId) return;
+        restId = id; clearTimeout(restTimer);
+        if (id) restTimer = setTimeout(() => warm(id), 220);
+    }, {passive: true});
+    document.addEventListener('pointerdown', e => { const id = e.target.closest?.('[data-warm]')?.dataset.warm; if (id && !e.button) { clearTimeout(restTimer); restId = id; warm(id); } }, {passive: true, capture: true});
+    // While something scrolls, rows pass under the pointer: that is not pointing at them.
+    document.addEventListener('scroll', () => {
+        const now = performance.now();
+        if (now - scrolledAt > 160) { clearTimeout(restTimer); restId = ''; const was = entered; entered = null; if (was?.isConnected) was.dispatchEvent(new MouseEvent('mouseleave')); }
+        scrolledAt = now;
+    }, {capture: true, passive: true});
+    for (const t of ['mouseenter', 'mouseleave']) window.addEventListener(t, e => {
+        if (e.isTrusted && performance.now() - scrolledAt < 160) e.stopImmediatePropagation();
+        else if (e.isTrusted) entered = t === 'mouseenter' && e.target.dataset?.dioxusId ? e.target : entered === e.target ? null : entered;
+    }, true);
+
+    // ---------- pictures that do not come ----------
+    // Offline, or gone: the quiet place for them stays, not the browser's sign of a broken picture.
+    for (const t of ['error', 'load']) document.addEventListener(t, e => { if (e.target.tagName === 'IMG') e.target.style.visibility = t === 'error' ? 'hidden' : ''; }, true);
 
     // ---------- long lists ----------
     // A long list ([data-rows] = its length) has only the rows data-from…data-to in the page. When the visible part
     // comes near the end of those, the app is told which rows to draw next, through a hidden input.
-    const AHEAD = 26, NEAR = 12, WHOLE = 48;   // the same WHOLE as in components.rs
+    // Few at a time (AHEAD - NEAR): a big portion of new rows is a jerk in the middle of a scroll.
+    const AHEAD = 30, NEAR = 25, WHOLE = 48;   // the same WHOLE as in components.rs
     function checkRows(l) {
         const total = +l.dataset.rows, sink = l.querySelector(':scope > .rows-sink');
         if (!sink || total <= WHOLE || !l.offsetParent) return;

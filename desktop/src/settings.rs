@@ -56,6 +56,8 @@ pub struct Settings {
     pub anim_speed: u32,
     #[serde(default = "yes")]
     pub anim_full: bool,
+    /// Panels of clear glass whose rims bend what lies around them (else flat, almost solid ones).
+    pub theme_glass: bool,
     /// Lower bitrate to save data.
     pub economy: bool,
     pub hl: String,
@@ -162,7 +164,7 @@ impl Default for Settings {
         Settings {
             ui_language: "system".into(), ui_style: "ytm".into(), theme_bg: NIGHT, theme_accent: EMBER, theme_auto: true, theme_aura: true,
             history: true, search_history: true, search_suggestions: true, lrclib: false, word_lyrics: false, word_align: false, word_align_best: false, lrclib_hint_hidden: false,
-            lyrics_flow: true, offline: false, stats: true, autoplay: true, persist_queue: true, volume: 0.8, ui_scale: 100, anim_speed: 100, anim_full: true, theme_image: false, theme_dim: 55, theme_image_v: 0, close_to_tray: true, gpu: "auto".into(), economy: false, dl_economy: false, dl_dir: String::new(), linux_sink: String::new(), volume_boost: false, volume_unmute: 0.8, eq_presets: Vec::new(), mono: false, album_gapless: true, library_width: 300, library_collapsed: false, library_sort: String::new(), library_view: String::new(), autostart: false,
+            lyrics_flow: true, offline: false, stats: true, autoplay: true, persist_queue: true, volume: 0.8, ui_scale: 100, anim_speed: 100, anim_full: true, theme_glass: true, theme_image: false, theme_dim: 55, theme_image_v: 0, close_to_tray: true, gpu: "auto".into(), economy: false, dl_economy: false, dl_dir: String::new(), linux_sink: String::new(), volume_boost: false, volume_unmute: 0.8, eq_presets: Vec::new(), mono: false, album_gapless: true, library_width: 300, library_collapsed: false, library_sort: String::new(), library_view: String::new(), autostart: false,
             hl: crate::i18n::system_lang(), gl: "US".into(),
             layout_home: String::new(), layout_library: String::new(), layout_search: String::new(), layout_tabs: String::new(), link: false, link_sync: true, link_dirs: Default::default(), link_dirs_at: 0, link_control: true, link_single: true, lyrics_offsets: Default::default(), crossfade_secs: 4, eq_on: false, eq_gains: [0.0; 10], eq_songs: Default::default(), version: 4,
             theme_blur: 16, audio_device: String::new(), update_check: true, update_skipped: String::new(), list_sort: Default::default(), list_compact: false, auto_covers: true,

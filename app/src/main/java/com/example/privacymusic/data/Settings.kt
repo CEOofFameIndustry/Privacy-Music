@@ -115,6 +115,8 @@ object Settings {
     val themeAuto = pref("theme_auto", true)
     /** The cover's light behind the interface. */
     val themeAura = pref("theme_aura", true)
+    /** Panels, menus and buttons of clear glass (else matte). */
+    val themeGlass = pref("theme_glass", true)
     val themeImage = pref("theme_image", false)
     val themeVideo = pref("theme_video", false)
     val themeDim = pref("theme_dim", 60)

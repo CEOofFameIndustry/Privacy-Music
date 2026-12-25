@@ -1,5 +1,6 @@
 package com.example.privacymusic.ui.components
 
+import com.example.privacymusic.ui.theme.drop
 import com.example.privacymusic.i18n.T
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
@@ -98,7 +99,7 @@ fun LayoutEditor(title: String, pref: Settings.Pref<String>, entries: List<Pair<
 @Composable
 private fun LazyItemScope.BlockRow(order: Reorder, key: String, label: String, on: Boolean, onHide: (() -> Unit)?) {
     val lit by animateFloatAsState(if (on) 1f else .45f, label = "lit")
-    Row(movable(order, key).fillMaxWidth().padding(vertical = 3.dp).height(56.dp).clip(RoundedCornerShape(18.dp)).background(Pal.chip).padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(movable(order, key).fillMaxWidth().padding(vertical = 3.dp).height(56.dp).drop(RoundedCornerShape(18.dp)).padding(start = 4.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         DragMark(order, key, Modifier.fillMaxHeight())
         Text(label, Modifier.weight(1f).padding(start = 6.dp).graphicsLayer { alpha = lit }, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (onHide != null) RoundButton(onHide, Modifier.size(46.dp)) { Icon(if (on) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff, if (on) T("Сховати") else T("Показати"), Modifier.size(22.dp), tint = if (on) Pal.accent else Dim) }

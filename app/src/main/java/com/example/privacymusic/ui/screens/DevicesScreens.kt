@@ -1,5 +1,7 @@
 package com.example.privacymusic.ui.screens
 
+import com.example.privacymusic.ui.components.AlertDialog
+import com.example.privacymusic.ui.theme.drop
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.foundation.shape.CircleShape
@@ -174,7 +176,7 @@ private fun PairingBlock(pairing: Link.Pairing, found: List<Link.Pairable>) {
                     val up = remember(pairing.code) { androidx.compose.animation.core.Animatable(0f) }
                     LaunchedEffect(pairing.code) { delay(i * 45L); up.animateTo(1f, bounce()) }
                     if (i == pairing.code.length / 2) Spacer(Modifier.width(6.dp))
-                    Box(Modifier.weight(1f).height(58.dp).graphicsLayer { scaleX = up.value; scaleY = up.value; alpha = up.value.coerceIn(0f, 1f) }.clip(RoundedCornerShape(15.dp)).background(Color.White.copy(alpha = .1f)), contentAlignment = Alignment.Center) { Text(c.toString(), style = title(27)) }
+                    Box(Modifier.weight(1f).height(58.dp).graphicsLayer { scaleX = up.value; scaleY = up.value; alpha = up.value.coerceIn(0f, 1f) }.drop(RoundedCornerShape(15.dp), .9f), contentAlignment = Alignment.Center) { Text(c.toString(), style = title(27)) }
                 }
             }
             Text(T("Якщо коди відрізняються, хтось у мережі намагається втрутитися — скасуйте."), color = Dim, fontSize = 13.sp)
@@ -261,84 +263,4 @@ fun DevicesButton(tint: Color = Color.White) {
     val online = enabled && devices.any { it.online }
     RoundButton({ open = true }, Modifier.size(48.dp)) { Icon(Icons.Rounded.Devices, T("Пристрої поруч"), tint = if (online) Pal.accent else tint) }
     if (open) DevicesSheet { open = false }
-}
-
-/** The paired computer that plays while nothing plays here (shown instead of the mini player, with its controls). */
-@Composable
-fun rememberRemoteDevice(): Link.Device? {
-    val playing by Playback.isPlaying.collectAsState()
-    val devices by Link.devices.collectAsState()
-    val controlling by Link.controlling.collectAsState()
-    if (playing) return null
-    return devices.firstOrNull { d -> d.online && d.remote?.song != null && (d.remote.playing || controlling == d.id) }
-}
-
-@Composable
-fun RemoteMiniPlayer(device: Link.Device) {
-    val r = device.remote ?: return
-    val song = r.song ?: return
-    var sheet by remember { mutableStateOf(false) }
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(r.playing) { while (r.playing) { delay(500); tick++ } }
-    LaunchedEffect(device.id) { if (Link.controlling.value != device.id) Link.controlling.value = device.id }
-    val pos = remember(tick, r) { r.position() }
-    // The same row as the phone's own song in the dock, only it says where the music is.
-    Row(Modifier.fillMaxWidth().height(com.example.privacymusic.ui.MINI.dp).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { sheet = true }.padding(start = 9.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Thumb(song.thumbnail, Modifier.size(45.dp), 160, RoundedCornerShape(13.dp))
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(song.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Computer, null, Modifier.size(14.dp), tint = Pal.accent)
-                Text(T("Відтворюється на «{0}»", device.name), Modifier.padding(start = 5.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, color = Pal.accent, fontSize = 12.5.sp)
-            }
-        }
-        val accent = Pal.accent; val part = if (r.dur > 0) (pos.toFloat() / r.dur).coerceIn(0f, 1f) else 0f
-        RoundButton({ Link.remote(device.id, "toggle") }, Modifier.size(48.dp).drawBehind {
-            val k = 19.dp.toPx(); val st = Stroke(2.6.dp.toPx(), cap = StrokeCap.Round); val box = Size(k * 2, k * 2); val at = center - Offset(k, k)
-            drawArc(Color.White.copy(alpha = .16f), 0f, 360f, false, at, box, style = st); drawArc(accent, -90f, 360f * part, false, at, box, style = st)
-        }) { PlayPause(r.playing, 24.dp) }
-        RoundButton({ Link.remote(device.id, "next") }, Modifier.size(46.dp)) { Icon(Icons.Rounded.SkipNext, T("Наступна"), Modifier.size(28.dp)) }
-    }
-    if (sheet) RemoteSheet(device) { sheet = false }
-}
-
-/** Full remote control for the computer: seek, previous / next, volume, continue on the phone. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun RemoteSheet(device: Link.Device, onDismiss: () -> Unit) {
-    val live by Link.devices.collectAsState()
-    val d = live.firstOrNull { it.id == device.id } ?: device
-    val r = d.remote
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(r?.playing) { while (r?.playing == true) { delay(500); tick++ } }
-    var vol by remember(d.id) { mutableStateOf<Float?>(null) }
-    Sheet(onDismiss) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Row(Modifier.clip(CircleShape).background(Pal.accent.copy(alpha = .16f)).padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Rounded.Computer, null, Modifier.size(17.dp), tint = Pal.accent)
-                Text(T("Відтворюється на «{0}»", d.name), Modifier.padding(start = 8.dp), color = Pal.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            val song = r?.song
-            if (song != null) {
-                val still by androidx.compose.animation.core.animateFloatAsState(if (r.playing) 1f else .86f, bounce(), label = "cover")
-                Thumb(song.thumbnail, Modifier.padding(top = 18.dp).size(230.dp).graphicsLayer { scaleX = still; scaleY = still }, 544, RoundedCornerShape(24.dp))
-                Text(song.title, Modifier.padding(top = 18.dp), style = title(23), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(song.artistText, Modifier.padding(top = 3.dp), color = Color.White.copy(alpha = .7f), fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (r != null) {
-                SeekLine({ tick; r.position() }, r.dur, r.playing, Modifier.padding(top = 14.dp)) { Link.remote(d.id, "seek", it) }
-                Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-                    RoundButton({ Link.remote(d.id, "prev") }, Modifier.size(60.dp)) { Icon(Icons.Rounded.SkipPrevious, T("Попередня"), Modifier.size(42.dp)) }
-                    RoundButton({ Link.remote(d.id, "toggle") }, Modifier.size(74.dp), color = Color.White) { PlayPause(r.playing, 44.dp, Color(0xff14141a)) }
-                    RoundButton({ Link.remote(d.id, "next") }, Modifier.size(60.dp)) { Icon(Icons.Rounded.SkipNext, T("Наступна"), Modifier.size(42.dp)) }
-                }
-                Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.AutoMirrored.Rounded.VolumeDown, null, tint = Dim)
-                    SoftSlider(vol ?: r.vol, { vol = it }, Modifier.weight(1f).padding(horizontal = 12.dp), color = Color.White) { vol?.let { Link.remote(d.id, "vol", it.toDouble()) } }
-                    Icon(Icons.AutoMirrored.Rounded.VolumeUp, null, tint = Dim)
-                }
-                PillButton(Icons.Rounded.Smartphone, T("Слухати на телефоні"), Modifier.fillMaxWidth().padding(top = 12.dp), main = true) { Link.pull(d.id); onDismiss() }
-            }
-        }
-    }
 }

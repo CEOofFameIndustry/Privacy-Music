@@ -18,6 +18,7 @@ thread_local! {
     /// When the picture was drawn that has not been shown yet (0: it has).
     static ASKED: Cell<i64> = const { Cell::new(0) };
     static FULL: Cell<bool> = const { Cell::new(true) };
+    static VIEW: RefCell<Option<gtk::Widget>> = const { RefCell::new(None) };
     /// What is to be drawn then.
     static DUE: RefCell<Option<gtk::cairo::Region>> = const { RefCell::new(None) };
 }
@@ -44,6 +45,7 @@ pub fn attach(view: &webkit2gtk::WebView, full: bool) {
         TOLD.set((*class).queue_draw_region);
         (*class).queue_draw_region = Some(told);
     }
+    VIEW.set(Some(view.clone().upcast()));
     view.connect_draw(|_, _| { DRAWN.set(glib::monotonic_time()); glib::Propagation::Proceed });
     // Another screen, another rate.
     if let Some(top) = view.toplevel() {
@@ -111,7 +113,7 @@ fn soon(view: &gtk::Widget) {
         NEXT.with_borrow_mut(|n| n.take());
         if let Some(top) = v.toplevel().and_then(|t| t.window()) {
             // Asked before it is drawn: the request goes out with the picture.
-            let (told, before) = (shown::ask(&top, &v), DRAWN.get());
+            let (told, before) = (shown::ask(&top), DRAWN.get());
             // SAFETY: the class's own "please redraw me", then what is marked is drawn, now. Not inside another drawing: this runs
             // from the main loop.
             unsafe {
@@ -133,6 +135,14 @@ fn soon(view: &gtk::Widget) {
         _ => glib::source::idle_add_local_full(when, draw),
     };
     NEXT.set(Some(id));
+}
+
+/// Draws the page's last picture once more (what is drawn over it has changed: glass.rs).
+pub fn again() {
+    let Some(view) = VIEW.with_borrow(|v| v.clone()) else { return };
+    let all = gtk::cairo::Region::create_rectangle(&gtk::cairo::RectangleInt::new(0, 0, view.allocated_width(), view.allocated_height()));
+    // SAFETY: a widget of ours, a region of ours.
+    unsafe { told(view.as_ptr(), all.to_raw_none()) }
 }
 
 /// Wayland says when a picture has been shown (`wl_surface.frame`). GTK keeps that to itself, so it is asked for here.
@@ -169,10 +179,9 @@ mod shown {
         };
         /// Asked and not answered yet: the surface, and the question.
         static OPEN: Cell<(Proxy, Proxy)> = const { Cell::new((std::ptr::null_mut(), std::ptr::null_mut())) };
-        static VIEW: RefCell<Option<gtk::Widget>> = const { RefCell::new(None) };
     }
     /// Asks to be told when the next picture of `top` has been shown. False: there is nobody to ask.
-    pub fn ask(top: &gdk::Window, view: &gtk::Widget) -> bool {
+    pub fn ask(top: &gdk::Window) -> bool {
         API.with(|api| {
             let Some(api) = api else { return false };
             const FRAME: u32 = 3;
@@ -185,7 +194,6 @@ mod shown {
                 forget();
                 let c = (api.request)(surface, FRAME, api.callback, std::ptr::null_mut::<c_void>());
                 if c.is_null() { return false }
-                VIEW.with_borrow_mut(|v| if v.is_none() { *v = Some(view.clone()) });
                 (api.listen)(c, &LISTENER, surface);
                 OPEN.set((surface, c));
                 true

@@ -1,5 +1,7 @@
 package com.example.privacymusic.ui.screens
 
+import com.example.privacymusic.ui.components.AlertDialog
+import com.example.privacymusic.ui.theme.drop
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.background
@@ -72,7 +74,7 @@ fun SharePlaylistSheet(p: SharedPlaylist, onDismiss: () -> Unit) {
 
 @Composable
 private fun ShareOption(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, sub: String?, enabled: Boolean = true, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).press(.97f, enabled, onClick = onClick).clip(RoundedCornerShape(22.dp)).background(Pal.chip).padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).press(.97f, enabled, onClick = onClick).drop(RoundedCornerShape(22.dp)).padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = if (enabled) Pal.accent else Dim)
         Column(Modifier.padding(start = 15.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold, color = if (enabled) androidx.compose.ui.graphics.Color.White else Dim)
@@ -96,7 +98,7 @@ fun IncomingPlaylistDialog(p: SharedPlaylist, onDismiss: () -> Unit) {
         }
     }
     val name = p.name.ifBlank { T("Плейлист від друга") }
-    AlertDialog(onDismissRequest = onDismiss, containerColor = Pal.sheet,
+    AlertDialog(onDismissRequest = onDismiss,
         icon = { Icon(Icons.Rounded.QueueMusic, null, tint = Pal.accent) },
         title = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {

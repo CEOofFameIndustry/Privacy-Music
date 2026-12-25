@@ -1,5 +1,7 @@
 package com.example.privacymusic.ui.screens
 
+import com.example.privacymusic.ui.components.AlertDialog
+import com.example.privacymusic.ui.theme.drop
 import com.example.privacymusic.ui.theme.SoftOut
 import com.example.privacymusic.ui.theme.title
 import com.example.privacymusic.ui.theme.press
@@ -87,7 +89,7 @@ fun StatsScreen() {
         PageList {
             item {
                 androidx.compose.animation.AnimatedVisibility(!enabled) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 14.dp).clip(RoundedCornerShape(24.dp)).background(Pal.chip).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 14.dp).drop(RoundedCornerShape(24.dp)).padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(T("Збір статистики вимкнено"), style = title(16))
                             Text(T("Нові прослуховування не записуються."), Modifier.padding(top = 3.dp), color = Dim, fontSize = 13.sp)
@@ -156,7 +158,7 @@ fun StatsScreen() {
 
 @Composable
 private fun StatTile(value: String, label: String, modifier: Modifier) {
-    Column(modifier.fillMaxHeight().clip(RoundedCornerShape(22.dp)).background(Pal.chip).padding(14.dp)) {
+    Column(modifier.fillMaxHeight().drop(RoundedCornerShape(22.dp)).padding(14.dp)) {
         Text(value, style = title(if (value.length > 7) 17 else 25), maxLines = 1, softWrap = false)
         Text(label, Modifier.padding(top = 4.dp), color = Dim, fontSize = 12.5.sp, lineHeight = 15.5.sp, maxLines = 3)
     }
@@ -181,7 +183,7 @@ private fun Bars(values: List<Long>, labels: List<String>, note: String? = null)
     val max = (values.maxOrNull() ?: 0L).coerceAtLeast(1L)
     val up = remember { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(Unit) { up.animateTo(1f, androidx.compose.animation.core.tween(900, easing = androidx.compose.animation.core.LinearEasing)) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(24.dp)).background(Pal.card).padding(18.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).drop(RoundedCornerShape(24.dp), .6f).padding(18.dp)) {
         if (note != null) Text(note, Modifier.padding(bottom = 14.dp), color = Color.White.copy(alpha = .8f), fontSize = 14.sp, fontWeight = FontWeight.Medium)
         val accent = Pal.accent
         Canvas(Modifier.fillMaxWidth().height(116.dp)) {

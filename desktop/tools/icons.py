@@ -18,7 +18,7 @@ cancel login lock radio subscriptions settings_backup_restore phone_iphone mobil
 refresh arrow_upward arrow_downward menu format_list_bulleted image image_search speaker system_update hide_image headphones add_photo_alternate open_in_new equalizer
 error checklist power_settings_new upgrade restart_alt calendar_month comment computer arrow_forward sync_disabled auto_awesome
 celebration emoji_events schedule local_fire_department bolt nights_stay wb_sunny sync_lock pause_circle play_circle
-blur_on dock_to_left dock_to_right wand_stars stylus_note keyboard_return""".split()
+blur_on water_drop dock_to_left dock_to_right wand_stars stylus_note keyboard_return""".split()
 
 f = TTFont(SRC)
 codes = {}

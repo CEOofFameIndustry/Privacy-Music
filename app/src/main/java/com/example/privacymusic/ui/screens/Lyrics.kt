@@ -101,7 +101,7 @@ internal fun LyricsPane(song: Song) {
     Column(Modifier.fillMaxSize()) {
         // One tap to get live lyrics: it's opt-in because it needs one request to lrclib.net.
         AnimatedVisibility(!lrclib && !wordLyrics && !hintHidden && !song.isLocal && state != "loading" && synced == null, enter = expandVertically(glide()) + fadeIn(), exit = shrinkVertically(glide()) + fadeOut(tween(120))) {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(RoundedCornerShape(22.dp)).background(Pal.chip).padding(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).drop(RoundedCornerShape(22.dp)).padding(18.dp)) {
                 Text(T("Текст у такт музиці"), style = title(17))
                 Text(T("Щоб рядки підсвічувалися в момент виконання, як у Spotify, потрібен запит до відкритої бази LRCLIB (lrclib.net): ") +
                     T("надсилаються лише назва, виконавець і тривалість — без акаунта й ідентифікаторів."), Modifier.padding(top = 6.dp, bottom = 14.dp), color = Dim, fontSize = 13.sp)
@@ -132,7 +132,7 @@ private fun LyricsSource(all: List<Lyrics>, at: Int, modifier: Modifier = Modifi
             Text(T("Текст: {0}", all[at].source) + " · " + lyricsTiming(all[at]), Modifier.weight(1f, fill = false), color = Color.White.copy(alpha = .8f), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (many) Icon(Icons.Rounded.KeyboardArrowDown, null, Modifier.size(20.dp), tint = Color.White.copy(alpha = .8f))
         }
-        DropdownMenu(open, { open = false }, shape = RoundedCornerShape(20.dp), containerColor = Pal.sheet) {
+        DropdownMenu(open, { open = false }, Modifier.glass(LocalGlass.current, RoundedCornerShape(20.dp), tint = .72f, blur = 26.dp), shape = RoundedCornerShape(20.dp), containerColor = Color.Transparent, shadowElevation = 0.dp) {
             all.forEachIndexed { i, x ->
                 DropdownMenuItem(text = { Text("${x.source} · ${lyricsTiming(x)}", color = if (i == at) Pal.accent else Color.White, fontWeight = if (i == at) FontWeight.SemiBold else FontWeight.Normal) },
                     onClick = { open = false; onPick(i) })
@@ -244,10 +244,10 @@ private fun LyricsTools(all: List<Lyrics>, at: Int, onPick: (Int) -> Unit, touch
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Segments(2, if (flow) 1 else 0, { touch(); Settings.lyricsFlow.set(it == 1) }, Modifier.weight(1f), 38.dp) { i, on ->
-                Text(if (i == 0) T("Рядками") else T("Поступово"), color = if (on) Color(0xff14141a) else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (i == 0) T("Рядками") else T("Поступово"), color = if (on) Pal.picked else Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             // Text earlier / later (50 ms steps): for headphones or speakers that delay the sound.
-            Row(Modifier.height(38.dp).clip(CircleShape).background(Pal.chip), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.height(38.dp).drop(CircleShape), verticalAlignment = Alignment.CenterVertically) {
                 RoundButton({ touch(); Settings.lyricsOffset.set((offset - 50).coerceAtLeast(-2000)) }, Modifier.size(40.dp, 38.dp)) { Icon(Icons.Rounded.Remove, T("Текст раніше"), Modifier.size(19.dp)) }
                 Text("%+.2f".format(offset / 1000.0) + T(" с"), color = Color.White.copy(alpha = if (offset == 0) .7f else 1f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 RoundButton({ touch(); Settings.lyricsOffset.set((offset + 50).coerceAtMost(2000)) }, Modifier.size(40.dp, 38.dp)) { Icon(Icons.Rounded.Add, T("Текст пізніше"), Modifier.size(19.dp)) }

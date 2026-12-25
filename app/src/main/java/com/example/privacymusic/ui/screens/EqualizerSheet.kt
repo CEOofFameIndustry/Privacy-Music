@@ -60,7 +60,7 @@ fun EqualizerSheet(song: Song?, onDismiss: () -> Unit) {
             }
             // Main setting / this song only.
             Segments(2, if (songMode) 1 else 0, { perSong = it == 1 }, Modifier.padding(top = 14.dp).fillMaxWidth(), 44.dp, enabled = { it == 0 || sid != null }) { i, sel ->
-                Text(if (i == 0) T("Для всіх пісень") else T("Для цієї пісні"), color = if (sel) Color(0xff14141a) else if (i == 0 || sid != null) Color.White else Dim, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(if (i == 0) T("Для всіх пісень") else T("Для цієї пісні"), color = if (sel) Pal.picked else if (i == 0 || sid != null) Color.White else Dim, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
             if (songMode) Text(if (on) T("Ця пісня звучить зі своїм налаштуванням.") else T("Змініть будь-яку смугу — і ця пісня завжди звучатиме саме так."),
                 Modifier.padding(top = 8.dp), color = Dim, fontSize = 13.sp)

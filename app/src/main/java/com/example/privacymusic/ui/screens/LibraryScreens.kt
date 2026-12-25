@@ -1,5 +1,6 @@
 package com.example.privacymusic.ui.screens
 
+import com.example.privacymusic.ui.components.AlertDialog
 import com.example.privacymusic.i18n.T
 
 import com.example.privacymusic.ui.theme.Pal
@@ -30,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -112,7 +114,21 @@ private val LibTab.icon: ImageVector get() = when (this) {
     LibTab.DEVICE -> Icons.Rounded.PhoneAndroid; LibTab.ACCOUNT -> Icons.Rounded.AccountCircle
 }
 
-/** Minimal library: a list of categories (tap one to open it) followed by a grid of recently added collections. */
+/** A part of the library as a tile of coloured glass. */
+@Composable
+private fun Section(t: LibTab, modifier: Modifier, onClick: () -> Unit) {
+    val own = when (t) {
+        LibTab.PLAYLISTS -> Color(0xff8b6cff); LibTab.SONGS -> Color(0xfff0476f); LibTab.ALBUMS -> Color(0xff3f8cff); LibTab.ARTISTS -> Color(0xfff2912f)
+        LibTab.DOWNLOADS -> Color(0xff21a897); LibTab.HISTORY -> Color(0xff5f6bf0); LibTab.DEVICE -> Color(0xff4aa84f); LibTab.ACCOUNT -> Color(0xff8a8a99)
+    }
+    val shape = RoundedCornerShape(28.dp)
+    Box(modifier.height(112.dp).press(.95f, onClick = onClick).drop(shape, 1f).background(Brush.linearGradient(listOf(own.copy(alpha = .62f), own.copy(alpha = .26f))))) {
+        Icon(t.icon, null, Modifier.padding(16.dp).size(30.dp), tint = Color.White)
+        Text(t.label, Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 14.dp), style = title(17), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/** The airy library: its parts as tiles (tap one to open it), then what was added last. */
 @Composable
 private fun MinimalLibrary(available: List<LibTab>, showRecent: Boolean, onEdit: () -> Unit, onCreate: () -> Unit) {
     val app = LocalApp.current
@@ -133,19 +149,18 @@ private fun MinimalLibrary(available: List<LibTab>, showRecent: Boolean, onEdit:
                         playlists.map { LocalPlaylistItem(it.id, it.name, it.count, it.thumbnail) }
                 }
                 PageList {
-                    items(available, key = { it.name }) { t ->
-                        Row(Modifier.fillMaxWidth().clickable { open = t }.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(Pal.accent.copy(alpha = .16f)), contentAlignment = Alignment.Center) { Icon(t.icon, null, Modifier.size(24.dp), tint = Pal.accent) }
-                            Text(t.label, Modifier.padding(start = 16.dp).weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Medium)
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Dim)
+                    items(available.chunked(2), key = { it.first().name }) { row ->
+                        Row(Modifier.padding(horizontal = Look.side, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            row.forEach { t -> Section(t, Modifier.weight(1f)) { open = t } }
+                            if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                     if (showRecent) item {
-                        Text(T("Нещодавно додане"), Modifier.padding(start = 16.dp, top = 26.dp, bottom = 10.dp), style = title(21))
-                        if (recent.isEmpty()) Text(T("Тут з'являться альбоми й плейлисти, які ви додасте в медіатеку."), Modifier.padding(horizontal = 16.dp), color = Dim, fontSize = 14.sp)
+                        Text(T("Нещодавно додане"), Modifier.padding(start = Look.side, top = 40.dp, bottom = 12.dp), style = title(Look.shelf))
+                        if (recent.isEmpty()) Text(T("Тут з'являться альбоми й плейлисти, які ви додасте в медіатеку."), Modifier.padding(horizontal = Look.side), color = Dim, fontSize = 14.sp)
                     }
                     if (showRecent) items(recent.chunked(2)) { row ->
-                        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Row(Modifier.padding(horizontal = Look.side, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             row.forEach { item -> Box(Modifier.weight(1f)) { ItemCard(item, { app.open(item) }, { app.menu = AppController.MenuRequest(item) }, width = 400.dp, place = "recent") } }
                             if (row.size == 1) Spacer(Modifier.weight(1f))
                         }
@@ -183,13 +198,13 @@ fun NewPlaylistDialog(initial: String = "", title: String = T("Новий пле
 @Composable
 private fun CollectionRow(title: String, subtitle: String, icon: ImageVector, thumbnail: String? = null, gradient: List<Color>? = null, onMenu: (() -> Unit)? = null, flight: String? = null, onClick: () -> Unit) {
     val app = LocalApp.current
-    val shape = RoundedCornerShape(14.dp)
-    Row(Modifier.fillMaxWidth().combinedClickable(onClick = { if (flight != null) app.flight = flight; onClick() }, onLongClick = onMenu).padding(start = 16.dp, end = 4.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-        val art = Modifier.flies(if (flight != null && app.flight == flight) "cover" else null, shape).size(58.dp)
+    val shape = RoundedCornerShape(if (Pal.minimal) 20.dp else 14.dp)
+    Row(Modifier.fillMaxWidth().combinedClickable(onClick = { if (flight != null) app.flight = flight; onClick() }, onLongClick = onMenu).padding(start = Look.side, end = 4.dp, top = Look.row, bottom = Look.row), verticalAlignment = Alignment.CenterVertically) {
+        val art = Modifier.flies(if (flight != null && app.flight == flight) "cover" else null, shape).size(if (Pal.minimal) 74.dp else 58.dp)
         if (gradient != null) Tile(icon, gradient, art.clip(shape), 27.dp) else Thumb(thumbnail, art, 160, shape, fallback = icon)
         Column(Modifier.padding(start = 14.dp).weight(1f)) {
-            Text(title, fontWeight = FontWeight.Medium, fontSize = 16.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text(subtitle, Modifier.padding(top = 1.dp), color = Dim, fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(title, fontWeight = if (Pal.minimal) FontWeight.SemiBold else FontWeight.Medium, fontSize = if (Pal.minimal) 18.sp else 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, Modifier.padding(top = if (Pal.minimal) 3.dp else 1.dp), color = Dim, fontSize = Look.note, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onMenu != null) RoundButton(onMenu, Modifier.size(46.dp)) { Icon(Icons.Rounded.MoreVert, T("Більше"), Modifier.size(22.dp), tint = Dim) }
         else Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.padding(end = 12.dp), tint = Dim)
@@ -231,7 +246,7 @@ private fun PlaylistsTab(onCreate: () -> Unit, onDownloads: () -> Unit) {
 }
 
 @Composable
-private fun PlayAllRow(songs: List<Song>, title: String) = Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+private fun PlayAllRow(songs: List<Song>, title: String) = Row(Modifier.padding(horizontal = Look.side, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
     PillButton(Icons.Rounded.PlayArrow, T("Відтворити"), Modifier.weight(1f), songs.isNotEmpty(), main = true) { Playback.playQueue(songs, title = title) }
     PillButton(Icons.Rounded.Shuffle, T("Перемішати"), Modifier.weight(1f), songs.isNotEmpty()) { Playback.playQueue(songs, title = title, shuffled = true) }
 }
@@ -242,14 +257,11 @@ private fun OwnHeader(name: String, about: String, icon: ImageVector, colors: Li
     val app = LocalApp.current
     val flown = rememberSaveable { app.flight != null }
     val shape = RoundedCornerShape(24.dp)
-    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 58.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = Look.side, end = Look.side, top = 58.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Tile(icon, colors, Modifier.fillMaxWidth(.5f).aspectRatio(1f).flies(if (flown && app.flight != null) "cover" else null, shape).clip(shape), 84.dp)
         Text(name, Modifier.padding(top = 18.dp), style = title(27))
         Text(about, Modifier.padding(top = 4.dp), color = Color.White.copy(alpha = .66f), fontSize = 13.5.sp)
-        Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton(Icons.Rounded.PlayArrow, T("Відтворити"), Modifier.weight(1f), songs.isNotEmpty(), main = true) { Playback.playQueue(songs, title = name) }
-            PillButton(Icons.Rounded.Shuffle, T("Перемішати"), Modifier.weight(1f), songs.isNotEmpty()) { Playback.playQueue(songs, title = name, shuffled = true) }
-        }
+        PlayRow(songs.isNotEmpty(), { Playback.playQueue(songs, title = name) }) { Playback.playQueue(songs, title = name, shuffled = true) }
     }
 }
 /** The light of a list that has no cover: its own two colours. */
@@ -325,7 +337,7 @@ private fun SavedTab(kind: String, icon: ImageVector, emptyTitle: String, emptyT
         if (Pal.minimal) {
             val n = if (kind == "artist") 3 else 2
             items(all.chunked(n), key = { it.first().key }) { row ->
-                Row(Modifier.animateItem().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(Modifier.animateItem().padding(horizontal = Look.side, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     row.forEach { item -> Box(Modifier.weight(1f)) { ItemCard(item, { app.open(item) }, { app.menu = AppController.MenuRequest(item) }, width = 400.dp, place = "saved") } }
                     repeat(n - row.size) { Spacer(Modifier.weight(1f)) }
                 }
@@ -347,7 +359,7 @@ private fun DownloadsTab() {
             EmptyState(Icons.Rounded.DownloadForOffline, T("Немає завантажень"), T("Завантажені треки зберігаються в приватній пам'яті застосунку й грають без мережі."))
         } else item {
             PlayAllRow(songs, T("Завантажено"))
-            Text(T("{0} МБ на пристрої", downloads.sumOf { it.size } / (1024 * 1024)), Modifier.padding(horizontal = 16.dp), color = Dim, fontSize = 13.sp)
+            Text(T("{0} МБ на пристрої", downloads.sumOf { it.size } / (1024 * 1024)), Modifier.padding(horizontal = Look.side), color = Dim, fontSize = 13.sp)
         }
         downloadRows(app, downloads, songs) { progress[it] }
     }
@@ -364,7 +376,7 @@ private fun HistoryTab() {
     }
     PageList {
         if (!enabled) item {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).clip(RoundedCornerShape(24.dp)).background(Pal.chip).padding(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = Look.side, vertical = 8.dp).drop(RoundedCornerShape(24.dp)).padding(18.dp)) {
                 Text(T("Історію прослуховування вимкнено"), style = title(16))
                 Text(T("Нові прослуховування не записуються. Увімкнути можна в налаштуваннях приватності."), Modifier.padding(top = 4.dp), color = Dim, fontSize = 13.sp)
             }
@@ -405,7 +417,7 @@ private fun DeviceTab() {
     LaunchedEffect(granted) { if (granted) scan() }
     PageList {
         item {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.padding(horizontal = Look.side, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (!granted) PillButton(Icons.Rounded.MusicNote, T("Дозволити доступ до музики"), Modifier.weight(1.5f), main = true) { request.launch(permission) }
                 else PillButton(Icons.Rounded.Refresh, T("Оновити"), Modifier.weight(1f), onClick = scan)
                 PillButton(Icons.Rounded.Add, T("Вибрати файли"), Modifier.weight(1f)) { pick.launch(arrayOf("audio/*")) }
@@ -423,7 +435,7 @@ private fun AccountTab() {
     PageList {
         item {
             Text(T("Ці розділи завантажуються з вашого акаунта YouTube Music лише тоді, коли ви їх відкриваєте."),
-                Modifier.padding(16.dp), color = Dim, fontSize = 13.sp)
+                Modifier.padding(horizontal = Look.side, vertical = 16.dp), color = Dim, fontSize = 13.sp)
         }
         val entries = listOf(
             Triple(T("Плейлисти акаунта"), "FEmusic_liked_playlists", Icons.AutoMirrored.Rounded.QueueMusic),
@@ -460,7 +472,7 @@ fun LocalPlaylistScreen(id: Long, startEditing: Boolean) {
         BarAction(Icons.Rounded.MoreVert, T("Більше")) { item?.let { app.menu = AppController.MenuRequest(it) } }
     }) {
         item {
-            Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 58.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = Look.side, end = Look.side, top = 58.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 HeadCover(p?.thumbnail, Icons.AutoMirrored.Rounded.QueueMusic, Modifier.press(.97f, onClick = choose)) {
                     if (p != null && !p.customCover) Box(Modifier.align(Alignment.BottomEnd).padding(10.dp).size(38.dp).clip(CircleShape).background(Color.Black.copy(alpha = .5f)), contentAlignment = Alignment.Center) {
                         Icon(Icons.Rounded.AddPhotoAlternate, T("Змінити обкладинку"), Modifier.size(20.dp))
@@ -473,10 +485,7 @@ fun LocalPlaylistScreen(id: Long, startEditing: Boolean) {
                     p.source.contains("youtube") -> T("Імпортовано з YouTube Music")
                     else -> T("Імпортовано з таблиці")
                 }, color = Dim, fontSize = 12.5.sp, modifier = Modifier.padding(top = 2.dp))
-                Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PillButton(Icons.Rounded.PlayArrow, T("Відтворити"), Modifier.weight(1f), songs.isNotEmpty(), main = true) { Playback.playQueue(songs, title = p?.name) }
-                    PillButton(Icons.Rounded.Shuffle, T("Перемішати"), Modifier.weight(1f), songs.isNotEmpty()) { Playback.playQueue(songs, title = p?.name, shuffled = true) }
-                }
+                PlayRow(songs.isNotEmpty(), { Playback.playQueue(songs, title = p?.name) }) { Playback.playQueue(songs, title = p?.name, shuffled = true) }
                 if (!p?.description.isNullOrBlank()) ExpandableText(p!!.description, Modifier.fillMaxWidth().padding(top = 14.dp), 3)
             }
         }

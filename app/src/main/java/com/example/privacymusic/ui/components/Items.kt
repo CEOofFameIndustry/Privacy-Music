@@ -1,5 +1,7 @@
 package com.example.privacymusic.ui.components
 
+import com.example.privacymusic.ui.theme.*
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -7,7 +9,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.border
 import com.example.privacymusic.i18n.T
 
-import com.example.privacymusic.ui.theme.Pal
 
 import androidx.compose.foundation.*
 import androidx.compose.animation.animateContentSize
@@ -48,9 +49,6 @@ import com.example.privacymusic.data.*
 import com.example.privacymusic.net.Parser
 import com.example.privacymusic.playback.Downloads
 import com.example.privacymusic.playback.Playback
-import com.example.privacymusic.ui.theme.Dim
-import com.example.privacymusic.ui.theme.RoundButton
-import com.example.privacymusic.ui.theme.press
 import com.example.privacymusic.ui.LocalApp
 import com.example.privacymusic.ui.flies
 import androidx.compose.ui.composed
@@ -74,15 +72,17 @@ fun Thumb(url: String?, modifier: Modifier = Modifier, size: Int = 226, shape: a
     }
 }
 
-/** A segmented control: the light patch glides to the chosen part ([selected] −1 = none is). */
+/** A segmented control: a drop glides to the chosen part, its front edge first ([selected] −1 = none is). */
 @Composable
 fun Segments(count: Int, selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier, height: Dp = 42.dp, patch: Color = Color.White, enabled: (Int) -> Boolean = { true }, content: @Composable (Int, Boolean) -> Unit) {
-    val at by androidx.compose.animation.core.animateFloatAsState(selected.coerceAtLeast(0).toFloat(), com.example.privacymusic.ui.theme.glide(), label = "at")
+    val (left, right) = flowing(selected.coerceAtLeast(0).toFloat(), selected.coerceAtLeast(0) + 1f, selected)
     val lit by androidx.compose.animation.core.animateFloatAsState(if (selected >= 0) 1f else 0f, androidx.compose.animation.core.tween(180), label = "lit")
     val shape = RoundedCornerShape(height * .42f)
-    Row(modifier.height(height).clip(shape).background(Color.White.copy(alpha = .12f)).drawBehind {
-        val pad = 3.5.dp.toPx(); val w = (size.width - pad * 2) / count
-        drawRoundRect(patch.copy(alpha = patch.alpha * lit * .94f), androidx.compose.ui.geometry.Offset(pad + w * at, pad), androidx.compose.ui.geometry.Size(w, size.height - pad * 2), androidx.compose.ui.geometry.CornerRadius(height.toPx() * .42f - pad))
+    Row(modifier.height(height).groove(shape).drawBehind {
+        val pad = 3.5.dp.toPx(); val w = (size.width - pad * 2) / count; val r = androidx.compose.ui.geometry.CornerRadius(height.toPx() * .42f - pad)
+        val box = androidx.compose.ui.geometry.Rect(pad + w * left.value, pad, pad + w * right.value, size.height - pad)
+        if (liquid) { if (lit > 0f) dropOf(androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(box, r)), 2.1f * lit, if (patch == Color.White) null else patch.copy(alpha = .86f * lit)) }
+        else drawRoundRect(patch.copy(alpha = patch.alpha * lit * .94f), box.topLeft, box.size, r)
     }) {
         repeat(count) { i ->
             Box(Modifier.weight(1f).fillMaxHeight().press(.94f, enabled(i)) { onPick(i) }, contentAlignment = Alignment.Center) { content(i, i == selected) }
@@ -96,9 +96,14 @@ fun Segments(count: Int, selected: Int, onPick: (Int) -> Unit, modifier: Modifie
 fun SoftSlider(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier, range: ClosedFloatingPointRange<Float> = 0f..1f, color: Color = Pal.accent, onDone: (() -> Unit)? = null) {
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val held by source.collectIsDraggedAsState(); val down by source.collectIsPressedAsState()
-    val k by androidx.compose.animation.core.animateFloatAsState(if (held || down) 1f else 0f, com.example.privacymusic.ui.theme.bounce(), label = "knob")
+    val k by androidx.compose.animation.core.animateFloatAsState(if (held || down) 1f else 0f, bounce(), label = "knob")
     Slider(value, onChange, modifier.height(40.dp), onValueChangeFinished = onDone, valueRange = range, interactionSource = source,
-        thumb = { Box(Modifier.size(22.dp).graphicsLayer { val s = 1f + .3f * k; scaleX = s; scaleY = s }.background(Color.White, CircleShape)) },
+        // Held, the knob turns into a drop of clear glass with the line seen through it.
+        thumb = { Box(Modifier.size(if (liquid) 30.dp else 22.dp, 22.dp).graphicsLayer { val s = 1f + .3f * k; scaleX = s; scaleY = s }.drawBehind {
+            val o = CircleShape.createOutline(size, layoutDirection, this)
+            if (!liquid) drawOutline(o, Color.White)
+            else { drawOutline(o, Color.White.copy(alpha = 1f - .74f * k.coerceIn(0f, 1f))); if (k > 0f) dropOf(o, 1.4f * k.coerceIn(0f, 1f)) }
+        }) },
         track = { s ->
             Canvas(Modifier.fillMaxWidth().height(22.dp)) {
                 val part = ((s.value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f); val h = (5f + 2f * k.coerceIn(0f, 1f)).dp.toPx(); val y = (size.height - h) / 2
@@ -149,7 +154,7 @@ fun ItemRow(item: YTItem, onClick: () -> Unit, onMenu: (() -> Unit)?, modifier: 
     val app = LocalApp.current
     // An album's cover flies to its page.
     val key = remember(item) { "row:" + item.key }
-    Row(modifier.fillMaxWidth().combinedClickable(onClick = { if (item !is Song) app.flight = key; onClick() }, onLongClick = onMenu).padding(start = 16.dp, end = 4.dp, top = 7.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().combinedClickable(onClick = { if (item !is Song) app.flight = key; onClick() }, onLongClick = onMenu).padding(start = Look.side, end = 4.dp, top = Look.row, bottom = Look.row), verticalAlignment = Alignment.CenterVertically) {
         if (index != null) {
             Box(Modifier.width(30.dp), contentAlignment = Alignment.Center) {
                 if (playingThis) NowPlayingBars(Modifier.size(17.dp, 15.dp), Pal.accent) else Text("${index}", color = Dim, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -157,18 +162,18 @@ fun ItemRow(item: YTItem, onClick: () -> Unit, onMenu: (() -> Unit)?, modifier: 
             Spacer(Modifier.width(12.dp))
         } else {
             val shape = if (item is ArtistItem) CircleShape else RoundedCornerShape(Pal.corner)
-            Box(Modifier.size(50.dp)) {
+            Box(Modifier.size(Look.cover)) {
                 Thumb(item.thumbnail, Modifier.flies(if (app.flight == key) "cover" else null, shape).fillMaxSize(), 160, shape, if (item is ArtistItem) Icons.Rounded.Person else Icons.Rounded.MusicNote)
                 if (playingThis) Box(Modifier.fillMaxSize().clip(shape).background(Color.Black.copy(alpha = .54f)), contentAlignment = Alignment.Center) { NowPlayingBars(Modifier.size(20.dp, 18.dp)) }
             }
             Spacer(Modifier.width(14.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Medium, fontSize = 15.5.sp, color = if (playingThis) Pal.accent else Color.Unspecified)
+            Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (Pal.minimal) FontWeight.SemiBold else FontWeight.Medium, fontSize = Look.name, color = if (playingThis) Pal.accent else Color.Unspecified)
             Row(Modifier.padding(top = 1.dp), verticalAlignment = Alignment.CenterVertically) {
                 if ((item as? Song)?.explicit == true || (item as? AlbumItem)?.explicit == true) ExplicitBadge()
                 if (downloading) Icon(Icons.Rounded.Downloading, null, Modifier.size(15.dp).padding(end = 3.dp), tint = Pal.accent)
-                Text(if (item is LocalPlaylistItem) item.subtitleText() else remember(item) { item.subtitleText() }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dim, fontSize = 13.sp)
+                Text(if (item is LocalPlaylistItem) item.subtitleText() else remember(item) { item.subtitleText() }, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dim, fontSize = Look.note)
             }
         }
         trailing?.invoke()
@@ -180,7 +185,7 @@ fun ItemRow(item: YTItem, onClick: () -> Unit, onMenu: (() -> Unit)?, modifier: 
 @Composable
 fun PillButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, enabled: Boolean = true, main: Boolean = false, onClick: () -> Unit) {
     val on = if (main) Pal.onAccent else Color.White
-    Row(modifier.height(50.dp).press(.96f, enabled, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else .4f }.clip(RoundedCornerShape(25.dp)).background(if (main) Pal.accent else Pal.chip).padding(horizontal = 16.dp),
+    Row(modifier.height(50.dp).press(.96f, enabled, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else .4f }.drop(RoundedCornerShape(25.dp), color = if (main) Pal.accent else null).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(22.dp), tint = on); Spacer(Modifier.width(7.dp))
         Text(label, color = on, fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -190,7 +195,7 @@ fun PillButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, 
 /** A small button with words only: what can be done with one row or line. */
 @Composable
 fun SmallButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, main: Boolean = false, onClick: () -> Unit) =
-    Box(modifier.height(38.dp).press(.94f, enabled, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else .4f }.clip(CircleShape).background(if (main) Pal.accent else Color.White.copy(alpha = .13f)).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+    Box(modifier.height(38.dp).press(.94f, enabled, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else .4f }.drop(CircleShape, 1.15f, if (main) Pal.accent else null).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
         Text(label, color = if (main) Pal.onAccent else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 
@@ -202,7 +207,7 @@ fun Field(value: String, onChange: (String) -> Unit, hint: String, modifier: Mod
     val shape = RoundedCornerShape(if (lines > 1) 20.dp else 25.dp)
     androidx.compose.foundation.text.BasicTextField(value, onChange, modifier.onFocusChanged { focused = it.isFocused }, singleLine = lines == 1, minLines = lines, textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 16.sp, lineHeight = 22.sp),
         cursorBrush = androidx.compose.ui.graphics.SolidColor(Pal.accent), keyboardOptions = keyboard, keyboardActions = if (onDone != null) androidx.compose.foundation.text.KeyboardActions(onAny = { onDone() }) else androidx.compose.foundation.text.KeyboardActions.Default) { inner ->
-        Box(Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(shape).background(Color.White.copy(alpha = .1f)).border(1.5.dp, edge, shape).padding(horizontal = 18.dp, vertical = 13.dp), contentAlignment = if (lines > 1) Alignment.TopStart else Alignment.CenterStart) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 50.dp).drop(shape, .8f).border(1.5.dp, edge, shape).padding(horizontal = 18.dp, vertical = 13.dp), contentAlignment = if (lines > 1) Alignment.TopStart else Alignment.CenterStart) {
             if (value.isEmpty()) Text(hint, color = Dim, fontSize = 16.sp, maxLines = lines, overflow = TextOverflow.Ellipsis)
             inner()
         }
@@ -218,19 +223,19 @@ fun ExplicitBadge() {
 
 /** Square / round card used in horizontal carousels. [place]: where it is ("shelf:index"), so its cover can fly to the page it opens. */
 @Composable
-fun ItemCard(item: YTItem, onClick: () -> Unit, onMenu: () -> Unit, width: Dp = 156.dp, place: String? = null) {
+fun ItemCard(item: YTItem, onClick: () -> Unit, onMenu: () -> Unit, width: Dp = Look.card, place: String? = null) {
     val app = LocalApp.current
     val round = item is ArtistItem
     val wide = item is Song && item.isVideo
     val key = remember(item, place) { "card:" + (place ?: "") + ":" + item.key }
-    val shape = if (round) CircleShape else RoundedCornerShape(Pal.corner + 6.dp)
+    val shape = if (round) CircleShape else RoundedCornerShape(Pal.corner + (if (Pal.minimal) 14.dp else 6.dp))
     val align = if (round) androidx.compose.ui.text.style.TextAlign.Center else null
     Column(Modifier.width(if (wide) width * 1.55f else width).press(.955f, onLongClick = onMenu) { if (item !is Song) app.flight = key; onClick() }) {
-        Thumb(item.thumbnail, Modifier.flies(if (app.flight == key) "cover" else null, shape).fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 1f), 400, shape, if (round) Icons.Rounded.Person else Icons.Rounded.Album)
-        Spacer(Modifier.height(9.dp))
-        Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, modifier = if (round) Modifier.fillMaxWidth() else Modifier, textAlign = align)
+        Thumb(item.thumbnail, Modifier.flies(if (app.flight == key) "cover" else null, shape).fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 1f), if (Pal.minimal) 544 else 400, shape, if (round) Icons.Rounded.Person else Icons.Rounded.Album)
+        Spacer(Modifier.height(if (Pal.minimal) 12.dp else 9.dp))
+        Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = if (Pal.minimal) 16.sp else 14.5.sp, modifier = if (round) Modifier.fillMaxWidth() else Modifier, textAlign = align)
         val sub = item.subtitleText()
-        if (sub.isNotBlank()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 1.dp).then(if (round) Modifier.fillMaxWidth() else Modifier), textAlign = align)
+        if (sub.isNotBlank()) Text(sub, maxLines = 1, overflow = TextOverflow.Ellipsis, color = Dim, fontSize = Look.note, modifier = Modifier.padding(top = 1.dp).then(if (round) Modifier.fillMaxWidth() else Modifier), textAlign = align)
     }
 }
 
@@ -240,9 +245,26 @@ fun ItemTile(item: YTItem, onClick: () -> Unit, onMenu: () -> Unit, modifier: Mo
     val app = LocalApp.current
     val key = remember(item) { "tile:" + item.key }
     val shape = if (item is ArtistItem) CircleShape else RoundedCornerShape(11.dp)
-    Row(modifier.height(64.dp).press(.96f, onLongClick = onMenu) { if (item !is Song) app.flight = key; onClick() }.clip(RoundedCornerShape(18.dp)).background(Pal.chip).padding(7.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.height(64.dp).press(.96f, onLongClick = onMenu) { if (item !is Song) app.flight = key; onClick() }.drop(RoundedCornerShape(18.dp)).padding(7.dp), verticalAlignment = Alignment.CenterVertically) {
         Thumb(item.thumbnail, Modifier.flies(if (app.flight == key) "cover" else null, shape).size(50.dp), 160, shape, if (item is ArtistItem) Icons.Rounded.Person else Icons.Rounded.Album)
         Text(item.title, Modifier.padding(start = 11.dp, end = 6.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, lineHeight = 16.5.sp)
+    }
+}
+
+/** The airy style's tile: the cover from edge to edge, the name over its darkened foot. */
+@Composable
+fun Poster(item: YTItem, onClick: () -> Unit, onMenu: () -> Unit, modifier: Modifier = Modifier) {
+    val app = LocalApp.current
+    val key = remember(item) { "poster:" + item.key }
+    val shape = RoundedCornerShape(28.dp)
+    Box(modifier.size(168.dp, 212.dp).press(.96f, onLongClick = onMenu) { if (item !is Song) app.flight = key; onClick() }.clip(shape)) {
+        Thumb(item.thumbnail, Modifier.flies(if (app.flight == key) "cover" else null, shape).fillMaxSize(), 544, androidx.compose.ui.graphics.RectangleShape, if (item is ArtistItem) Icons.Rounded.Person else Icons.Rounded.Album)
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.42f to Color.Transparent, .74f to Color.Black.copy(alpha = .62f), 1f to Color.Black.copy(alpha = .8f))).drawBehind { rimOf(shape.createOutline(size, layoutDirection, this), .8f, 2.dp) })
+        Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 15.dp)) {
+            Text(item.title, style = title(17), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            val sub = if (item is ArtistItem) T("Виконавець") else item.subtitleText()
+            if (sub.isNotBlank()) Text(sub, Modifier.padding(top = 2.dp), color = Color.White.copy(alpha = .74f), fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -251,11 +273,11 @@ fun ItemTile(item: YTItem, onClick: () -> Unit, onMenu: () -> Unit, modifier: Mo
 fun NavButton(item: NavItem, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val own = item.color?.let { Color(it.toInt()).copy(alpha = 1f) } ?: Color(0xff6a6a78)
     fun deep(k: Float) = androidx.compose.ui.graphics.lerp(Color(0xff14141c), own, k)
-    Box(modifier.height(78.dp).press(.95f, onClick = onClick).clip(RoundedCornerShape(18.dp)).background(Brush.linearGradient(listOf(deep(.82f), deep(.52f), deep(.3f)))).drawBehind {
+    Box(modifier.height(if (Pal.minimal) 104.dp else 78.dp).press(.95f, onClick = onClick).clip(RoundedCornerShape(if (Pal.minimal) 26.dp else 18.dp)).background(Brush.linearGradient(listOf(deep(.82f), deep(.52f), deep(.3f)))).drawBehind {
         val c = androidx.compose.ui.geometry.Offset(size.width - 4.dp.toPx(), 0f)
         drawCircle(Color.White.copy(alpha = .09f), 58.dp.toPx(), c); drawCircle(Color.White.copy(alpha = .12f), 36.dp.toPx(), c)
     }) {
-        Text(item.title, Modifier.align(Alignment.BottomStart).padding(horizontal = 14.dp, vertical = 11.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = com.example.privacymusic.ui.theme.title(15))
+        Text(item.title, Modifier.align(Alignment.BottomStart).padding(horizontal = 14.dp, vertical = 11.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = title(if (Pal.minimal) 17 else 15))
     }
 }
 
@@ -263,14 +285,14 @@ fun NavButton(item: NavItem, onClick: () -> Unit, modifier: Modifier = Modifier)
 fun ShelfHeader(title: String?, strapline: String? = null, onMore: (() -> Unit)? = null, onPlay: (() -> Unit)? = null, thumbnail: String? = null, onRefresh: (() -> Unit)? = null) {
     if (title == null && strapline == null) { Spacer(Modifier.height(8.dp)); return }
     // The title itself opens the whole shelf; what can be done with it stands on the right.
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 26.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = Look.side, end = 8.dp, top = if (Pal.minimal) 40.dp else 26.dp, bottom = if (Pal.minimal) 14.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
         if (thumbnail != null) { Thumb(thumbnail, Modifier.size(42.dp), 120, CircleShape); Spacer(Modifier.width(12.dp)) }
         Column(Modifier.weight(1f).then(if (onMore != null) Modifier.press(.97f, onClick = onMore) else Modifier)) {
             if (title != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, Modifier.weight(1f, fill = false), style = com.example.privacymusic.ui.theme.title(21), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(title, Modifier.weight(1f, fill = false), style = title(Look.shelf), maxLines = 2, overflow = TextOverflow.Ellipsis)
                 if (onMore != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, T("Більше"), Modifier.size(26.dp), tint = Dim)
             }
-            if (strapline != null) Text(strapline.lowercase().replaceFirstChar { it.titlecase() }, Modifier.padding(top = 2.dp), color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (strapline != null && !Pal.minimal) Text(strapline.lowercase().replaceFirstChar { it.titlecase() }, Modifier.padding(top = 2.dp), color = Dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (onRefresh != null) RefreshIcon(onRefresh, Dim)
         if (onPlay != null) RoundButton(onPlay, Modifier.padding(start = 4.dp, end = 6.dp).size(38.dp), color = Pal.chip) { Icon(Icons.Rounded.PlayArrow, T("Відтворити все"), Modifier.size(24.dp)) }
@@ -299,8 +321,14 @@ fun ShelfView(shelf: Shelf, actions: ItemActions, startIndex: Int = 0, numbered:
     when (shelf.style) {
         ShelfStyle.QUICK_PICKS -> {
             ShelfHeader(shelf.title, shelf.strapline, onMore, onPlay, onRefresh = onRefresh)
-            val pages = shelf.items.chunked(4)
+            val pages = shelf.items.chunked(if (Pal.minimal) 3 else 4)
             val pager = rememberPagerState { pages.size }
+            // The airy style lays them on cards of glass.
+            if (Pal.minimal) HorizontalPager(pager, contentPadding = PaddingValues(start = Look.side, end = Look.side + 18.dp), pageSpacing = 12.dp, verticalAlignment = Alignment.Top) { p ->
+                Column(Modifier.graphicsLayer { val off = kotlin.math.abs((pager.currentPage - p) + pager.currentPageOffsetFraction).coerceAtMost(1f); val k = 1f - .05f * off; scaleX = k; scaleY = k; alpha = 1f - .35f * off }.drop(RoundedCornerShape(30.dp), .8f).padding(vertical = 9.dp)) {
+                    pages[p].forEach { item -> ItemRow(item, { actions.open(item, shelf.items) }, { actions.menu(item) }) }
+                }
+            } else
             HorizontalPager(pager, pageSize = PageSize.Fixed(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp - 48.dp),
                 verticalAlignment = Alignment.Top) { p ->
                 Column(Modifier.graphicsLayer { val off = kotlin.math.abs((pager.currentPage - p) + pager.currentPageOffsetFraction).coerceAtMost(1f); alpha = 1f - .4f * off }) { pages[p].forEach { item -> ItemRow(item, { actions.open(item, shelf.items) }, { actions.menu(item) }) } }
@@ -308,8 +336,8 @@ fun ShelfView(shelf: Shelf, actions: ItemActions, startIndex: Int = 0, numbered:
         }
         ShelfStyle.CAROUSEL -> {
             ShelfHeader(shelf.title, shelf.strapline, onMore, onPlay, onRefresh = onRefresh)
-            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                itemsIndexed(shelf.items, key = { i, it -> "${i}:${it.key}" }) { i, item -> ItemCard(item, { actions.open(item, shelf.items) }, { actions.menu(item) }, place = "${shelf.id ?: shelf.title}:${i}") }
+            LazyRow(contentPadding = PaddingValues(horizontal = Look.side), horizontalArrangement = Arrangement.spacedBy(if (Pal.minimal) 18.dp else 14.dp)) {
+                itemsIndexed(shelf.items, key = { i, it -> "${i}:${it.key}" }) { i, item -> ItemCard(item, { actions.open(item, shelf.items) }, { actions.menu(item) }, if (Pal.minimal && item is ArtistItem) 164.dp else Look.card, place = "${shelf.id ?: shelf.title}:${i}") }
             }
         }
         ShelfStyle.NAV_GRID -> {
@@ -317,11 +345,11 @@ fun ShelfView(shelf: Shelf, actions: ItemActions, startIndex: Int = 0, numbered:
             // Many: rows that scroll sideways; a few: a plain two-column grid.
             val items = shelf.items.filterIsInstance<NavItem>()
             if (items.size <= 8) items.chunked(2).forEach { row ->
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.padding(horizontal = Look.side, vertical = 5.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { NavButton(it, { actions.open(it, shelf.items) }, Modifier.weight(1f)) }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
-            } else LazyHorizontalGrid(GridCells.Fixed(3), Modifier.height((3 * 78 + 20).dp), contentPadding = PaddingValues(horizontal = 16.dp),
+            } else LazyHorizontalGrid(GridCells.Fixed(3), Modifier.height((3 * (if (Pal.minimal) 104 else 78) + 20).dp), contentPadding = PaddingValues(horizontal = Look.side),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 itemsIndexed(items, key = { i, it -> "${i}:${it.key}" }) { _, item -> NavButton(item, { actions.open(item, shelf.items) }, Modifier.width(166.dp)) }
             }
@@ -329,7 +357,7 @@ fun ShelfView(shelf: Shelf, actions: ItemActions, startIndex: Int = 0, numbered:
         ShelfStyle.GRID -> {
             ShelfHeader(shelf.title, shelf.strapline, onMore)
             shelf.items.chunked(2).forEach { row ->
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(Modifier.padding(horizontal = Look.side, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     row.forEach { item -> Box(Modifier.weight(1f)) { ItemCard(item, { actions.open(item, shelf.items) }, { actions.menu(item) }, width = 400.dp, place = "grid") } }
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
@@ -338,11 +366,11 @@ fun ShelfView(shelf: Shelf, actions: ItemActions, startIndex: Int = 0, numbered:
         ShelfStyle.TOP_RESULT -> {
             ShelfHeader(shelf.title ?: T("Найкращий результат"))
             val main = shelf.items.firstOrNull() ?: return
-            Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).clip(RoundedCornerShape(24.dp)).background(Pal.chip)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = Look.side).drop(RoundedCornerShape(24.dp))) {
                 Row(Modifier.fillMaxWidth().clickable { actions.open(main, shelf.items) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Thumb(main.thumbnail, Modifier.size(84.dp), 300, if (main is ArtistItem) CircleShape else RoundedCornerShape(16.dp))
                     Column(Modifier.padding(start = 16.dp).weight(1f)) {
-                        Text(main.title, style = com.example.privacymusic.ui.theme.title(20), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(main.title, style = title(20), maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(main.subtitleText(), Modifier.padding(top = 4.dp), color = Dim, fontSize = 13.sp, maxLines = 2)
                     }
                     RoundButton({ actions.menu(main) }, Modifier.size(44.dp)) { Icon(Icons.Rounded.MoreVert, T("Більше"), tint = Dim) }
@@ -364,7 +392,7 @@ fun ShelfView(shelf: Shelf, actions: ItemActions, startIndex: Int = 0, numbered:
         }
         ShelfStyle.DESCRIPTION -> {
             ShelfHeader(shelf.title)
-            ExpandableText(shelf.text.orEmpty(), Modifier.padding(horizontal = 16.dp))
+            ExpandableText(shelf.text.orEmpty(), Modifier.padding(horizontal = Look.side))
         }
         ShelfStyle.LIST -> {
             ShelfHeader(shelf.title, shelf.strapline, onMore, onPlay)
@@ -387,16 +415,16 @@ fun ChipsRow(chips: List<Pair<String, Boolean>>, onClick: (Int) -> Unit, modifie
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val on = chips.indexOfFirst { it.second }
     // The chosen one is brought to the middle, so its neighbours can be reached.
-    LaunchedEffect(on) { if (on >= 0) list.layoutInfo.let { l -> l.visibleItemsInfo.firstOrNull { it.index == on }?.let { list.animateScrollBy(it.offset + it.size / 2f - (l.viewportEndOffset + l.viewportStartOffset) / 2f, com.example.privacymusic.ui.theme.glide()) } ?: list.animateScrollToItem(on) } }
-    LazyRow(modifier, state = list, contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LaunchedEffect(on) { if (on >= 0) list.layoutInfo.let { l -> l.visibleItemsInfo.firstOrNull { it.index == on }?.let { list.animateScrollBy(it.offset + it.size / 2f - (l.viewportEndOffset + l.viewportStartOffset) / 2f, glide()) } ?: list.animateScrollToItem(on) } }
+    LazyRow(modifier, state = list, contentPadding = PaddingValues(horizontal = Look.side), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items(chips.size) { i -> Chip(chips[i].first, chips[i].second) { onClick(i) } }
     }
 }
 
 @Composable
 fun Chip(label: String, selected: Boolean, trailing: @Composable (() -> Unit)? = null, onClick: () -> Unit) {
-    val back by androidx.compose.animation.animateColorAsState(if (selected) Color.White else Pal.chip, androidx.compose.animation.core.tween(180), label = "chip")
-    Row(Modifier.height(38.dp).press(.93f, onClick = onClick).clip(CircleShape).background(back).padding(start = 16.dp, end = if (trailing != null) 10.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    val on by androidx.compose.animation.core.animateFloatAsState(if (selected) 1f else 0f, androidx.compose.animation.core.tween(180), label = "chip")
+    Row(Modifier.height(38.dp).press(.93f, onClick = onClick).drop(CircleShape).drawBehind { if (on > 0f) drawRect(Color.White.copy(alpha = on)) }.padding(start = 16.dp, end = if (trailing != null) 10.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, color = if (selected) Color(0xff14141a) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         if (trailing != null) CompositionLocalProvider(LocalContentColor provides if (selected) Color(0xff14141a) else Color.White) { trailing() }
     }
@@ -419,8 +447,8 @@ internal fun Modifier.shine(shape: androidx.compose.ui.graphics.Shape): Modifier
 fun SkeletonRows(n: Int, modifier: Modifier = Modifier) {
     Column(modifier) {
         repeat(n) { i ->
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(50.dp).shine(RoundedCornerShape(Pal.corner)))
+            Row(Modifier.fillMaxWidth().padding(horizontal = Look.side, vertical = Look.row), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(Look.cover).shine(RoundedCornerShape(Pal.corner)))
                 Column(Modifier.padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.fillMaxWidth(.42f + (i * 17 % 30) / 100f).height(13.dp).shine(CircleShape)); Box(Modifier.fillMaxWidth(.26f + (i * 11 % 20) / 100f).height(11.dp).shine(CircleShape))
                 }
@@ -431,9 +459,9 @@ fun SkeletonRows(n: Int, modifier: Modifier = Modifier) {
 @Composable
 fun SkeletonShelf() {
     Column {
-        Box(Modifier.padding(start = 16.dp, top = 28.dp, bottom = 14.dp).size(190.dp, 22.dp).shine(CircleShape))
-        Row(Modifier.padding(start = 16.dp).wrapContentWidth(Alignment.Start, unbounded = true), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            repeat(3) { Column { Box(Modifier.size(156.dp).shine(RoundedCornerShape(Pal.corner + 6.dp))); Box(Modifier.padding(top = 10.dp).size(110.dp, 13.dp).shine(CircleShape)) } }
+        Box(Modifier.padding(start = Look.side, top = 28.dp, bottom = 14.dp).size(190.dp, 22.dp).shine(CircleShape))
+        Row(Modifier.padding(start = Look.side).wrapContentWidth(Alignment.Start, unbounded = true), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            repeat(3) { Column { Box(Modifier.size(Look.card).shine(RoundedCornerShape(Pal.corner + 6.dp))); Box(Modifier.padding(top = 10.dp).size(110.dp, 13.dp).shine(CircleShape)) } }
         }
     }
 }
@@ -441,7 +469,7 @@ fun SkeletonShelf() {
 @Composable
 fun ErrorBox(message: String, retry: (() -> Unit)?, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(76.dp).clip(CircleShape).background(Pal.chip), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.CloudOff, null, Modifier.size(34.dp), tint = Dim) }
+        Box(Modifier.size(76.dp).drop(CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.CloudOff, null, Modifier.size(34.dp), tint = Dim) }
         Spacer(Modifier.height(16.dp))
         Text(message, color = Dim, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         if (retry != null) PillButton(Icons.Rounded.Refresh, T("Повторити"), Modifier.padding(top = 16.dp), onClick = retry)
@@ -451,9 +479,9 @@ fun ErrorBox(message: String, retry: (() -> Unit)?, modifier: Modifier = Modifie
 @Composable
 fun EmptyState(icon: ImageVector, title: String, text: String, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(84.dp).clip(CircleShape).background(Pal.chip), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(38.dp), tint = Pal.accent) }
+        Box(Modifier.size(84.dp).drop(CircleShape), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(38.dp), tint = Pal.accent) }
         Spacer(Modifier.height(18.dp))
-        Text(title, style = com.example.privacymusic.ui.theme.title(19), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(title, style = title(19), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(6.dp))
         Text(text, color = Dim, textAlign = androidx.compose.ui.text.style.TextAlign.Center, fontSize = 14.sp)
     }

@@ -20,6 +20,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.CircularProgressIndicator
@@ -37,6 +38,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
@@ -69,12 +71,12 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
-private fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
-private fun mix(a: Rect, b: Rect, t: Float) = Rect(mix(a.left, b.left, t), mix(a.top, b.top, t), mix(a.right, b.right, t), mix(a.bottom, b.bottom, t))
-private fun part(v: Float, from: Float, to: Float) = ((v - from) / (to - from)).coerceIn(0f, 1f)
+internal fun mix(a: Float, b: Float, t: Float) = a + (b - a) * t
+internal fun mix(a: Rect, b: Rect, t: Float) = Rect(mix(a.left, b.left, t), mix(a.top, b.top, t), mix(a.right, b.right, t), mix(a.bottom, b.bottom, t))
+internal fun part(v: Float, from: Float, to: Float) = ((v - from) / (to - from)).coerceIn(0f, 1f)
 
 /** Drawn, and touched, only while [shown]; it stays composed, so showing it costs nothing. */
-private fun Modifier.placedWhen(shown: () -> Boolean) = layout { m, c -> val p = m.measure(c); layout(p.width, p.height) { if (shown()) p.place(0, 0) } }
+internal fun Modifier.placedWhen(shown: () -> Boolean) = layout { m, c -> val p = m.measure(c); layout(p.width, p.height) { if (shown()) p.place(0, 0) } }
 
 /** Play turns into pause and back. */
 @Composable
@@ -114,24 +116,31 @@ private fun SongTitle(s: Song, modifier: Modifier = Modifier, content: @Composab
 // The dock's row
 // ---------------------------------------------------------------------------------------------
 
-/** The song in the dock. Up: the player follows the finger. Sideways: previous / next. The ring is the song's progress. */
+/** What a song in the dock does under a finger, the phone's own and the computer's. Up: the player follows. Sideways: previous / next. */
 @Composable
-fun MiniPlayer(onOpen: () -> Unit) {
+internal fun Modifier.dockRow(swipe: Animatable<Float, AnimationVector1D>, previous: () -> Unit, next: () -> Unit, open: () -> Unit): Modifier {
+    val app = LocalApp.current
+    val scope = rememberCoroutineScope()
+    return clickable(remember { MutableInteractionSource() }, null, onClickLabel = T("Відкрити плеєр"), onClick = open)
+        .draggable(rememberDraggableState { app.dragSheet(it) }, Orientation.Vertical, onDragStarted = { app.startSheetDrag() }, onDragStopped = { app.releaseSheet(it) })
+        .draggable(rememberDraggableState { d -> scope.launch { swipe.snapTo(swipe.value + d) } }, Orientation.Horizontal, onDragStopped = { v ->
+            if (swipe.value < -120 || v < -1500) next() else if (swipe.value > 120 || v > 1500) previous()
+            swipe.animateTo(0f, glide())
+        })
+}
+
+/** The song in the dock. The ring is the song's progress. */
+@Composable
+fun MiniPlayer(small: Boolean = false, onOpen: () -> Unit) {
     val song by Playback.current.collectAsState()
     val playing by Playback.isPlaying.collectAsState()
     val buffering by Playback.buffering.collectAsState()
     val progress = rememberProgress()
     val s = song ?: return
     val app = LocalApp.current
-    val scope = rememberCoroutineScope()
     val swipe = remember { Animatable(0f) }
     val shown by remember { derivedStateOf { app.sheet.value < .001f } }
-    Row(Modifier.fillMaxWidth().height(MINI.dp).clickable(remember { MutableInteractionSource() }, null, onClickLabel = T("Відкрити плеєр"), onClick = onOpen)
-        .draggable(rememberDraggableState { app.dragSheet(it) }, Orientation.Vertical, onDragStarted = { app.startSheetDrag() }, onDragStopped = { app.releaseSheet(it) })
-        .draggable(rememberDraggableState { d -> scope.launch { swipe.snapTo(swipe.value + d) } }, Orientation.Horizontal, onDragStopped = { v ->
-            if (swipe.value < -120 || v < -1500) app.next() else if (swipe.value > 120 || v > 1500) app.previous()
-            swipe.animateTo(0f, glide())
-        }).padding(start = 9.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(MINI.dp).dockRow(swipe, app::previous, app::next, onOpen).padding(start = 9.dp, end = 5.dp), verticalAlignment = Alignment.CenterVertically) {
         // The player draws this cover while it grows out of here.
         Thumb(s.thumbnail, Modifier.size(45.dp).onGloballyPositioned { app.smallCover = it.boundsInRoot() }.graphicsLayer { alpha = if (shown) 1f else 0f }, 160, RoundedCornerShape(13.dp))
         SongTitle(s, Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { translationX = swipe.value / 2.4f; alpha = 1f - (abs(swipe.value) / 520f).coerceAtMost(.7f) }) {
@@ -149,7 +158,7 @@ fun MiniPlayer(onOpen: () -> Unit) {
             if (buffering && playing) CircularProgressIndicator(Modifier.size(40.dp), color = accent, strokeWidth = 2.6.dp, trackColor = Color.Transparent)
             PlayPause(playing, 24.dp)
         }
-        RoundButton(app::next, Modifier.size(46.dp)) { Icon(Icons.Rounded.SkipNext, T("Наступна"), Modifier.size(28.dp)) }
+        AnimatedVisibility(!small) { RoundButton(app::next, Modifier.size(46.dp)) { Icon(Icons.Rounded.SkipNext, T("Наступна"), Modifier.size(28.dp)) } }
     }
 }
 
@@ -160,7 +169,7 @@ fun MiniPlayer(onOpen: () -> Unit) {
 internal enum class PlayerTab(private val raw: String) { QUEUE("Далі"), LYRICS("Текст"), RELATED("Схожі"), ABOUT("Про пісню"); val label: String get() = T(raw) }
 
 /** The shape of the player on its way from the dock (a rounded bar) to the whole screen. */
-private class Growing(private val dock: Rect, private val p: Float, private val radius: Float) : Shape {
+internal class Growing(private val dock: Rect, private val p: Float, private val radius: Float) : Shape {
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val full = Rect(0f, 0f, size.width, size.height)
         val from = if (dock.isEmpty) Rect(0f, size.height * .9f, size.width, size.height) else dock
@@ -204,12 +213,12 @@ fun PlayerSheet() {
         Box(Modifier.fillMaxSize().graphicsLayer {
             val p = app.sheet.value.coerceIn(0f, 1f)
             alpha = (p * 7f).coerceAtMost(1f); clip = p < .999f
-            if (clip) shape = Growing(app.dock, p, 28.dp.toPx())
+            if (clip) shape = Growing(app.dock, p, app.dockRound.dp.toPx())
         }.background(Pal.bg).pointerInput(Unit) {}) {
             Light(Aura.current, 1f, listOf(.10f, .30f, .74f), drift = { drift.floatValue })
         }
         // What is on the sheet is not seen outside of it while it grows.
-        BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { val p = app.sheet.value.coerceIn(0f, 1f); clip = p < .999f; if (clip) shape = Growing(app.dock, p, 28.dp.toPx()) }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).statusBarsPadding().navigationBarsPadding()) {
+        BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { val p = app.sheet.value.coerceIn(0f, 1f); clip = p < .999f; if (clip) shape = Growing(app.dock, p, app.dockRound.dp.toPx()) }.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).statusBarsPadding().navigationBarsPadding()) {
             val wide = maxWidth > maxHeight
             val roomy = maxHeight > 660.dp
             // Pieces appear one after another on the way up.
@@ -262,7 +271,7 @@ fun PlayerSheet() {
                 transformOrigin = TransformOrigin(0f, 0f)
                 translationX = at.left; translationY = at.top; scaleX = at.width / size.width; scaleY = scaleX
                 alpha = if (flying) 1f else 0f
-                clip = true; shape = RoundedCornerShape(CornerRadius(mix(13.dp.toPx(), mix(COVER_R.dp.toPx(), 12.dp.toPx(), q), p) / scaleX.coerceAtLeast(.05f)).x)
+                clip = true; shape = RoundedCornerShape(CornerRadius(mix(13.dp.toPx(), mix(coverRound.dp.toPx(), 12.dp.toPx(), q), p) / scaleX.coerceAtLeast(.05f)).x)
                 shadowElevation = 22.dp.toPx() * p * (1 - q)
             }, 1080, RectangleShape, small = 160)
         }
@@ -272,7 +281,8 @@ fun PlayerSheet() {
 }
 
 private const val PAUSED = .84f
-private const val COVER_R = 26
+/** The radius of the big cover (dp). */
+internal val coverRound: Int get() = if (Pal.minimal) 34 else 26
 
 /** Top row: where the music comes from — or, with a panel open, the song itself next to its small cover. */
 @Composable
@@ -286,7 +296,7 @@ private fun PlayerHeader(s: Song, open: () -> Float, modifier: Modifier, close: 
             Row(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - part(open(), 0f, .4f) }, verticalAlignment = Alignment.CenterVertically) {
                 RoundButton(close, Modifier.size(48.dp), enabled = !paneled) { Icon(Icons.Rounded.KeyboardArrowDown, T("Згорнути"), Modifier.size(32.dp)) }
                 Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
-                    if (title != null) { Text(T("Відтворення з"), fontSize = 12.sp, color = Color.White.copy(alpha = .62f)); Text(title!!, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    if (title != null && !Pal.minimal) { Text(T("Відтворення з"), fontSize = 12.sp, color = Color.White.copy(alpha = .62f)); Text(title!!, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
             Column(Modifier.padding(start = 70.dp).graphicsLayer { val k = part(open(), .5f, 1f); alpha = k; translationX = (1 - k) * 24.dp.toPx() }) {
@@ -295,10 +305,10 @@ private fun PlayerHeader(s: Song, open: () -> Float, modifier: Modifier, close: 
             }
         }
         if (paneled) { Heart(liked) { app.like(s, liked) }; RoundButton(close, Modifier.size(48.dp)) { Icon(Icons.Rounded.KeyboardArrowDown, T("Згорнути"), Modifier.size(32.dp)) } }
-        else {
+        else BarGroup {
             DevicesButton()
-            RoundButton(openExtras, Modifier.size(48.dp)) { Icon(Icons.Rounded.Tune, T("Додатково")) }
-            RoundButton({ app.menu = AppController.MenuRequest(s) }, Modifier.size(48.dp)) { Icon(Icons.Rounded.MoreVert, T("Більше")) }
+            RoundButton(openExtras, Modifier.size(46.dp)) { Icon(Icons.Rounded.Tune, T("Додатково")) }
+            RoundButton({ app.menu = AppController.MenuRequest(s) }, Modifier.size(46.dp)) { Icon(Icons.Rounded.MoreVert, T("Більше")) }
         }
     }
 }
@@ -324,7 +334,7 @@ private fun CoverAndTitle(s: Song, lively: Boolean, live: Boolean, modifier: Mod
         // On a phone lying on its side the cover needs the room more.
         val chips = !Pal.minimal && maxHeight > 340.dp
         val under = if (chips) 142.dp else 92.dp
-        val side = minOf(maxWidth - (if (Pal.minimal) 48.dp else 60.dp), maxHeight - under - 14.dp).coerceAtLeast(80.dp)
+        val side = minOf(maxWidth - (if (Pal.minimal) 36.dp else 60.dp), maxHeight - under - 14.dp).coerceAtLeast(80.dp)
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(side).onGloballyPositioned { val b = it.boundsInRoot(); if (b != app.bigCover) app.bigCover = b })
@@ -334,11 +344,21 @@ private fun CoverAndTitle(s: Song, lively: Boolean, live: Boolean, modifier: Mod
                     Thumb(one.thumbnail, Modifier.fillMaxSize().graphicsLayer {
                         val off = (pager.currentPage - page) + pager.currentPageOffsetFraction; val a = abs(off).coerceAtMost(1f)
                         val k = mix(still, .82f, a); scaleX = k; scaleY = k; rotationY = off.coerceIn(-1f, 1f) * 16f; alpha = 1f - .45f * a; cameraDistance = 14f * density
-                        shadowElevation = 22.dp.toPx() * (1 - a); shape = RoundedCornerShape(COVER_R.dp); clip = true
+                        shadowElevation = 22.dp.toPx() * (1 - a); shape = RoundedCornerShape(coverRound.dp); clip = true
                     }, 1080, RectangleShape, small = 160)
                 }
             }
-            Column(titled(Modifier.fillMaxWidth().height(under))) {
+            // The airy style: the name in the middle, what can be done with the song on both sides of it.
+            if (Pal.minimal) Row(titled(Modifier.fillMaxWidth().height(under)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                RoundButton({ app.addToPlaylist = listOf(s) }, Modifier.size(50.dp)) { Icon(Icons.Rounded.PlaylistAdd, T("Зберегти"), Modifier.size(28.dp), tint = Color.White.copy(alpha = .84f)) }
+                SongTitle(s, Modifier.weight(1f)) { x ->
+                    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(x.title, Modifier.softSides(12.dp).basicMarquee(initialDelayMillis = 2500).padding(horizontal = 12.dp), style = title(27), maxLines = 1)
+                        Text(x.artistText, Modifier.padding(top = 4.dp).clickable(remember { MutableInteractionSource() }, null, enabled = x.artists.any { it.id != null }) { x.artists.firstNotNullOfOrNull { it.id }?.let { close(); app.browse(it) } }, color = Color.White.copy(alpha = .7f), fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                Heart(liked, size = 28.dp) { app.like(s, liked) }
+            } else Column(titled(Modifier.fillMaxWidth().height(under))) {
                 Row(Modifier.padding(start = 26.dp, end = 14.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     SongTitle(s, Modifier.weight(1f)) { x ->
                         Column {
@@ -369,10 +389,19 @@ private fun CoverAndTitle(s: Song, lively: Boolean, live: Boolean, modifier: Mod
 
 @Composable
 private fun ActionChip(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(Modifier.height(38.dp).press(.93f, onClick = onClick).clip(CircleShape).background(Color.White.copy(alpha = .13f)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.height(38.dp).press(.93f, onClick = onClick).drop(CircleShape, 1.15f).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(7.dp)); Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
     }
 }
+
+/** The airy style's buttons: three large signs. */
+@Composable
+internal fun LargeButtons(playing: Boolean, buffering: Boolean, previous: () -> Unit, toggle: () -> Unit, next: () -> Unit, modifier: Modifier) =
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(34.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+        RoundButton(previous, Modifier.size(70.dp)) { Icon(Icons.Rounded.SkipPrevious, T("Попередня"), Modifier.size(54.dp)) }
+        RoundButton(toggle, Modifier.size(92.dp)) { if (buffering && playing) CircularProgressIndicator(Modifier.size(50.dp), color = Color.White, strokeWidth = 4.dp) else PlayPause(playing, 78.dp) }
+        RoundButton(next, Modifier.size(70.dp)) { Icon(Icons.Rounded.SkipNext, T("Наступна"), Modifier.size(54.dp)) }
+    }
 
 /** Shuffle · previous · play · next · repeat. The big button is a circle at rest and tightens into a soft square while music plays. */
 @Composable
@@ -386,7 +415,8 @@ private fun Transport(playing: Boolean, buffering: Boolean, modifier: Modifier) 
         val dot by animateFloatAsState(if (on) 1f else 0f, bounce(), label = "dot")
         Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 5.dp).size(4.5.dp).graphicsLayer { scaleX = dot; scaleY = dot }.background(tint, CircleShape))
     }
-    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+    // The airy style: three large signs and nothing else (shuffle and repeat stand over the queue).
+    if (Pal.minimal) LargeButtons(playing, buffering, app::previous, Playback::toggle, app::next, modifier) else Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
         toggle(shuffle, Icons.Rounded.Shuffle, T("Перемішати")) { Playback.toggleShuffle(); app.toast(if (!shuffle) T("Перемішування увімкнено") else T("Перемішування вимкнено")) }
         RoundButton(app::previous, Modifier.size(60.dp)) { Icon(Icons.Rounded.SkipPrevious, T("Попередня"), Modifier.size(42.dp)) }
         val corner by animateDpAsState(if (playing) 27.dp else 38.dp, bounce(), label = "play")
@@ -399,28 +429,32 @@ private fun Transport(playing: Boolean, buffering: Boolean, modifier: Modifier) 
     }
 }
 
-/** The four panels as one strip; the light patch glides to the open one, and tapping it again brings the cover back. */
+/** The four panels as one strip; a drop glides to the open one, and tapping it again brings the cover back. The airy style has signs instead of words. */
 @Composable
 private fun PanelTabs(open: PlayerTab?, modifier: Modifier, onPick: (PlayerTab) -> Unit) =
-    Segments(PlayerTab.entries.size, open?.ordinal ?: -1, { onPick(PlayerTab.entries[it]) }, modifier.fillMaxWidth(), 46.dp) { i, on ->
-        Text(PlayerTab.entries[i].label, color = if (on) Color(0xff14141a) else Color.White.copy(alpha = .84f), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (Pal.minimal) Segments(PlayerTab.entries.size, open?.ordinal ?: -1, { onPick(PlayerTab.entries[it]) }, modifier.padding(horizontal = 22.dp).fillMaxWidth(), 56.dp) { i, on ->
+        val t = PlayerTab.entries[i]
+        Icon(when (t) { PlayerTab.QUEUE -> Icons.AutoMirrored.Rounded.QueueMusic; PlayerTab.LYRICS -> Icons.Rounded.Lyrics; PlayerTab.RELATED -> Icons.Rounded.AutoAwesome; PlayerTab.ABOUT -> Icons.Rounded.Info }, t.label, Modifier.size(25.dp), tint = if (on) Pal.picked else Color.White.copy(alpha = .84f))
+    } else Segments(PlayerTab.entries.size, open?.ordinal ?: -1, { onPick(PlayerTab.entries[it]) }, modifier.fillMaxWidth(), 46.dp) { i, on ->
+        Text(PlayerTab.entries[i].label, color = if (on) Pal.picked else Color.White.copy(alpha = .84f), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 
 /**
  * The time line. What has been played is a wave that moves while the music does and lies flat on pause; touched, it
- * straightens and grows, and the song jumps when the finger is lifted.
+ * straightens and grows, and the song jumps when the finger is lifted. In the airy style it is a plain bar without a knob.
  */
 @Composable
 internal fun SeekLine(pos: () -> Long, dur: Long, moving: Boolean, modifier: Modifier = Modifier, onSeek: (Long) -> Unit) {
     var drag by remember { mutableStateOf<Float?>(null) }
     fun part() = if (dur > 0) (pos().toFloat() / dur).coerceIn(0f, 1f) else 0f
     val seek by rememberUpdatedState(onSeek)
+    val plain = Pal.minimal
     val wave by animateFloatAsState(if (moving && drag == null) 1f else 0f, tween(520, easing = SoftOut), label = "wave")
     val grown by animateFloatAsState(if (drag != null) 1f else 0f, bounce(), label = "grown")
     val phase = remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(moving) {
+    LaunchedEffect(moving, plain) {
         var last = 0L
-        if (moving) while (true) withFrameNanos { if (last == 0L) last = it else if (it - last >= 22_000_000L) { phase.floatValue = (phase.floatValue + (it - last).toFloat() / 1e9f * 4.2f) % (2f * PI.toFloat()); last = it } }
+        if (moving && !plain) while (true) withFrameNanos { if (last == 0L) last = it else if (it - last >= 22_000_000L) { phase.floatValue = (phase.floatValue + (it - last).toFloat() / 1e9f * 4.2f) % (2f * PI.toFloat()); last = it } }
     }
     fun jump(k: Float) = seek((k * dur).toLong())
     Column(modifier) {
@@ -437,6 +471,11 @@ internal fun SeekLine(pos: () -> Long, dur: Long, moving: Boolean, modifier: Mod
                 }
             }) {
             val k = drag ?: part()
+            if (plain) {
+                val h = mix(7.dp.toPx(), 15.dp.toPx(), grown.coerceIn(0f, 1.2f)); val y = (size.height - h) / 2; val r = CornerRadius(h / 2)
+                clipPath(Path().apply { addRoundRect(RoundRect(0f, y, size.width, y + h, r)) }) { drawRect(Color.White.copy(alpha = .22f)); drawRect(Color.White.copy(alpha = mix(.8f, 1f, grown.coerceIn(0f, 1f))), size = Size(size.width * k, size.height)) }
+                return@Canvas
+            }
             val mid = size.height / 2; val x = size.width * k; val line = mix(4.6.dp.toPx(), 7.dp.toPx(), grown)
             val gap = 7.dp.toPx()
             if (x + gap < size.width) drawLine(Color.White.copy(alpha = .24f), Offset(x + gap, mid), Offset(size.width - line / 2, mid), line, StrokeCap.Round)

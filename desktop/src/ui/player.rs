@@ -158,7 +158,7 @@ pub fn PlayerBar() -> Element {
 pub static SKIP: GlobalSignal<i32> = Signal::global(|| 1);
 
 /// Volume: speaker button (mute / back to the previous level) and a slider. In a narrow window the slider doesn't fit
-/// in the bar: the button then opens it upright in a small pop-up. The wheel over either changes it in 5 % steps.
+/// in the bar: the button then opens it upright in a small pop-up. The wheel over either changes it in 5 % steps (assets/ui.js).
 #[component]
 fn VolumeControl() -> Element {
     let s = SETTINGS.read();
@@ -169,12 +169,12 @@ fn VolumeControl() -> Element {
     let icon = if vol <= 0.001 { "volume_off" } else if vol < 0.5 { "volume_down" } else { "volume_up" };
     let mut pop = use_signal(|| false);
     let apply = move |v: f32| { let v = v.clamp(0.0, max / 100.0); playback::set_volume(v); *SETTINGS.write() = crate::settings::get(); };
-    let wheel = move |e: WheelEvent| { let dy = e.delta().strip_units().y; if dy != 0.0 { e.prevent_default(); apply(SETTINGS.peek().volume + if dy < 0.0 { 0.05 } else { -0.05 }) } };
     let class = if pct > 100.0 { "volume boosted" } else { "volume" };
     let style = format!("--p:{}%", vol * 10000.0 / max);
     let title = tr!("Гучність {0}%", pct);
     rsx! {
-        div { class: "vol", onwheel: wheel,
+        // The wheel over it: assets/ui.js. (One such handler here and the page asked for leave at every step of the wheel, anywhere.)
+        div { class: "vol",
             button { class: "icon-btn vol-mute", title: if vol > 0.001 { tr!("Вимкнути звук") } else { tr!("Увімкнути звук") },
                 onclick: move |_| { playback::toggle_mute(); *SETTINGS.write() = crate::settings::get() }, Icon { name: icon, size: 21 } }
             button { class: if *pop.read() { "icon-btn vol-pop-btn on" } else { "icon-btn vol-pop-btn" }, title: "{title}",
@@ -437,7 +437,7 @@ pub fn SidePanel() -> Element {
     let l2 = last.clone();
     use_effect(use_reactive!(|open| {
         let last = l2.clone();
-        if open.is_none() && last.get().is_some() { spawn(async move { sleep_ms(paced_ms(270)).await; if PANEL.peek().is_none() { last.set(None); gone += 1 } }); }
+        if open.is_none() && last.get().is_some() { spawn(async move { sleep_ms(paced_ms(330) + 260).await; if PANEL.peek().is_none() { last.set(None); gone += 1 } }); }
     }));
     let Some(tab) = last.get() else { return rsx! {} };
     let song = PSTATE.read().current().cloned();
@@ -1150,7 +1150,6 @@ fn EqPopover() -> Element {
                             let v = gains[i];
                             rsx! {
                                 div { class: "eq-band",
-                                    onwheel: move |e| { e.prevent_default(); let d = if e.delta().strip_units().y < 0.0 { 1.0 } else { -1.0 }; let mut g = gains; g[i] = (g[i] + d).clamp(-12.0, 12.0); store(g, sid2.clone(), song_mode) },
                                     ondoubleclick: move |_| { let mut g = gains; g[i] = 0.0; store(g, sid3.clone(), song_mode) },
                                     span { class: if v.abs() > 0.05 { "eq-val on" } else { "eq-val" }, {format!("{:+.0}", v)} }
                                     div { class: "eq-track",

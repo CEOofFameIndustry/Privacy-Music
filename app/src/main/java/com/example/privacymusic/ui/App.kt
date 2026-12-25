@@ -60,6 +60,8 @@ class AppController(val nav: NavHostController, val scope: CoroutineScope, val s
     var sheetHeight = 2000f
     /** Where the dock, its small cover and the player's big cover lie (px, in the window): the player grows from one to the other. */
     var dock by mutableStateOf(androidx.compose.ui.geometry.Rect.Zero)
+    /** The radius of that place (dp). */
+    var dockRound = 28f
     var smallCover by mutableStateOf(androidx.compose.ui.geometry.Rect.Zero)
     var bigCover by mutableStateOf(androidx.compose.ui.geometry.Rect.Zero)
     /** The small cover in the player's corner (its left and top, px), and the screen's density. */
@@ -81,6 +83,8 @@ class AppController(val nav: NavHostController, val scope: CoroutineScope, val s
     }
     /** The tabs of the dock are folded away (the page is being scrolled down). */
     var tabsFolded by mutableStateOf(false)
+    /** The dock and the player show the music of a computer. */
+    var remote = false
     /** Which way the last skip went (1 = next, −1 = previous): titles and covers move that way. */
     var skip by mutableIntStateOf(1)
     fun next() { skip = 1; Playback.next() }
@@ -230,7 +234,11 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
     // Music playing on the paired computer replaces the mini player (with remote controls), like Spotify Connect.
     val remoteDevice = com.example.privacymusic.ui.screens.rememberRemoteDevice()
 
-    LaunchedEffect(current?.thumbnail) { com.example.privacymusic.ui.theme.Aura.follow(ctx, current?.thumbnail) }
+    // The light comes from the cover of what plays, here or on the computer.
+    val cover = remoteDevice?.remote?.song?.thumbnail ?: current?.thumbnail
+    LaunchedEffect(cover) { com.example.privacymusic.ui.theme.Aura.follow(ctx, cover) }
+    // The computer has gone (and its music was not taken over here), or there is nothing to play: its player goes back into the dock.
+    LaunchedEffect(remoteDevice?.id, current == null) { if (app.playerOpen && remoteDevice == null && (current == null || app.remote && !Playback.isPlaying.value)) app.playerOpen = false; app.remote = remoteDevice != null }
 
     // Screens are transparent over one shared background, so two pages must never be seen on top of each other: the old
     // one is gone (90 ms) before the new one is more than a hint. Deeper pages come from the right, back from the left,
@@ -260,12 +268,13 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
         slideOutHorizontally(tween(200, easing = LinearEasing)) { it }
     }
 
-    val glass = rememberGlass()
+    // The dock looks at the page; menus and dialogs (windows of their own) at all there is: the page, the dock, the player.
+    val glass = rememberGlass(); val all = rememberGlass()
     val density = androidx.compose.ui.platform.LocalDensity.current
     app.scale = density.density
     val songOn = current != null || remoteDevice != null
     val low = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < LOW
-    val dockHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 8.dp + (if (low) MINI.dp else TABS.dp + (if (songOn) MINI.dp else 0.dp))
+    val dockHeight = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + dockSize(songOn, low)
     // Scrolling down folds the tabs of the dock away, scrolling up brings them back.
     val folding = remember {
         object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
@@ -282,8 +291,8 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
     }
     LaunchedEffect(backStack?.id) { app.tabsFolded = false; folding.way = 0f }
 
-    CompositionLocalProvider(LocalApp provides app, LocalDock provides dockHeight) {
-        Surface(Modifier.fillMaxSize(), color = Pal.bg, contentColor = Color.White) { Box(Modifier.fillMaxSize().onSizeChanged { app.sheetHeight = it.height.toFloat().coerceAtLeast(1f) }) {
+    CompositionLocalProvider(LocalApp provides app, LocalDock provides dockHeight, LocalGlass provides all) {
+        Surface(Modifier.fillMaxSize(), color = Pal.bg, contentColor = Color.White) { Box(Modifier.fillMaxSize().underGlass(all).onSizeChanged { app.sheetHeight = it.height.toFloat().coerceAtLeast(1f) }) {
             Box(Modifier.fillMaxSize().underGlass(glass).graphicsLayer { val k = 1f - .05f * app.sheet.value.coerceIn(0f, 1f); scaleX = k; scaleY = k }) {
                 AppBackground()
                 SharedTransitionLayout(Modifier.nestedScroll(folding)) { CompositionLocalProvider(LocalShared provides this) {
@@ -320,6 +329,7 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
                       }
   }
                 } }
+                DockShade()
             }
             fun onTab(route: String) {
                 // A screen belongs to the tab whose root is below it in the back stack (Settings opened from
@@ -330,10 +340,10 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
             }
             Dock(glass, currentTab, current != null, remoteDevice, ::onTab)
             // The player is one sheet driven by app.sheet: it grows out of the dock and tracks the finger both ways.
-            PlayerSheet()
+            if (remoteDevice != null) com.example.privacymusic.ui.screens.RemotePlayer(remoteDevice) else PlayerSheet()
             // Messages: over the dock, or under the player's top row while it is open (its buttons are at the bottom).
             SnackbarHost(snackbar, if (app.playerOpen) Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 68.dp, start = 14.dp, end = 14.dp)
-                else Modifier.align(Alignment.BottomCenter).padding(bottom = dockHeight + 10.dp, start = 14.dp, end = 14.dp)) { Note(it) }
+                else Modifier.align(Alignment.BottomCenter).padding(bottom = dockHeight + 10.dp, start = 14.dp, end = 14.dp)) { Note(it, glass) }
             // Registered AFTER the NavHost, so Back / the back gesture closes the player instead of popping the page
             // underneath it. With predictive back the player follows the gesture down.
             // Composed only while the player is open, so its callback is added at that moment and is always the newest
@@ -361,10 +371,12 @@ private fun AnimatedVisibilityScope.Page(content: @Composable () -> Unit) { Comp
 
 /** A short message over the dock. */
 @Composable
-private fun Note(data: SnackbarData) {
+private fun Note(data: SnackbarData, page: Glass) {
     val shape = RoundedCornerShape(24.dp)
-    Row(Modifier.shadow(18.dp, shape).clip(shape).background(Color.White).padding(start = 20.dp, end = if (data.visuals.actionLabel != null) 8.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(data.visuals.message, Modifier.weight(1f, fill = false).padding(vertical = 13.dp), color = Color(0xff14141a), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        data.visuals.actionLabel?.let { TextButton(onClick = data::performAction) { Text(it, color = Color(0xffc03028), fontWeight = FontWeight.Bold) } }
+    // Clear glass over the page; over the player (which is not what the glass looks at) and with the glass off, white.
+    val clear = liquid && !LocalApp.current.playerOpen
+    Row(Modifier.then(if (clear) Modifier.glass(page, shape, tint = .5f).clip(shape) else Modifier.shadow(18.dp, shape).clip(shape).background(Color.White)).padding(start = 20.dp, end = if (data.visuals.actionLabel != null) 8.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(data.visuals.message, Modifier.weight(1f, fill = false).padding(vertical = 13.dp), color = if (clear) Color.White else Color(0xff14141a), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        data.visuals.actionLabel?.let { TextButton(onClick = data::performAction) { Text(it, color = if (clear) Pal.accent else Color(0xffc03028), fontWeight = FontWeight.Bold) } }
     }
 }

@@ -454,6 +454,7 @@ pub fn Appearance() -> Element {
                     button { class: if light { "on" } else { "" }, onclick: move |_| set(|s| { s.theme_bg = 0xf6f5fa; if s.theme_accent == 0xffffff { s.theme_accent = crate::settings::EMBER } }), {tr!("Світла")} }
                 }
                 Toggle { icon: "blur_on", title: tr!("Живе світло"), sub: Some(tr!("Вікно підсвічується кольорами обкладинки, що грає")), on: s.theme_aura, onchange: move |v| set(|s| s.theme_aura = v) }
+                Toggle { icon: "water_drop", title: tr!("Рідке скло"), sub: Some(tr!("Панелі, меню й кнопки з прозорого скла, край якого заломлює те, що довкола. Без нього вони матові")), on: s.theme_glass, onchange: move |v| set(|s| s.theme_glass = v) }
             }
             MotionSettings {}
             Group { title: tr!("Колір фону"),

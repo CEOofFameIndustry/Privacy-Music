@@ -338,7 +338,22 @@ impl PartialEq for RowQueue {
 }
 
 /// The song the pointer rests on (its stream is resolved ahead after a moment).
-static HOVER: GlobalSignal<String> = Signal::global(String::new);
+/// Where the glass things of the page lie (assets/glass.js), for the shader that bends the picture at their rims.
+#[component]
+pub fn GlassSink() -> Element {
+    rsx! { input { class: "glass-sink", r#type: "hidden", oninput: move |e| {
+        #[cfg(target_os = "linux")]
+        super::glass::set(&e.value());
+        #[cfg(not(target_os = "linux"))]
+        let _ = e;
+    } } }
+}
+/// A song the pointer rests on, or that is being pressed (`data-warm`): it is looked up, so that it starts at once. Told by
+/// assets/ui.js: a handler on every row would be called for each one that scrolls by under the pointer.
+#[component]
+pub fn WarmSink() -> Element {
+    rsx! { input { class: "warm-sink", r#type: "hidden", oninput: move |e| { let id = e.value(); if !id.is_empty() { spawn(async move { bg(async move { playback::warm(&id) }).await }); } } } }
+}
 
 #[component]
 pub fn ItemRow(item: Item, context: Option<RowQueue>, ctx_title: Option<String>, index: Option<usize>, queue_index: Option<usize>, local: Option<(i64, usize)>) -> Element {
@@ -357,13 +372,10 @@ pub fn ItemRow(item: Item, context: Option<RowQueue>, ctx_title: Option<String>,
     let liked = use_memo(use_reactive!(|like_id| { let _ = LIBV.read(); like_id.is_some_and(|id| db::is_liked(&id)) }));
     let liked = *liked.read();
     let warm_id = if let Item::Song(s) = &item { s.id.clone() } else { String::new() };
-    let warm_id2 = warm_id.clone();
     rsx! {
         div { class: "{cls}",
             // Resolve the song's stream while the pointer rests on it, so a click starts the sound at once.
-            onmouseenter: move |_| { let id = warm_id.clone(); if !id.is_empty() { *HOVER.write() = id.clone(); spawn(async move { sleep_ms(200).await; if *HOVER.peek() == id { bg(async move { playback::warm(&id) }).await } }); } },
-            onmouseleave: move |_| HOVER.write().clear(),
-            onmousedown: move |_| { let id = warm_id2.clone(); if !id.is_empty() { spawn(async move { bg(async move { playback::warm(&id) }).await }); } },
+            "data-warm": (!warm_id.is_empty()).then(|| warm_id.clone()),
             onclick: move |_| { match queue_index { Some(q) => playback::skip_to(q), None => open(&it, context.as_ref().map(|c| (c.to_vec(), ctx_title.clone()))) } },
             oncontextmenu: move |e| { e.prevent_default(); open_menu(&e, it2.clone(), queue_index, local) },
             if let Some(i) = index { div { class: "idx", if playing { Bars {} } else { span { "{i}" } Icon { name: "play_arrow", fill: true, size: 20 } } } }
