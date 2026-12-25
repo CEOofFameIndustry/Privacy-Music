@@ -4566,7 +4566,7 @@ dependencies = [
 
 [[package]]
 name = "privacy-music"
-version = "3.4.5"
+version = "3.5.0"
 dependencies = [
  "aes-gcm",
  "anyhow",

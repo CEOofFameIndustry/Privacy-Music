@@ -101,7 +101,8 @@ your computer and restoring a backup from the Android app.
 * iPhone / iPad: built on GitHub Actions (`.github/workflows/ios.yml`, Xcode on macOS) from `ios/` — see [ios/README.md](ios/README.md).
 * Desktop (Rust + Dioxus): `cd desktop && cargo build --release` — needs webkit2gtk-4.1, gtk3, opus, alsa, libayatana-appindicator;
   yt-dlp and deno at runtime. Packaging scripts: `desktop/packaging/` (`PKGBUILD`, `build-linux.sh`, `build-windows.sh`, `build-macos.sh`;
-  macOS is built on GitHub Actions, `.github/workflows/macos.yml`).
+  macOS is built on GitHub Actions, `.github/workflows/macos.yml`; Windows is built there too and then tried on a real Windows —
+  the window, every main page, a phone that pairs with it —, `.github/workflows/windows.yml`).
 
 ## Support the author
 

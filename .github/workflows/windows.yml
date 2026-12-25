@@ -28,7 +28,7 @@ jobs:
       CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc-posix
       CXX_x86_64_pc_windows_gnu: x86_64-w64-mingw32-g++-posix
       # Debian's MinGW builds libopus with stack checks, whose library is not linked by itself.
-      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: "-C link-arg=-Wl,-Bstatic -C link-arg=-lssp -C link-arg=-ladvapi32 -C link-arg=-lmsvcrt"
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: "-C link-arg=-Wl,-Bstatic -C link-arg=-lssp -C link-arg=-ladvapi32 -C link-arg=-lmsvcrt -C link-arg=-Wl,-Map=/tmp/privacy-music.map"
     steps:
       - uses: actions/checkout@v4
 
@@ -57,6 +57,14 @@ jobs:
       - name: Checksum
         run: sha256sum packaging/privacy-music-*-windows-x64.zip | tee packaging/windows-sha256.txt
 
+      # Which function an address in a crash belongs to.
+      - run: gzip -9 /tmp/privacy-music.map && mv /tmp/privacy-music.map.gz packaging/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: map
+          path: desktop/packaging/privacy-music.map.gz
+
       - uses: actions/upload-artifact@v4
         with:
           name: privacy-music-windows
@@ -68,7 +76,7 @@ jobs:
   try:
     needs: build
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 30
     defaults:
       run:
         shell: pwsh
@@ -96,6 +104,25 @@ jobs:
           (Get-ItemProperty $key).pv
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "the screen stays as it is: $_" }
 
+      - name: How far it gets
+        continue-on-error: true
+        run: |
+          foreach ($a in '--restore nothing', '') {
+            $p = Start-Process "$env:APP\privacy-music.exe" ($a ? $a : '--') -NoNewWindow -PassThru -RedirectStandardOutput o.txt -RedirectStandardError e.txt
+            $null = $p.Handle; if (-not $p.WaitForExit(12000)) { "[$a] still runs after 12 s"; $p.Kill() } else { "[$a] ended with 0x{0:X8}" -f $p.ExitCode }
+            Get-Content o.txt, e.txt | Select-Object -First 12
+          }
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2 } -MaxEvents 4 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message
+
+      # A search, the words of a song, a whole song fetched and decoded. (YouTube often refuses servers: not a reason to fail.)
+      - name: Music
+        continue-on-error: true
+        timeout-minutes: 4
+        run: |
+          $p = Start-Process "$env:APP\privacy-music.exe" '--selftest' -NoNewWindow -PassThru -RedirectStandardOutput music.txt -RedirectStandardError wrong.txt
+          if (-not $p.WaitForExit(200000)) { $p.Kill(); "it took too long" }
+          Get-Content music.txt, wrong.txt; exit $p.ExitCode
+
       # As on a computer whose owner pressed "Cancel" when Windows asked: nobody gets in.
       - name: A firewall that lets nobody in
         run: |
@@ -114,6 +141,10 @@ jobs:
       - name: With a phone in the same network
         if: always()
         run: node .github\windows\check.mjs $env:APP pictures\near node .github\windows\phone.mjs Phone
+
+      - name: What Windows wrote down about crashes
+        if: failure()
+        run: Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2 } -MaxEvents 6 | Format-List TimeCreated, ProviderName, Message
 
       - uses: actions/upload-artifact@v4
         if: always()
