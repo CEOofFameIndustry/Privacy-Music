@@ -293,6 +293,14 @@
     addEventListener('pointerdown', e => { if (e.target.closest?.('.playerbar, .sidebar, .sidepanel, .topnav') && !e.target.closest('.lib-resize')) stood = stand(e.target); }, {capture: true, passive: true});
     addEventListener('keydown', e => { if (!app()?.classList.contains('stage')) stood = stand(e.target.closest?.('.sidebar') && e.target); }, true);
 
+    /** A list's sorting menu that would run out of the window opens upwards; with no room there either it scrolls. */
+    function fit(menu) {
+        const at = menu.parentElement.getBoundingClientRect(), need = menu.offsetHeight, below = innerHeight - at.bottom - 18, above = at.top - 18, room = Math.max(above, below);
+        if (need <= below) return;
+        if (above > below) { menu.style.top = 'auto'; menu.style.bottom = 'calc(100% + 6px)'; menu.style.transformOrigin = '90% 100%'; }
+        if (need > room) { menu.style.maxHeight = room + 'px'; menu.style.overflowY = 'auto'; }
+    }
+
     // ---------- statistics ----------
     // A number runs up to its value over the place its final value takes, once for every picture of the screen.
     const spaced = n => String(n).replace(/\B(?=(\d{3})+$)/g, '\u202f');
@@ -325,7 +333,12 @@
 
     let freshTimer = 0;
     /** A page has just opened: its pieces may move in (style.css). The songs of an album that arrive a moment later still do. */
-    function fresh(content) { content.dataset.fresh = '1'; clearTimeout(freshTimer); freshTimer = setTimeout(() => delete content.dataset.fresh, ms(760) + 60); }
+    function fresh(content) {
+        content.dataset.fresh = '1'; clearTimeout(freshTimer);
+        // (Not while a piece is still on its way: it would jump to its place.)
+        const end = () => { if (content.getAnimations({subtree: true}).some(a => a.animationName === 'arrive')) freshTimer = setTimeout(end, 90); else delete content.dataset.fresh; };
+        freshTimer = setTimeout(end, ms(760) + 60);
+    }
     // While the player page is open, Tab must not wander into the panels behind it.
     document.addEventListener('focusin', e => { if (app()?.classList.contains('stage') && e.target.closest?.('.content, .sidebar, .topnav, .sidepanel')) e.target.blur(); });
 
@@ -342,7 +355,7 @@
             for (const n of m.removedNodes) leave(n, m.target);
             if (m.target.closest?.('.playerbar')) noteSoon();
             if (!dockBar?.isConnected) watchDock();
-            for (const n of m.addedNodes) if (n.nodeType === 1 && n.classList.contains('sidepanel')) { panel(n, true); makeRoom(); }
+            for (const n of m.addedNodes) if (n.nodeType === 1 && n.classList.contains('sidepanel')) { panel(n, true); makeRoom(); } else if (n.nodeType === 1 && n.classList.contains('sort-menu')) fit(n);
             watchWidths();
             if (m.target.closest?.('.stats') || m.target.classList?.contains('content')) for (const n of m.addedNodes) if (n.nodeType === 1) for (const el of n.querySelectorAll('.st-count')) count(el, 0);
             for (const n of m.addedNodes) if (n.nodeType === 1 && n.classList.contains('page') && m.target.classList.contains('content')) { fresh(m.target); scrolled(m.target); keepLater(); }

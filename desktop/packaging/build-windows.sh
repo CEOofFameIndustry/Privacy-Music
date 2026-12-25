@@ -20,7 +20,10 @@ curl -sSLf -o "$dl/deno.zip" https://github.com/denoland/deno/releases/latest/do
 want=$(curl -sSLf https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip.sha256sum | grep -oiE '[0-9a-f]{64}' | head -1 | tr A-F a-f)
 [ "$(sha256sum "$dl/deno.zip" | cut -d' ' -f1)" = "$want" ] || { echo "deno checksum mismatch"; exit 1; }
 python3 -c "import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extract('deno.exe', sys.argv[2])" "$dl/deno.zip" "$out"
-cp target/x86_64-pc-windows-gnu/release/privacy-music.exe target/x86_64-pc-windows-gnu/release/WebView2Loader.dll "$out/"
+# (Where cargo leaves the web view's loader depends on its version.)
+loader=target/x86_64-pc-windows-gnu/release/WebView2Loader.dll
+[ -f "$loader" ] || loader=$(find target/x86_64-pc-windows-gnu/release -path '*/x64/WebView2Loader.dll' | head -1)
+cp target/x86_64-pc-windows-gnu/release/privacy-music.exe "$loader" "$out/"
 cp packaging/windows-README.txt "$out/README.txt"
 rm -f "packaging/privacy-music-$ver-windows-x64.zip"
 (cd "$work" && python3 -c "
