@@ -1,6 +1,6 @@
-# Builds the desktop app for Windows (cross-compiled with MinGW, exactly as packaging/build-windows.sh does it on the
-# developer's Linux) and tries the packed zip on a real Windows: the window, every main page, and a phone that pairs with it —
-# once from the same network, once from behind a firewall that lets nobody in. Output: the zip and pictures of the pages.
+# Builds the desktop app for Windows with Microsoft's own tools (packaging/build-windows.sh; the zip people get) and tries that zip
+# on a clean Windows: the window, every main page, and a phone that pairs with it — once from the same network, once from
+# behind a firewall that lets nobody in. Output: the zip and pictures of the pages.
 name: Windows
 
 on:
@@ -17,53 +17,53 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
-    runs-on: ubuntu-24.04
+  tests:
+    runs-on: windows-2022
     timeout-minutes: 45
     defaults:
       run:
+        shell: bash
         working-directory: desktop
-    env:
-      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc-posix
-      CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc-posix
-      CXX_x86_64_pc_windows_gnu: x86_64-w64-mingw32-g++-posix
-      # Debian's MinGW builds libopus with stack checks, whose library is not linked by itself.
-      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: "-C link-arg=-Wl,-Bstatic -C link-arg=-lssp -C link-arg=-ladvapi32 -C link-arg=-lmsvcrt -C link-arg=-Wl,-Map=/tmp/privacy-music.map"
     steps:
       - uses: actions/checkout@v4
-
-      - name: Tools
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -yq gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix
-          rustup update stable --no-self-update
-          rustup default stable
-          rustup target add x86_64-pc-windows-gnu
-          rustc --version
-
-      - name: Cache cargo
-        uses: actions/cache@v4
+      - run: rustup update stable --no-self-update && rustup default stable && rustc --version
+      - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             desktop/target
-          key: windows-cargo-${{ hashFiles('desktop/Cargo.lock') }}
-          restore-keys: windows-cargo-
+          key: windows-tests-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: windows-tests-
+      - name: Unit tests
+        env:
+          CARGO_PROFILE_DEV_DEBUG: 0
+        run: CMAKE_POLICY_VERSION_MINIMUM=3.5 OPUS_STATIC=1 OPUS_NO_PKG=1 cargo test --locked
+
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable && rustc --version
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: windows-msvc-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: windows-msvc-
 
       - name: Build and pack
         run: packaging/build-windows.sh
 
       - name: Checksum
         run: sha256sum packaging/privacy-music-*-windows-x64.zip | tee packaging/windows-sha256.txt
-
-      # Which function an address in a crash belongs to.
-      - run: gzip -9 /tmp/privacy-music.map && mv /tmp/privacy-music.map.gz packaging/
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: map
-          path: desktop/packaging/privacy-music.map.gz
 
       - uses: actions/upload-artifact@v4
         with:
@@ -103,16 +103,6 @@ jobs:
           if (-not (Test-Path $key)) { Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile wv2.exe; Start-Process .\wv2.exe '/silent /install' -Wait }
           (Get-ItemProperty $key).pv
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "the screen stays as it is: $_" }
-
-      - name: How far it gets
-        continue-on-error: true
-        run: |
-          foreach ($a in '--restore nothing', '') {
-            $p = Start-Process "$env:APP\privacy-music.exe" ($a ? $a : '--') -NoNewWindow -PassThru -RedirectStandardOutput o.txt -RedirectStandardError e.txt
-            $null = $p.Handle; if (-not $p.WaitForExit(12000)) { "[$a] still runs after 12 s"; $p.Kill() } else { "[$a] ended with 0x{0:X8}" -f $p.ExitCode }
-            Get-Content o.txt, e.txt | Select-Object -First 12
-          }
-          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 1, 2 } -MaxEvents 4 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Message
 
       # A search, the words of a song, a whole song fetched and decoded. (YouTube often refuses servers: not a reason to fail.)
       - name: Music
