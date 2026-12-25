@@ -111,7 +111,9 @@ jobs:
         run: |
           $p = Start-Process "$env:APP\privacy-music.exe" '--selftest' -NoNewWindow -PassThru -RedirectStandardOutput music.txt -RedirectStandardError wrong.txt
           if (-not $p.WaitForExit(200000)) { $p.Kill(); "it took too long" }
-          Get-Content music.txt, wrong.txt; exit $p.ExitCode
+          Get-Content music.txt, wrong.txt; Get-Content "$env:LOCALAPPDATA\privacy-music\cache\*.log", "$env:APPDATA\privacy-music\data\*.log" -ErrorAction SilentlyContinue | Select-Object -Last 12
+          if ($p.ExitCode) { "yt-dlp itself says:"; & "$env:APP\yt-dlp\yt-dlp.exe" --js-runtimes "deno:$env:APP\deno.exe" --simulate --print "%(title)s %(format)s" -f bestaudio 'https://music.youtube.com/watch?v=fJ9rUzIMcZQ' 2>&1 | Select-Object -Last 8 }
+          exit $p.ExitCode
 
       # As on a computer whose owner pressed "Cancel" when Windows asked: nobody gets in.
       - name: A firewall that lets nobody in

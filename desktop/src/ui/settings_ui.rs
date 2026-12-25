@@ -146,13 +146,14 @@ pub fn Settings() -> Element {
                                 }
                                 AutostartRow {}
                                 Toggle { icon: "close_fullscreen", title: tr!("Згортати в трей при закритті"), sub: Some(tr!("Хрестик і комбінація закриття ховають вікно, музика грає далі. Повністю вийти — Ctrl+Q або «Закрити Privacy Music» у меню трею")), on: s.close_to_tray, onchange: move |v| set(|s| s.close_to_tray = v) }
-                                label { class: "set-row", Ic { name: "tune" } div { class: "grow", div { {tr!("Апаратне прискорення")} } div { class: "dim small", {tr!("Якщо інтерфейс гальмує, спробуйте інший варіант. Застосовується після перезапуску")} } }
+                                // (How WebKit draws under Linux; the other systems see to it themselves.)
+                                if cfg!(target_os = "linux") { label { class: "set-row", Ic { name: "tune" } div { class: "grow", div { {tr!("Апаратне прискорення")} } div { class: "dim small", {tr!("Якщо інтерфейс гальмує, спробуйте інший варіант. Застосовується після перезапуску")} } }
                                     select { onchange: move |e| { let v = e.value(); set(|s| s.gpu = v) },
                                         option { value: "auto", selected: s.gpu == "auto", {tr!("Авто")} }
                                         option { value: "on", selected: s.gpu == "on", {tr!("Увімкнено")} }
                                         option { value: "off", selected: s.gpu == "off", {tr!("Вимкнено")} }
                                     }
-                                }
+                                } }
                                 Link { icon: "palette", title: tr!("Кольори, фон і обкладинки"), sub: Some(tr!("Колір фону й акценту")), onclick: move |_| go(Route::Appearance) }
                             }
                             MotionSettings {}
