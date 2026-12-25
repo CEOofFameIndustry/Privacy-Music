@@ -51,7 +51,8 @@ object Link {
         fun position(): Long { val p = if (playing) pos + (System.currentTimeMillis() - received) else pos; return if (dur > 0) p.coerceAtMost(dur) else p }
     }
     data class Device(val id: String, val name: String, val online: Boolean, val remote: Remote?)
-    data class Pairable(val id: String, val name: String, val address: InetAddress, val port: Int, val seen: Long)
+    /** [call]: the port its beacon came from, where it can be asked to call (0 = not heard, its address was typed). */
+    data class Pairable(val id: String, val name: String, val address: InetAddress, val port: Int, val seen: Long, val call: Int = 0)
     sealed class Pairing {
         data object Idle : Pairing()
         data object Searching : Pairing()
@@ -207,11 +208,11 @@ object Link {
             val tags = o.optJSONArray("t")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty()
             for (peer in peers()) {
                 val key = keys[peer.id] ?: runCatching { LinkProtocol.beaconKey(identity.first, peer.spk) }.getOrNull()?.also { keys[peer.id] = it } ?: continue
-                if (LinkProtocol.beaconTag(key, nonce) in tags && !sessions.containsKey(peer.id)) connect(peer, packet.address, port)
+                if (LinkProtocol.beaconTag(key, nonce) in tags && !sessions.containsKey(peer.id)) connect(peer, packet.address, port, packet.port)
             }
             o.optJSONObject("pair")?.let { pair ->
                 if (pairing.value is Pairing.Searching) {
-                    val item = Pairable(pair.optString("id"), pair.optString("name").take(64), packet.address, port, System.currentTimeMillis())
+                    val item = Pairable(pair.optString("id"), pair.optString("name").take(64), packet.address, port, System.currentTimeMillis(), packet.port)
                     pairable.value = (pairable.value.filter { it.id != item.id } + item).sortedBy { it.name }
                 }
             }
@@ -264,21 +265,28 @@ object Link {
      * Opens a session straight over the Wi‑Fi (past a VPN, where the VPN allows apps to bypass it — most send the
      * home network into the tunnel otherwise, and the computer is never reached), then the ordinary way.
      */
-    private fun linkConnect(address: InetAddress, port: Int, myName: String, expectSpk: ByteArray?): LinkProtocol.Session {
+    private fun linkConnect(address: InetAddress, port: Int, myName: String, expectSpk: ByteArray?, call: Int): LinkProtocol.Session {
         val direct = if (vpnOn()) homeNetwork()?.socketFactory else null
         if (direct != null) {
             try { return LinkProtocol.connect(address, port, myId, myName, identity.first, identity.second, expectSpk, direct) }
             catch (_: Exception) { }
         }
-        return LinkProtocol.connect(address, port, myId, myName, identity.first, identity.second, expectSpk)
+        val socket = try { LinkProtocol.dial(address, port, if (call > 0) 1500 else 4000) } catch (e: java.io.IOException) {
+            // It shows itself but lets nobody in (a firewall): then it may call.
+            val sock = udp
+            if (call <= 0 || sock == null) throw e
+            try { LinkProtocol.beCalled(address, call, sock) } catch (_: java.io.IOException) { LinkProtocol.dial(address, port) }
+        }
+        return LinkProtocol.open(socket, myId, myName, identity.first, identity.second, expectSpk)
     }
 
     /** The reason a connection failed, in plain words (and what to check). */
-    private fun failure(e: Exception): String {
+    private fun failure(e: Exception, typed: Boolean): String {
         val vpn = if (vpnOn()) " " + T("На телефоні увімкнено VPN: дозвольте в ньому доступ до локальної мережі (LAN) або вимкніть його на час під'єднання.") else ""
         val why = when (e) {
             is java.net.SocketTimeoutException, is java.net.NoRouteToHostException ->
-                T("Комп'ютер не відповідає. Перевірте, що на ньому відкрито Privacy Music з увімкненими «Пристроями поруч» і що телефон у тій самій мережі Wi‑Fi (не гостьовій).")
+                T("Комп'ютер не відповідає. Перевірте, що на ньому відкрито Privacy Music з увімкненими «Пристроями поруч» і що телефон у тій самій мережі Wi‑Fi (не гостьовій).") +
+                    if (typed) " " + T("Якщо на ньому Windows, дозвольте Privacy Music у брандмауері.") else ""
             is java.net.ConnectException -> T("Комп'ютер відхилив з'єднання: на ньому не увімкнено «Пристрої поруч» або Privacy Music закрито.")
             else -> T("Не вдалося з'єднатися: {0}", e.message ?: e.javaClass.simpleName)
         }
@@ -310,16 +318,17 @@ object Link {
     /** If beacons don't get through (some routers drop broadcasts), try the last known address now and then. */
     private suspend fun reconnectLoop() {
         while (scope.isActive) {
-            for (p in peers()) if (!sessions.containsKey(p.id) && p.address != null) runCatching { connect(p, InetAddress.getByName(p.address), p.port) }
+            for (p in peers()) if (!sessions.containsKey(p.id) && p.address != null) runCatching { connect(p, InetAddress.getByName(p.address), p.port, 0) }
             delay(20_000)
         }
     }
 
-    private fun connect(peer: Peer, address: InetAddress, port: Int) {
+    /** [call]: where the beacon came from (0 = it was not heard). */
+    private fun connect(peer: Peer, address: InetAddress, port: Int, call: Int) {
         if (!connecting.add(peer.id)) return
         scope.launch {
             try {
-                val s = linkConnect(address, port, deviceName(), peer.spk)
+                val s = linkConnect(address, port, deviceName(), peer.spk, call)
                 if (peer.address != address.hostAddress || peer.port != port) updatePeer(peer.id) { Peer(it.id, it.name, it.spk, address.hostAddress, port) }
                 connecting.remove(peer.id)
                 run(peer.id, s)
@@ -344,8 +353,8 @@ object Link {
     fun pairWith(target: Pairable) {
         pairing.value = Pairing.Connecting(target.name)
         scope.launch {
-            val s = try { linkConnect(target.address, target.port, deviceName(), null) }
-                catch (e: Exception) { pairing.value = Pairing.Failed(failure(e)); return@launch }
+            val s = try { linkConnect(target.address, target.port, deviceName(), null, target.call) }
+                catch (e: Exception) { pairing.value = Pairing.Failed(failure(e, target.call == 0)); return@launch }
             pendingPair = s
             val mine = CompletableDeferred<Boolean>().also { myDecision = it }
             pairing.value = Pairing.Confirm(target.name, s.code ?: "")

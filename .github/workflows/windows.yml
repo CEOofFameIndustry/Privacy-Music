@@ -1,0 +1,122 @@
+# Builds the desktop app for Windows (cross-compiled with MinGW, exactly as packaging/build-windows.sh does it on the
+# developer's Linux) and tries the packed zip on a real Windows: the window, every main page, and a phone that pairs with it —
+# once from the same network, once from behind a firewall that lets nobody in. Output: the zip and pictures of the pages.
+name: Windows
+
+on:
+  push:
+    branches: [main, "try/**"]
+    paths: ["desktop/**", "app/src/main/assets/i18n/**", ".github/workflows/windows.yml", ".github/windows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: desktop
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER: x86_64-w64-mingw32-gcc-posix
+      CC_x86_64_pc_windows_gnu: x86_64-w64-mingw32-gcc-posix
+      CXX_x86_64_pc_windows_gnu: x86_64-w64-mingw32-g++-posix
+      # Debian's MinGW builds libopus with stack checks, whose library is not linked by itself.
+      CARGO_TARGET_X86_64_PC_WINDOWS_GNU_RUSTFLAGS: "-C link-arg=-Wl,-Bstatic -C link-arg=-lssp -C link-arg=-ladvapi32 -C link-arg=-lmsvcrt"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add x86_64-pc-windows-gnu
+          rustc --version
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: windows-cargo-${{ hashFiles('desktop/Cargo.lock') }}
+          restore-keys: windows-cargo-
+
+      - name: Build and pack
+        run: packaging/build-windows.sh
+
+      - name: Checksum
+        run: sha256sum packaging/privacy-music-*-windows-x64.zip | tee packaging/windows-sha256.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: privacy-music-windows
+          path: |
+            desktop/packaging/privacy-music-*-windows-x64.zip
+            desktop/packaging/windows-sha256.txt
+          if-no-files-found: error
+
+  try:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: privacy-music-windows
+          path: zip
+
+      - name: Unpack
+        run: |
+          Expand-Archive (Get-ChildItem zip -Recurse -Filter *.zip)[0].FullName C:\pm
+          $dir = (Get-ChildItem C:\pm)[0].FullName; "APP=$dir" >> $env:GITHUB_ENV
+          Get-ChildItem $dir | Format-Table Name, Length
+          & "$dir\yt-dlp\yt-dlp.exe" --version; & "$dir\deno.exe" --version
+
+      - name: The web view (a part of Windows 10 and 11, not of every server)
+        run: |
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          if (-not (Test-Path $key)) { Invoke-WebRequest 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile wv2.exe; Start-Process .\wv2.exe '/silent /install' -Wait }
+          (Get-ItemProperty $key).pv
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { "the screen stays as it is: $_" }
+
+      # As on a computer whose owner pressed "Cancel" when Windows asked: nobody gets in.
+      - name: A firewall that lets nobody in
+        run: |
+          Set-NetFirewallProfile -All -Enabled True -DefaultInboundAction Block -DefaultOutboundAction Allow -NotifyOnListen False
+          New-NetFirewallRule -DisplayName 'Privacy Music' -Direction Inbound -Program "$env:APP\privacy-music.exe" -Action Block -Profile Any | Out-Null
+          Get-NetFirewallProfile | Format-Table Name, Enabled, DefaultInboundAction, AllowUnicastResponseToMulticast
+          Get-NetIPAddress -AddressFamily IPv4 | Format-Table IPAddress, PrefixLength, InterfaceAlias
+
+      - name: With a phone behind the firewall
+        env:
+          WALL: 1
+        run: |
+          $node = Split-Path (Get-Command node).Source
+          node .github\windows\check.mjs $env:APP pictures\wall docker run --rm -e STAY=70 -v "${node}:C:\node" -v "$pwd\.github\windows:C:\check" mcr.microsoft.com/windows/nanoserver:ltsc2022 C:\node\node.exe C:\check\phone.mjs Phone
+
+      - name: With a phone in the same network
+        if: always()
+        run: node .github\windows\check.mjs $env:APP pictures\near node .github\windows\phone.mjs Phone
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-pictures
+          path: pictures

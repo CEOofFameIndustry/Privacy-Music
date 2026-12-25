@@ -1288,5 +1288,6 @@
  "zr": "Your screen shows up to {0}. More frames are smoother, but more work for the graphics card and the battery",
  "zs": "Your screen shows 60, so there will be a difference only on a faster screen",
  "zt": "Drag a row to change the order. The eye shows or hides a block. Saved only on this device.",
- "zu": "Drag a song to change the order."
+ "zu": "Drag a song to change the order.",
+ "zv": "If it runs Windows, allow Privacy Music in the firewall."
 }

@@ -217,6 +217,26 @@ fn paced(css: &str, k: f64) -> String {
 fn hex(c: u32) -> String { format!("#{:06x}", c & 0xffffff) }
 fn luminance(c: u32) -> f32 { let (r, g, b) = ((c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32); (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0 }
 
+/// The title bar the system draws takes the window's own colours: a white one over a dark window looks torn off.
+#[cfg(not(target_os = "linux"))]
+fn title_bar(bg: u32, fg: u32) {
+    use dioxus::desktop::tao::window::Theme;
+    let w = dioxus::desktop::window();
+    w.set_theme(Some(if luminance(bg) > 0.5 { Theme::Light } else { Theme::Dark }));
+    #[cfg(windows)]
+    {
+        use dioxus::desktop::tao::platform::windows::WindowExtWindows;
+        use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR};
+        // From Windows 11 on the bar may have any colour (0x00BBGGRR); before that it is just dark or light.
+        for (what, c) in [(DWMWA_CAPTION_COLOR, bg), (DWMWA_TEXT_COLOR, fg)] {
+            let c: u32 = (c & 0xff) << 16 | c & 0xff00 | c >> 16 & 0xff;
+            unsafe { DwmSetWindowAttribute(w.hwnd() as _, what as u32, &c as *const u32 as *const _, 4); }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = fg;
+}
+
 #[component]
 pub fn App() -> Element {
     #[cfg(windows)]
@@ -401,6 +421,8 @@ pub fn App() -> Element {
     // A light background (white or any pale colour) gets dark text: the light theme.
     let light = luminance(s.theme_bg) > 0.5;
     let fg = if light { 0x15151b } else { 0xffffff };
+    #[cfg(not(target_os = "linux"))]
+    { let bar = s.theme_bg; use_effect(use_reactive!(|(bar, fg)| title_bar(bar, fg))); }
     // The accent: the cover's own colour (a black-and-white cover: the text colour), or the one chosen in Appearance.
     let accent = if !s.theme_auto || COVER.read().is_empty() { s.theme_accent } else { LIGHT.read().map_or(fg, |l| if light { l.on_light } else { l.on_dark }) };
     let on_accent = if luminance(accent) > 0.52 { "#0e0e14" } else { "#fff" };

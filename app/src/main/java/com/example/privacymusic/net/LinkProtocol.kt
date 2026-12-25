@@ -42,6 +42,8 @@ object LinkProtocol {
     /** The computer answers "who is here?" (PROBE) on this port with a beacon sent straight back (desktop link.rs). */
     const val PROBE_PORT = 47721
     val PROBE = "PMPROBE1".toByteArray()
+    /** "Call me": said to where a beacon came from, with the port this phone waits on (desktop link.rs). */
+    private const val CALL = "PMCALL1:"
     private const val MAX_FRAME = 32 shl 20
     private val PROTO = "PMLINK1".toByteArray()
     private val rng = SecureRandom()
@@ -118,15 +120,37 @@ object LinkProtocol {
         fun close() = runCatching { socket.close() }
     }
 
-    /**
-     * Connects to a computer. [expectSpk] = its stored key (a normal session), or null to pair (then [Session.code]
-     * holds the code to compare on both screens).
-     */
-    fun connect(host: java.net.InetAddress, port: Int, myId: String, myName: String, myPriv: PrivateKey, mySpk: ByteArray, expectSpk: ByteArray?,
-                sockets: javax.net.SocketFactory? = null): Session {
+    /** A plain connection to a computer. */
+    fun dial(host: java.net.InetAddress, port: Int, timeout: Int = 4000, sockets: javax.net.SocketFactory? = null): Socket {
         val socket = sockets?.createSocket() ?: Socket()
+        try { socket.connect(InetSocketAddress(host, port), timeout); return socket } catch (e: Exception) { runCatching { socket.close() }; throw e }
+    }
+
+    /**
+     * The other way round: asks the computer at [host] to call this phone, and waits for it. For a computer that lets nobody
+     * in: Windows' firewall does so until its user allows the app, but calls that go out are free there, and so is an answer to
+     * the place a beacon came from ([port]). [udp] sends the word.
+     */
+    fun beCalled(host: java.net.InetAddress, port: Int, udp: java.net.DatagramSocket): Socket = java.net.ServerSocket(0, 4).use { door ->
+        val word = (CALL + door.localPort).toByteArray()
+        door.soTimeout = 1300
+        repeat(4) {
+            udp.send(java.net.DatagramPacket(word, word.size, host, port))
+            try { while (true) { val s = door.accept(); if (s.inetAddress == host) return s; s.close() } } catch (_: java.net.SocketTimeoutException) { }
+        }
+        throw java.net.SocketTimeoutException("no call")
+    }
+
+    /** [dial] and [open]. */
+    fun connect(host: java.net.InetAddress, port: Int, myId: String, myName: String, myPriv: PrivateKey, mySpk: ByteArray, expectSpk: ByteArray?,
+                sockets: javax.net.SocketFactory? = null): Session = open(dial(host, port, sockets = sockets), myId, myName, myPriv, mySpk, expectSpk)
+
+    /**
+     * Begins a session over a connection, whoever made it. [expectSpk] = the computer's stored key (a normal session), or null
+     * to pair (then [Session.code] holds the code to compare on both screens).
+     */
+    fun open(socket: Socket, myId: String, myName: String, myPriv: PrivateKey, mySpk: ByteArray, expectSpk: ByteArray?): Session {
         try {
-            socket.connect(InetSocketAddress(host, port), 4000)
             socket.tcpNoDelay = true
             socket.soTimeout = 15_000
             val input = DataInputStream(socket.getInputStream().buffered())

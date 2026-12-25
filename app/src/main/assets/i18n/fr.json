@@ -1288,5 +1288,6 @@
  "zr": "Votre écran affiche jusqu'à {0}. Plus d'images, c'est plus fluide, mais plus de travail pour la carte graphique et la batterie",
  "zs": "Votre écran en affiche 60 : la différence ne se verra que sur un écran plus rapide",
  "zt": "Faites glisser une ligne pour changer l'ordre. L'œil affiche ou masque un bloc. Enregistré uniquement sur cet appareil.",
- "zu": "Faites glisser une chanson pour changer l'ordre."
+ "zu": "Faites glisser une chanson pour changer l'ordre.",
+ "zv": "S'il est sous Windows, autorisez Privacy Music dans le pare-feu."
 }

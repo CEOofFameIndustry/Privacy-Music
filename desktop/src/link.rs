@@ -23,6 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
+use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -35,6 +36,11 @@ pub const UDP_PORT: u16 = 47720;
 /// the phone's Wi‑Fi filters them): the answer is the same beacon, sent straight back to the phone.
 pub const PROBE_PORT: u16 = 47721;
 const PROBE: &[u8] = b"PMPROBE1";
+/// A phone that can't get in says "call me" to where a beacon came from, with the port it waits on. Windows' firewall lets
+/// nobody in until its user allows it (often nobody ever does), but a call that goes out is free, and so is the answer to a
+/// packet that was sent to everybody. The rest is the same as if the phone had called.
+const CALL: &[u8] = b"PMCALL1:";
+fn call_port(msg: &[u8]) -> Option<u16> { std::str::from_utf8(msg.strip_prefix(CALL)?).ok()?.parse().ok().filter(|p| *p >= 1024) }
 const MAX_FRAME: usize = 32 << 20;
 const PROTO: &[u8] = b"PMLINK1";
 
@@ -77,7 +83,66 @@ pub fn local_address() -> Option<String> {
     // Connecting a UDP socket sends nothing; it only picks the interface a packet would leave from.
     let s = std::net::UdpSocket::bind(("0.0.0.0", 0)).ok()?;
     s.connect(("10.255.255.255", 1)).ok()?;
-    Some(s.local_addr().ok()?.ip().to_string())
+    // (A VPN takes everything into its tunnel: its end here is no address for a phone. Then the first real network.)
+    let (way, all) = (s.local_addr().ok()?.ip(), networks());
+    Some(if all.is_empty() || all.iter().any(|(ip, _)| way == *ip) { way } else { all[0].0.into() }.to_string())
+}
+
+/// This computer's addresses and, for each, the address of everybody in that network. There are often several: Wi-Fi and a
+/// cable, a VPN, on Windows the inner networks of WSL, Hyper-V and the like; a packet to 255.255.255.255 goes into one only,
+/// and not always into the one the phone is in.
+fn networks() -> Vec<(Ipv4Addr, Ipv4Addr)> {
+    let mut all: Vec<(Ipv4Addr, Ipv4Addr)> = addresses().into_iter().filter(|(ip, bits)| (8..=30).contains(bits) && !ip.is_loopback() && is_local((*ip).into()))
+        .map(|(ip, bits)| (ip, Ipv4Addr::from(u32::from(ip) | (u32::MAX >> bits)))).collect();
+    all.dedup();
+    all
+}
+/// Every IPv4 address of a network card that is on, with the length of its network's part.
+#[cfg(unix)]
+fn addresses() -> Vec<(Ipv4Addr, u32)> {
+    const ON: libc::c_uint = (libc::IFF_UP | libc::IFF_RUNNING) as libc::c_uint;
+    let mut out = vec![];
+    unsafe {
+        let mut list: *mut libc::ifaddrs = std::ptr::null_mut();
+        if libc::getifaddrs(&mut list) != 0 { return out }
+        let mut at = list;
+        while !at.is_null() {
+            let i = &*at; at = i.ifa_next;
+            if i.ifa_addr.is_null() || i.ifa_netmask.is_null() || i.ifa_flags & ON != ON || (*i.ifa_addr).sa_family as i32 != libc::AF_INET { continue }
+            let of = |a: *const libc::sockaddr| u32::from_be((*(a as *const libc::sockaddr_in)).sin_addr.s_addr);
+            out.push((Ipv4Addr::from(of(i.ifa_addr)), of(i.ifa_netmask).leading_ones()));
+        }
+        libc::freeifaddrs(list);
+    }
+    out
+}
+#[cfg(windows)]
+fn addresses() -> Vec<(Ipv4Addr, u32)> {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetAdaptersAddresses, GAA_FLAG_SKIP_ANYCAST, GAA_FLAG_SKIP_DNS_SERVER, GAA_FLAG_SKIP_MULTICAST, IP_ADAPTER_ADDRESSES_LH};
+    use windows_sys::Win32::Networking::WinSock::{AF_INET, SOCKADDR_IN};
+    const OVERFLOW: u32 = 111;
+    let (mut out, mut size) = (vec![], 32 * 1024u32);
+    for _ in 0..4 {
+        let mut room = vec![0u64; size as usize / 8 + 1];
+        let first = room.as_mut_ptr() as *mut IP_ADAPTER_ADDRESSES_LH;
+        match unsafe { GetAdaptersAddresses(AF_INET as u32, GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER, std::ptr::null(), first, &mut size) } { 0 => {} OVERFLOW => continue, _ => break }
+        let mut at = first as *const IP_ADAPTER_ADDRESSES_LH;
+        while !at.is_null() {
+            unsafe {
+                let card = &*at; at = card.Next;
+                if card.OperStatus != 1 { continue }
+                let mut one = card.FirstUnicastAddress as *const windows_sys::Win32::NetworkManagement::IpHelper::IP_ADAPTER_UNICAST_ADDRESS_LH;
+                while !one.is_null() {
+                    let a = &*one; one = a.Next;
+                    let s = a.Address.lpSockaddr as *const SOCKADDR_IN;
+                    if s.is_null() || (*s).sin_family != AF_INET { continue }
+                    out.push((Ipv4Addr::from(u32::from_be((*s).sin_addr.S_un.S_addr)), a.OnLinkPrefixLength as u32));
+                }
+            }
+        }
+        break;
+    }
+    out
 }
 
 fn drop_peer(id: &str) { let mut i = IDENT.lock(); i.peers.retain(|p| p.id != id); save_ident(&i); }
@@ -266,6 +331,7 @@ async fn answer_probes() {
     let mut last: HashMap<std::net::IpAddr, std::time::Instant> = HashMap::new();
     loop {
         let Ok((n, from)) = sock.recv_from(&mut buf).await else { tokio::time::sleep(Duration::from_millis(100)).await; continue };
+        if let Some(port) = call_port(&buf[..n]) { call(from.ip(), port); continue }
         if &buf[..n] != PROBE || !is_local(from.ip()) { continue }
         let now = std::time::Instant::now();
         if last.get(&from.ip()).is_some_and(|t| now.duration_since(*t) < Duration::from_millis(500)) { continue }
@@ -278,18 +344,41 @@ async fn answer_probes() {
 async fn beacon() {
     let Ok(sock) = tokio::net::UdpSocket::bind(("0.0.0.0", 0)).await else { return };
     let _ = sock.set_broadcast(true);
+    let mut buf = [0u8; 64];
     loop {
         let bytes = beacon_msg();
         // "Ready to connect" is on the screen only while it is so.
         if !pairable() && VIEW.borrow().pairing == Pairing::Waiting { VIEW.send_modify(|v| v.pairing = Pairing::Idle) }
         let _ = sock.send_to(bytes.as_bytes(), ("255.255.255.255", UDP_PORT)).await;
-        // Some routers drop 255.255.255.255 but pass the network's own broadcast address (e.g. 192.168.1.255).
-        if let Some(std::net::IpAddr::V4(ip)) = local_address().and_then(|a| a.parse().ok()) {
-            let o = ip.octets();
-            let _ = sock.send_to(bytes.as_bytes(), ((std::net::Ipv4Addr::new(o[0], o[1], o[2], 255)), UDP_PORT)).await;
+        // Each network by its own address (e.g. 192.168.1.255): some routers drop 255.255.255.255, and it goes into one network only.
+        for (_, all) in networks() { let _ = sock.send_to(bytes.as_bytes(), (all, UDP_PORT)).await; }
+        // Until the next one: a phone that heard it but can't get in may answer here.
+        let next = tokio::time::Instant::now() + Duration::from_secs(2);
+        while let Ok(got) = tokio::time::timeout_at(next, sock.recv_from(&mut buf)).await {
+            match got {
+                Ok((n, from)) => if let Some(port) = call_port(&buf[..n]) { call(from.ip(), port) },
+                // (Windows tells here that nobody listened to the last packet.)
+                Err(_) => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
         }
-        tokio::time::sleep(Duration::from_secs(2)).await;
     }
+}
+
+/// Calls a phone that asked for it: only one in the local network, and one call a second at most to the same one.
+fn call(ip: std::net::IpAddr, port: u16) {
+    static LAST: Lazy<Mutex<HashMap<std::net::IpAddr, std::time::Instant>>> = Lazy::new(Default::default);
+    if !is_local(ip) { return }
+    {
+        let (mut last, now) = (LAST.lock(), std::time::Instant::now());
+        last.retain(|_, t| now.duration_since(*t) < Duration::from_secs(1));
+        if last.len() >= 8 || last.contains_key(&ip) { return }
+        last.insert(ip, now);
+    }
+    tokio::spawn(async move {
+        let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(4), TcpStream::connect((ip, port))).await else { return };
+        let _ = stream.set_nodelay(true);
+        if let Err(e) = session(stream).await { crate::diag::log(&format!("link (called): {e:#}")) }
+    });
 }
 
 // ---------- pairing (the UI drives these) ----------
@@ -744,6 +833,28 @@ mod tests {
         assert!(!heard(false, false, true, false) && heard(true, false, true, false) && heard(false, true, true, false));
         // Another phone's code on the screen is never replaced: it could be confirmed by mistake.
         assert!(!heard(true, true, false, true));
+    }
+    #[test]
+    fn a_call_is_asked_for_in_few_words() {
+        assert_eq!(call_port(b"PMCALL1:40123"), Some(40123));
+        for bad in [&b"PMCALL1:80"[..], b"PMCALL1:", b"PMCALL1:70000", b"PMCALL1:-1", b"PMPROBE1", b"PMCALL1:40123 ", b"\xff\xfe"] { assert_eq!(call_port(bad), None) }
+    }
+    #[test]
+    fn networks_have_somebody_in_them() {
+        for (ip, all) in networks() { assert!(!ip.is_loopback() && ip != all && u32::from(all) > u32::from(ip), "{ip} {all}") }
+    }
+    /// A phone that can't get in is called, and then speaks first, as always.
+    #[tokio::test]
+    async fn a_phone_that_waits_is_called() {
+        let door = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = door.local_addr().unwrap().port();
+        call(std::net::Ipv4Addr::LOCALHOST.into(), port);
+        call(std::net::Ipv4Addr::LOCALHOST.into(), port); // (at once again: not heard)
+        let (mut s, _) = tokio::time::timeout(Duration::from_secs(3), door.accept()).await.unwrap().unwrap();
+        write_frame(&mut s, json!({"v": 1, "c": B64.encode([0u8; 32])}).to_string().as_bytes()).await.unwrap();
+        let hello = Hello::from_json(&serde_json::from_slice(&read_frame(&mut s).await.unwrap()).unwrap()).unwrap();
+        assert_eq!((hello.kind.as_str(), hello.n.len()), ("desktop", 32));
+        assert!(tokio::time::timeout(Duration::from_millis(300), door.accept()).await.is_err());
     }
     #[test]
     fn wire_song_roundtrip() {
