@@ -24,7 +24,7 @@ irm https://raw.githubusercontent.com/CEOofFameIndustry/Privacy-Music/main/insta
 
 No administrator rights needed. If Privacy Music is already installed (or running from a folder you unpacked earlier),
 that copy is updated in place; otherwise it goes to `%LOCALAPPDATA%\Programs\Privacy Music` with a Start menu shortcut.
-Run the same command to update. The newest Windows version is 3.4.0. Manual download: [PrivacyMusic-windows-x64.zip](https://github.com/CEOofFameIndustry/Privacy-Music/releases/download/v3.4.0/PrivacyMusic-windows-x64.zip) — unpack it and start `privacy-music.exe`.
+Run the same command to update. The newest Windows version is 3.5.0. Manual download: [PrivacyMusic-windows-x64.zip](https://github.com/CEOofFameIndustry/Privacy-Music/releases/download/v3.5.0/PrivacyMusic-windows-x64.zip) — unpack it and start `privacy-music.exe`.
 
 ### 🍏 macOS 11 or newer (Apple Silicon and Intel)
 
