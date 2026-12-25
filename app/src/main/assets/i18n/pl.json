@@ -270,7 +270,7 @@
  "7h": "Następny",
  "7i": "Kliknij „Dodaj do biblioteki” na stronie albumu.",
  "7j": "Kliknij „Subskrybuj” na stronie wykonawcy. Subskrypcje są przechowywane tylko na tym urządzeniu.",
- "7k": "Kliknij 👍 w odtwarzaczu lub w menu utworu. Polubienia są przechowywane tylko na tym urządzeniu.",
+ "7k": "Kliknij ♥ w odtwarzaczu lub w menu utworu. Polubienia są przechowywane tylko na tym urządzeniu.",
  "7l": "Nd",
  "7m": "Nie udało się otworzyć obrazu",
  "7n": "Nie udało się przywrócić",
@@ -1210,5 +1210,8 @@
  "xl": "Źródło tekstu",
  "xm": "słowo po słowie",
  "xn": "linijka po linijce",
- "xo": "bez czasu"
+ "xo": "bez czasu",
+ "xp": "Żywe światło",
+ "xq": "Okno rozświetlają kolory okładki, która właśnie gra",
+ "xr": "Auto: kolor okładki, która właśnie gra"
 }

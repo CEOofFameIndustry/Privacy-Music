@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod audio;
+mod aura;
 mod covers;
 mod instance;
 mod update;
@@ -116,11 +117,16 @@ fn main() -> anyhow::Result<()> {
     use dioxus::desktop::{Config, WindowBuilder, LogicalSize};
     // The web view may load nothing from the network: images come only through our own protocol, and the
     // only connection allowed is to the local UI engine.
-    let head = format!(r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' dioxus:; style-src 'self' 'unsafe-inline' dioxus:; img-src http://pmimg.localhost pmimg: data: dioxus:; font-src data: dioxus:; connect-src 'self' dioxus: ipc: http://ipc.localhost ws://127.0.0.1:*; media-src 'none'; frame-src 'none'"><script>{}</script><script>{}</script>"#, ui::player::LYRICS_JS, include_str!("../assets/ui.js"));
+    let fonts = {
+        use base64::Engine;
+        let face = |name: &str, weight: &str, file: &[u8]| format!("@font-face{{font-family:'{name}';font-weight:{weight};font-display:block;src:url(data:font/woff2;base64,{}) format('woff2')}}", base64::engine::general_purpose::STANDARD.encode(file));
+        face("PM Text", "400 750", include_bytes!("../assets/fonts/inter.woff2")) + &face("PM Display", "500", include_bytes!("../assets/fonts/geologica-medium.woff2")) + &face("PM Display", "700", include_bytes!("../assets/fonts/geologica-bold.woff2"))
+    };
+    let head = format!(r#"<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' dioxus:; style-src 'self' 'unsafe-inline' dioxus:; img-src http://pmimg.localhost pmimg: data: dioxus:; font-src data: dioxus:; connect-src 'self' dioxus: ipc: http://ipc.localhost ws://127.0.0.1:*; media-src 'none'; frame-src 'none'"><style>{fonts}</style><script>{}</script><script>{}</script><script>{}</script>"#, ui::player::LYRICS_JS, include_str!("../assets/ui.js"), include_str!("../assets/motion.js"));
     let cfg = Config::new()
         // Started at login (`--tray`): only the tray icon; the window opens from it.
         .with_window(WindowBuilder::new().with_visible(!std::env::args().any(|a| a == "--tray")).with_title("Privacy Music").with_decorations(!tiling_wm()).with_inner_size(test_size().unwrap_or(LogicalSize::new(1280.0, 820.0))).with_min_inner_size(LogicalSize::new(420.0, 360.0)))
-        .with_background_color((0, 0, 0, 255))
+        .with_background_color((11, 11, 16, 255))
         .with_icon(dioxus::desktop::icon_from_memory(include_bytes!("../assets/icon-256.png")).expect("icon"))
         .with_close_behaviour(if settings::get().close_to_tray { dioxus::desktop::WindowCloseBehaviour::WindowHides } else { dioxus::desktop::WindowCloseBehaviour::WindowCloses })
         // Dioxus would otherwise force XWayland + the CPU (shared-memory) renderer on every Wayland session, which
@@ -161,6 +167,8 @@ fn tiling_wm() -> bool {
 /// Artwork through the firewall, cached on disk (so a cover is fetched from Google only once).
 pub(crate) async fn image(encoded: &str) -> Option<(Vec<u8>, &'static str)> {
     use sha2::Digest;
+    // The app's mark at the top of the side panel.
+    if encoded == "__brand" { return Some((include_bytes!("../assets/icon-256.png").to_vec(), "image/png")) }
     // The user's own background picture (local file, never fetched).
     if encoded.starts_with("__bg") {
         // "__bg<version>b<blur px>": the blurred copy is made once here and cached (a CSS blur filter would be
@@ -188,6 +196,8 @@ pub(crate) async fn image(encoded: &str) -> Option<(Vec<u8>, &'static str)> {
         let ct = if b.starts_with(&[0x89, b'P']) { "image/png" } else if b.starts_with(b"RIFF") { "image/webp" } else { "image/jpeg" };
         return Some((b, ct));
     }
+    // "aura/<address>": the cover's soft light, drawn behind the interface.
+    if let Some(rest) = encoded.strip_prefix("aura/") { return Box::pin(aura::picture(rest)).await }
     // "s<px>/<address>": the same cover as a small copy.
     if let Some((px, rest)) = encoded.strip_prefix('s').and_then(|r| r.split_once('/')) { return small_image(px.parse().ok()?, rest).await }
     let url = urlencoding::decode(encoded).ok()?.into_owned();

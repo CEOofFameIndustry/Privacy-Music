@@ -8,6 +8,10 @@
     // exactly on the stamp it reads as late. In karaoke mode the line comes up LEAD_FLOW early and the words
     // fill on time (FILL_LEAD only covers the frame that draws them).
     const GLIDE = 420, LEAD_LINE = 260, LEAD_FLOW = 140, FILL_LEAD = 35;
+    // While music plays the lines ride to their places one after another: the view jumps, every line in sight starts where
+    // it was seen and glides home, each a little later than the one above it. The sung line goes first and is on time.
+    const RIDE = 640, STEP = 34;
+    let easing = 'cubic-bezier(.25,1.05,.4,1)', riding = [];
     const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
     function upperBound(items, time, timestamp) {
@@ -28,7 +32,7 @@
     function bind(nextRoot) {
         // A quick close/reopen can reuse the same DOM during the exit transition.
         if (root?.isConnected) {
-            for (const line of lines) line.el.classList.remove('active', 'past');
+            for (const line of lines) line.el.classList.remove('active', 'past', 'near');
             clearWords();
         }
         root = nextRoot;
@@ -82,8 +86,26 @@
         const to = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight,
             from + offset - scroller.clientHeight * 0.38));
         glide = null;
-        if (reducedMotion.matches || Math.abs(to - from) < 2 || ms <= 0) scroller.scrollTop = to;
-        else glide = {from, to, start: now, ms};
+        if (reducedMotion.matches || Math.abs(to - from) < 2 || ms <= 0) { scroller.scrollTop = to; return; }
+        // A long way (a seek) is one plain glide.
+        if (Math.abs(to - from) > scroller.clientHeight * 0.7 || !scroller.animate) { glide = {from, to, start: now, ms}; return; }
+        ride(index, from, to, ms);
+    }
+    function ride(index, from, to, ms) {
+        const top = scroller.getBoundingClientRect().top, bottom = top + scroller.clientHeight, d = to - from;
+        // Where each line is seen now, a ride under way included.
+        const seen = [];
+        for (let i = Math.max(0, index - 6); i < Math.min(lines.length, index + 14); i++) {
+            const r = lines[i].el.getBoundingClientRect();
+            if (r.bottom > top - Math.abs(d) - 40 && r.top < bottom + Math.abs(d) + 40) seen.push([i, r.top]);
+        }
+        for (const a of riding) a.cancel();
+        scroller.scrollTop = to;
+        easing = getComputedStyle(document.documentElement).getPropertyValue('--glide').trim() || easing;
+        riding = seen.map(([i, y]) => {
+            const el = lines[i].el, shift = y - el.getBoundingClientRect().top, late = Math.max(0, i - index);
+            return el.animate([{translate: `0 ${shift}px`}, {translate: '0 0'}], {duration: Math.max(RIDE, ms), delay: late * STEP, easing, fill: 'backwards'});
+        });
     }
     function clearWords() {
         for (const w of words) {
@@ -99,6 +121,8 @@
         for (let i = Math.max(0, Math.min(index, active)); i < Math.max(index, active); i++) {
             lines[i].el.classList.toggle('past', i < index);
         }
+        lines[active + 1]?.el.classList.remove('near');
+        lines[index + 1]?.el.classList.add('near');
         active = index;
         words = [];
         if (index < 0) { glide = null; return; }

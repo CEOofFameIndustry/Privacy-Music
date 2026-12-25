@@ -270,7 +270,7 @@
  "7h": "Als Nächstes",
  "7i": "Tippe auf einer Albumseite auf „Zur Mediathek hinzufügen“.",
  "7j": "Tippe auf einer Interpretenseite auf „Abonnieren“. Abos werden nur auf diesem Gerät gespeichert.",
- "7k": "Tippe im Player oder im Songmenü auf 👍. Likes werden nur auf diesem Gerät gespeichert.",
+ "7k": "Tippe im Player oder im Songmenü auf ♥. Likes werden nur auf diesem Gerät gespeichert.",
  "7l": "So",
  "7m": "Bild konnte nicht geöffnet werden",
  "7n": "Wiederherstellen fehlgeschlagen",
@@ -1210,5 +1210,8 @@
  "xl": "Quelle des Liedtexts",
  "xm": "Wort für Wort",
  "xn": "Zeile für Zeile",
- "xo": "ohne Timing"
+ "xo": "ohne Timing",
+ "xp": "Lebendiges Licht",
+ "xq": "Das Fenster leuchtet in den Farben des Covers, das gerade läuft",
+ "xr": "Automatisch: Farbe des laufenden Covers"
 }

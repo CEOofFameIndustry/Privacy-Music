@@ -270,7 +270,7 @@
  "7h": "Riproduci dopo",
  "7i": "Tocca «Aggiungi alla libreria» nella pagina di un album.",
  "7j": "Tocca «Iscriviti» nella pagina di un artista. Le iscrizioni sono salvate solo su questo dispositivo.",
- "7k": "Tocca 👍 nel player o nel menu di un brano. I Mi piace sono salvati solo su questo dispositivo.",
+ "7k": "Tocca ♥ nel player o nel menu di un brano. I Mi piace sono salvati solo su questo dispositivo.",
  "7l": "Dom",
  "7m": "Impossibile aprire l'immagine",
  "7n": "Impossibile ripristinare",
@@ -1210,5 +1210,8 @@
  "xl": "Fonte del testo",
  "xm": "parola per parola",
  "xn": "riga per riga",
- "xo": "senza tempi"
+ "xo": "senza tempi",
+ "xp": "Luce viva",
+ "xq": "La finestra si illumina con i colori della copertina in riproduzione",
+ "xr": "Automatico: il colore della copertina in riproduzione"
 }

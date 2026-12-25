@@ -270,7 +270,7 @@
  "7h": "Sıradaki",
  "7i": "Bir albüm sayfasında “Kitaplığa ekle”ye dokunun.",
  "7j": "Bir sanatçı sayfasında “Abone ol”a dokunun. Abonelikler yalnızca bu cihazda saklanır.",
- "7k": "Oynatıcıda veya şarkı menüsünde 👍'ye dokunun. Beğeniler yalnızca bu cihazda saklanır.",
+ "7k": "Oynatıcıda veya şarkı menüsünde ♥ simgesine dokunun. Beğeniler yalnızca bu cihazda saklanır.",
  "7l": "Paz",
  "7m": "Görsel açılamadı",
  "7n": "Geri yüklenemedi",
@@ -1210,5 +1210,8 @@
  "xl": "Şarkı sözü kaynağı",
  "xm": "kelime kelime",
  "xn": "satır satır",
- "xo": "zamanlamasız"
+ "xo": "zamanlamasız",
+ "xp": "Canlı ışık",
+ "xq": "Pencere, çalan kapağın renkleriyle aydınlanır",
+ "xr": "Otomatik: çalan kapağın rengi"
 }

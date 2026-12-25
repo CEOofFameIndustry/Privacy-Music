@@ -471,9 +471,9 @@ pub fn Stats() -> Element {
 }
 
 // ---------- appearance ----------
-const BG: &[(u32, &str)] = &[(0x000000, "AMOLED"), (0x121212, "Graphite"), (0x0b1020, "Midnight"), (0x0c1a12, "Forest"), (0x1a0c12, "Wine"), (0x140c24, "Violet"),
-    (0xffffff, "White"), (0xf2f2f7, "Light grey"), (0xfbf6ee, "Warm")];
-const ACCENT: &[u32] = &[0x1ed760, 0xfa2d48, 0xff375f, 0xff9f0a, 0xffd60a, 0x30d158, 0x40c8e0, 0x0a84ff, 0x5e5ce6, 0xbf5af2, 0xa2845e, 0xffffff];
+const BG: &[(u32, &str)] = &[(crate::settings::NIGHT, "Night"), (0x000000, "AMOLED"), (0x141416, "Graphite"), (0x0b1020, "Midnight"), (0x0c1a12, "Forest"), (0x1a0c12, "Wine"), (0x140c24, "Violet"),
+    (0xffffff, "White"), (0xf6f5fa, "Mist"), (0xfbf6ee, "Warm")];
+const ACCENT: &[u32] = &[crate::settings::EMBER, 0xff8a3d, 0xffc233, 0x9bd64a, 0x35c98a, 0x2fc4d4, 0x4a9dff, 0x7d7bff, 0xb876ff, 0xff6fae, 0xc2a07c, 0xffffff];
 
 #[component]
 pub fn Appearance() -> Element {
@@ -484,10 +484,11 @@ pub fn Appearance() -> Element {
         div { class: "page settings",
             TopBar { title: tr!("Оформлення") }
             Group { title: tr!("Тема"),
-                div { class: "seg theme-seg",
-                    button { class: if !light { "on" } else { "" }, onclick: move |_| set(|s| s.theme_bg = 0x000000), {tr!("Темна")} }
-                    button { class: if light { "on" } else { "" }, onclick: move |_| set(|s| { s.theme_bg = 0xffffff; if s.theme_accent == 0xffffff { s.theme_accent = 0xfa2d48 } }), {tr!("Світла")} }
+                div { class: "seg theme-seg", style: "--n:2;--i:{light as u8}",
+                    button { class: if !light { "on" } else { "" }, onclick: move |_| set(|s| s.theme_bg = crate::settings::NIGHT), {tr!("Темна")} }
+                    button { class: if light { "on" } else { "" }, onclick: move |_| set(|s| { s.theme_bg = 0xf6f5fa; if s.theme_accent == 0xffffff { s.theme_accent = crate::settings::EMBER } }), {tr!("Світла")} }
                 }
+                Toggle { icon: "blur_on", title: tr!("Живе світло"), sub: Some(tr!("Вікно підсвічується кольорами обкладинки, що грає")), on: s.theme_aura, onchange: move |v| set(|s| s.theme_aura = v) }
             }
             Group { title: tr!("Колір фону"),
                 div { class: "swatches",
@@ -522,8 +523,9 @@ pub fn Appearance() -> Element {
             }
             Group { title: tr!("Акцентний колір"),
                 div { class: "swatches",
-                    for c in ACCENT { button { class: if s.theme_accent == *c { "swatch on" } else { "swatch" }, style: "background:#{c:06x}", onclick: move |_| set(|s| s.theme_accent = *c) } }
-                    input { r#type: "color", title: tr!("Свій"), value: "#{s.theme_accent:06x}", onchange: move |e| if let Ok(v) = u32::from_str_radix(e.value().trim_start_matches('#'), 16) { set(|s| s.theme_accent = v) } }
+                    button { class: if s.theme_auto { "swatch auto on" } else { "swatch auto" }, title: tr!("Авто: колір обкладинки, що грає"), onclick: move |_| set(|s| s.theme_auto = true), Icon { name: "wand_stars", size: 20 } }
+                    for c in ACCENT { button { class: if !s.theme_auto && s.theme_accent == *c { "swatch on" } else { "swatch" }, style: "background:#{c:06x}", onclick: move |_| set(|s| { s.theme_accent = *c; s.theme_auto = false }) } }
+                    input { r#type: "color", title: tr!("Свій"), value: "#{s.theme_accent:06x}", onchange: move |e| if let Ok(v) = u32::from_str_radix(e.value().trim_start_matches('#'), 16) { set(|s| { s.theme_accent = v; s.theme_auto = false }) } }
                 }
             }
         }
@@ -825,7 +827,7 @@ pub fn Import() -> Element {
 #[component]
 fn SyncDirections() -> Element {
     let _ = SETTINGS.read();
-    let rows = [("likes", "thumb_up", tr!("Вподобані пісні")), ("playlists", "queue_music", tr!("Плейлисти")), ("saved", "library_music", tr!("Збережені альбоми й виконавці")),
+    let rows = [("likes", "favorite", tr!("Вподобані пісні")), ("playlists", "queue_music", tr!("Плейлисти")), ("saved", "library_music", tr!("Збережені альбоми й виконавці")),
         ("stats", "bar_chart", tr!("Статистика й історія прослуховувань")), ("eq", "equalizer", tr!("Пресети еквалайзера"))];
     rsx! {
         div { class: "sync-dirs",
@@ -843,9 +845,9 @@ fn SyncDirections() -> Element {
                                         onclick: move |_| { crate::link::set_dir(cat, d); *SETTINGS.write() = crate::settings::get() },
                                         match d {
                                             "off" => rsx! { Icon { name: "sync_disabled", size: 20 } },
-                                            "to_phone" => rsx! { Icon { name: "laptop_mac", size: 20 } Icon { name: "arrow_forward", size: 16 } Icon { name: "mobile", size: 20 } },
-                                            "both" => rsx! { Icon { name: "mobile", size: 20 } Icon { name: "sync_alt", size: 16 } Icon { name: "laptop_mac", size: 20 } },
-                                            _ => rsx! { Icon { name: "mobile", size: 20 } Icon { name: "arrow_forward", size: 16 } Icon { name: "laptop_mac", size: 20 } },
+                                            "to_phone" => rsx! { Icon { name: "computer", size: 20 } Icon { name: "arrow_forward", size: 16 } Icon { name: "mobile", size: 20 } },
+                                            "both" => rsx! { Icon { name: "mobile", size: 20 } Icon { name: "sync_alt", size: 16 } Icon { name: "computer", size: 20 } },
+                                            _ => rsx! { Icon { name: "mobile", size: 20 } Icon { name: "arrow_forward", size: 16 } Icon { name: "computer", size: 20 } },
                                         }
                                     }
                                 }
@@ -1101,7 +1103,7 @@ fn StorageRows() -> Element {
                 ask(tr!("Очистити кеш ({0})?", fmt_size(cache)), tr!("Будуть видалені збережені копії прослуханих пісень і обкладинок. Завантажені пісні, медіатека й налаштування залишаться. Пісні знову завантажуватимуться з мережі."),
                     tr!("Очистити"), true, move || {
                         let c = crate::settings::cache_dir();
-                        for d in ["audio", "img", "art"] { let _ = std::fs::remove_dir_all(c.join(d)); }
+                        for d in ["audio", "img", "art", "waves"] { let _ = std::fs::remove_dir_all(c.join(d)); }
                         let mut v = ver; v += 1;
                         toast(tr!("Кеш очищено"));
                     });

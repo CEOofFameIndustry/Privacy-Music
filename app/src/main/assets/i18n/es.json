@@ -270,7 +270,7 @@
  "7h": "A continuación",
  "7i": "Toca «Añadir a la biblioteca» en la página de un álbum.",
  "7j": "Toca «Suscribirse» en la página de un artista. Las suscripciones se guardan solo en este dispositivo.",
- "7k": "Toca 👍 en el reproductor o en el menú de una canción. Los «me gusta» se guardan solo en este dispositivo.",
+ "7k": "Toca ♥ en el reproductor o en el menú de una canción. Los «me gusta» se guardan solo en este dispositivo.",
  "7l": "Dom",
  "7m": "No se pudo abrir la imagen",
  "7n": "No se pudo restaurar",
@@ -1210,5 +1210,8 @@
  "xl": "Fuente de la letra",
  "xm": "palabra por palabra",
  "xn": "línea por línea",
- "xo": "sin tiempos"
+ "xo": "sin tiempos",
+ "xp": "Luz viva",
+ "xq": "La ventana se ilumina con los colores de la portada que suena",
+ "xr": "Automático: el color de la portada que suena"
 }

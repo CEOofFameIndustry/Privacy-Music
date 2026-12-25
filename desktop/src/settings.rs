@@ -12,6 +12,12 @@ pub struct Settings {
     pub ui_style: String,
     pub theme_bg: u32,
     pub theme_accent: u32,
+    /// The accent colour comes from the cover of the song that plays (`theme_accent` is used while nothing does).
+    #[serde(default = "yes")]
+    pub theme_auto: bool,
+    /// The cover's light behind the interface.
+    #[serde(default = "yes")]
+    pub theme_aura: bool,
     pub history: bool,
     pub search_history: bool,
     pub search_suggestions: bool,
@@ -144,16 +150,19 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            ui_language: "system".into(), ui_style: "ytm".into(), theme_bg: 0x000000, theme_accent: 0x1ed760,
+            ui_language: "system".into(), ui_style: "ytm".into(), theme_bg: NIGHT, theme_accent: EMBER, theme_auto: true, theme_aura: true,
             history: true, search_history: true, search_suggestions: true, lrclib: false, word_lyrics: false, lrclib_hint_hidden: false,
             lyrics_flow: true, offline: false, stats: true, autoplay: true, persist_queue: true, volume: 0.8, ui_scale: 100, theme_image: false, theme_dim: 55, theme_image_v: 0, close_to_tray: true, gpu: "auto".into(), economy: false, dl_economy: false, dl_dir: String::new(), linux_sink: String::new(), volume_boost: false, volume_unmute: 0.8, eq_presets: Vec::new(), mono: false, album_gapless: true, library_width: 300, library_collapsed: false, library_sort: String::new(), library_view: String::new(), autostart: false,
             hl: crate::i18n::system_lang(), gl: "US".into(),
-            layout_home: String::new(), layout_library: String::new(), layout_search: String::new(), layout_tabs: String::new(), link: false, link_sync: true, link_dirs: Default::default(), link_dirs_at: 0, link_control: true, link_single: true, lyrics_offsets: Default::default(), crossfade_secs: 4, eq_on: false, eq_gains: [0.0; 10], eq_songs: Default::default(), version: 2,
+            layout_home: String::new(), layout_library: String::new(), layout_search: String::new(), layout_tabs: String::new(), link: false, link_sync: true, link_dirs: Default::default(), link_dirs_at: 0, link_control: true, link_single: true, lyrics_offsets: Default::default(), crossfade_secs: 4, eq_on: false, eq_gains: [0.0; 10], eq_songs: Default::default(), version: 4,
             theme_blur: 16, audio_device: String::new(), update_check: true, update_skipped: String::new(), list_sort: Default::default(), list_compact: false, auto_covers: true,
         }
     }
 }
 
+/// The design's own background and accent: a deep blue-black and the warm red of the app's icon.
+pub const NIGHT: u32 = 0x0b0b10;
+pub const EMBER: u32 = 0xff5a4d;
 fn hundred() -> u32 { 100 }
 /// Where new downloads are saved.
 pub fn download_dir() -> std::path::PathBuf {
@@ -191,6 +200,13 @@ static SETTINGS: Lazy<RwLock<Settings>> = Lazy::new(|| {
     if s.version < 2 { if s.theme_accent == 0xffffff { s.theme_accent = 0xfa2d48 } s.ui_style = "minimal".into(); s.version = 2; }
     // v3: the Spotify-style design; the old default red accent becomes its green (any other pick is kept).
     if s.version < 3 { if s.theme_accent == 0xfa2d48 { s.theme_accent = 0x1ed760 } s.version = 3; }
+    // v4: the "living light" design. The old default colours become the new ones; colours the user picked stay as they are.
+    if s.version < 4 {
+        if s.theme_bg == 0x000000 { s.theme_bg = NIGHT }
+        s.theme_auto = s.theme_accent == 0x1ed760;
+        if s.theme_auto { s.theme_accent = EMBER }
+        s.version = 4;
+    }
     RwLock::new(s)
 });
 

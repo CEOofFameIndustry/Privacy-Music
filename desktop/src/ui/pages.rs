@@ -83,6 +83,62 @@ pub fn home_blocks() -> Vec<(String, String)> {
         ("top_artists".into(), tr!("Топ виконавців")), ("charts".into(), tr!("Чарти"))]
 }
 
+/// The song in the player at the top of Home: carry on with one click, and see what comes next.
+#[component]
+fn Hero() -> Element {
+    let st = PSTATE.read();
+    let Some(song) = st.current().cloned() else { return rsx! {} };
+    let playing = st.playing;
+    let next: Vec<(usize, Song)> = st.queue.iter().cloned().enumerate().skip(st.index + 1).take(3).collect();
+    let cover = song.thumbnail.as_deref().map(|u| crate::yt::resize(u, 400));
+    rsx! {
+        div { class: "hero", onclick: move |_| *FULL.write() = true,
+            div { class: "hero-light", style: light_of(song.thumbnail.as_deref()) }
+            Thumb { url: cover, class: "hero-art".to_string(), round: false }
+            div { class: "hero-t",
+                span { if playing { {tr!("Зараз грає")} } else { {tr!("Продовжити")} } }
+                h2 { class: "ellipsis2", "{song.title}" }
+                div { class: "ellipsis", "{song.artist_text()}" }
+            }
+            if !next.is_empty() {
+                div { class: "hero-next", onclick: move |e| e.stop_propagation(),
+                    span { {tr!("Далі")} }
+                    for (i, s) in next {
+                        button { key: "{i}", onclick: move |_| playback::skip_to(i), Thumb { url: s.thumbnail.clone(), class: "t40".to_string(), round: false }
+                            div { class: "row-text", div { class: "row-title ellipsis", "{s.title}" } div { class: "row-sub ellipsis", "{s.artist_text()}" } } }
+                    }
+                }
+            }
+            button { class: "round-play", title: tr!("Відтворити/пауза"), onclick: move |e| { e.stop_propagation(); playback::toggle() }, player::PlayPause { playing, size: 34 } }
+        }
+    }
+}
+
+/// Pinned things as small tiles: they are few and opened often.
+#[component]
+fn Tiles(items: Vec<Item>) -> Element {
+    rsx! {
+        section { class: "shelf",
+            h2 { class: "shelf-title", {tr!("Закріплене")} }
+            div { class: "tiles",
+                for it in items {
+                    {
+                        let (a, b, c) = (it.clone(), it.clone(), it.clone());
+                        let icon = match &it { Item::Artist { .. } => "person", Item::Album { .. } => "album", Item::Song(_) => "music_note", _ => "queue_music" };
+                        rsx! {
+                            div { key: "{it.key()}", class: "tile card", onclick: move |_| open(&a, None), oncontextmenu: move |e| { e.prevent_default(); open_menu(&e, b.clone(), None, None) },
+                                Thumb { url: it.thumbnail().map(String::from), class: "tile-art".to_string(), round: it.is_round(), fallback: icon.to_string() }
+                                div { class: "row-text", div { class: "row-title ellipsis", "{it.title()}" } div { class: "row-sub ellipsis", "{it.subtitle()}" } }
+                                button { class: "card-play", title: tr!("Відтворити"), onclick: move |e| { e.stop_propagation(); play_item(c.clone()) }, Icon { name: "play_arrow", fill: true, size: 24 } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 pub fn Home() -> Element {
     let _ = (LIBV.read(), HISTV.read());
@@ -151,6 +207,7 @@ pub fn Home() -> Element {
                 match block.as_str() {
                     "greeting" => rsx! {
                         h1 { class: "greeting", {greeting()} }
+                        Hero {}
                         if history.is_empty() && pins.is_empty() {
                             div { class: "card-note",
                                 b { {tr!("Ваші добірки з'являться тут")} }
@@ -158,12 +215,12 @@ pub fn Home() -> Element {
                             }
                         }
                     },
-                    "pins" => rsx! { if !pins.is_empty() { ShelfView { shelf: Shelf { id: None, title: tr!("Закріплене"), items: pins.clone(), list: false } } } },
+                    "pins" => rsx! { if !pins.is_empty() { Tiles { items: pins.clone() } } },
                     "quick" => rsx! {
                         if let Some(q) = quick.read().as_ref().filter(|q| !q.is_empty()) {
                             ShelfView { shelf: Shelf { id: None, title: tr!("Швидкий вибір"), items: q.iter().cloned().map(Item::Song).collect(), list: true },
                                 on_refresh: move |_| *quick_round.write() += 1 }
-                        }
+                        } else if quick.read().is_none() && !history.is_empty() { div { class: "sk sk-title" } div { class: "list-grid", for i in 0..3 { SkeletonRows { key: "{i}", n: 4 } } } }
                     },
                     "for_you" => rsx! {
                         if let Some((Some(seed), shelves)) = for_you.read().as_ref().filter(|f| !f.1.is_empty()) {
@@ -183,7 +240,7 @@ pub fn Home() -> Element {
                     "forgotten" => rsx! { if forgotten.len() >= 3 { ShelfView { shelf: Shelf { id: None, title: tr!("Давно не слухали"), items: forgotten.iter().cloned().map(Item::Song).collect(), list: true }, on_refresh: move |_| *fg_round.write() += 1 } } },
                     id => rsx! {
                         if let Some(sh) = yt.iter().find(|s| s.id.as_deref() == Some(id)) { ShelfView { key: "{id}", shelf: sh.clone() } }
-                        else if yt_loading && id == "new" { div { class: "loading", span { class: "spinner" } } }
+                        else if yt_loading && id == "new" { SkeletonShelf {} }
                     },
                 }
             }
@@ -260,7 +317,7 @@ pub fn Search() -> Element {
             }
             if q.is_empty() {
                 match &*explore.read() {
-                    None => rsx! { div { class: "loading", span { class: "spinner" } } },
+                    None => rsx! { SkeletonShelf {} SkeletonShelf {} },
                     Some(Err(e)) => rsx! { ErrorNote { err: e.to_string() } },
                     Some(Ok(sh)) => rsx! {
                         for id in order.iter().filter(|i| i.starts_with("x:")) {
@@ -286,7 +343,7 @@ pub fn Results(query: String) -> Element {
                 for (id, f) in filters { button { class: if *filter.read() == id { "chip on" } else { "chip" }, onclick: move |_| filter.set(id.to_string()), "{f}" } }
             }
             match &*res.read() {
-                None => rsx! { div { class: "loading", span { class: "spinner" } } },
+                None => rsx! { SkeletonRows { n: 8 } SkeletonShelf {} },
                 Some(Err(e)) => rsx! { ErrorNote { err: e.to_string() } },
                 Some(Ok(shelves)) => {
                     let f = filter.read().clone();
@@ -311,7 +368,7 @@ pub fn Results(query: String) -> Element {
 
 // ---------- library ----------
 fn lib_entries() -> Vec<(&'static str, &'static str, String, Route)> {
-    vec![("PLAYLISTS", "queue_music", tr!("Плейлисти"), Route::LibSection("playlists".into())), ("SONGS", "thumb_up", tr!("Сподобалися"), Route::Liked),
+    vec![("PLAYLISTS", "queue_music", tr!("Плейлисти"), Route::LibSection("playlists".into())), ("SONGS", "favorite", tr!("Сподобалися"), Route::Liked),
         ("ALBUMS", "album", tr!("Альбоми"), Route::LibSection("albums".into())), ("ARTISTS", "mic", tr!("Виконавці"), Route::LibSection("artists".into())),
         ("DOWNLOADS", "download_done", tr!("Завантажено"), Route::Downloads), ("HISTORY", "history", tr!("Історія"), Route::History)]
 }
@@ -392,8 +449,7 @@ fn SavedGrid(kind: String) -> Element {
 
 #[component]
 pub fn SongList(kind: String) -> Element {
-    let title = match kind.as_str() { "liked" => tr!("Сподобалися"), "downloads" => tr!("Завантажено"), _ => tr!("Історія") };
-    rsx! { div { class: "page", TopBar { title } SongListInner { kind } } }
+    rsx! { div { class: "page", SongListInner { kind } } }
 }
 
 #[component]
@@ -427,10 +483,23 @@ fn SongListInner(kind: String) -> Element {
     let (s1, s2, t1, t2) = (songs.clone(), songs.clone(), title.clone(), title.clone());
     let (k1, k2) = (kind.clone(), kind.clone());
     let commit = move |list: &str, v: &[Song], f: usize, t: usize| { let mut v = v.to_vec(); let x = v.remove(f); v.insert(t, x); db::set_custom_order(list, &v) };
+    let (tile, icon) = match kind.as_str() { "liked" => ("liked", "favorite"), "downloads" => ("dl", "download_done"), _ => ("hist", "history") };
+    let (s3, t3) = (songs.clone(), title.clone());
     rsx! {
-        div { class: "pills",
-            button { class: "btn accent", disabled: songs.is_empty(), onclick: move |_| playback::play_queue(s1.to_vec(), 0, Some(t1.clone()), false), Icon { name: "play_arrow", fill: true } {tr!("Відтворити")} }
-            button { class: "btn", disabled: songs.is_empty(), onclick: move |_| playback::play_queue(s2.to_vec(), 0, Some(t2.clone()), true), Icon { name: "shuffle" } {tr!("Перемішати")} }
+        PageLight { tint: match tile { "liked" => "tint-liked", "dl" => "tint-dl", _ => "tint-hist" } }
+        Stick { title: title.clone(), onplay: move |_| playback::play_queue(s3.to_vec(), 0, Some(t3.clone()), false) }
+        div { class: "collection-head",
+            div { class: "big-art", div { class: "thumb big-cover yl-tile {tile}", Icon { name: icon, fill: true, size: 96 } } }
+            div { class: "collection-info",
+                h1 { "{title}" }
+                div { class: "meta", {tr!("{0} пісень", all.len())} }
+                div { class: "pills",
+                    button { class: "btn accent", disabled: songs.is_empty(), onclick: move |_| playback::play_queue(s1.to_vec(), 0, Some(t1.clone()), false), Icon { name: "play_arrow", fill: true } {tr!("Відтворити")} }
+                    button { class: "btn", disabled: songs.is_empty(), onclick: move |_| playback::play_queue(s2.to_vec(), 0, Some(t2.clone()), true), Icon { name: "shuffle" } {tr!("Перемішати")} }
+                }
+            }
+        }
+        div { class: "list-bar",
             if kind == "history" && !songs.is_empty() {
                 button { class: "btn", onclick: move |_| ask(tr!("Очистити історію прослуховування?"), tr!("Усі записи історії буде видалено з цього пристрою. Статистика, лайки й плейлисти залишаться."), tr!("Очистити"), true, || db::clear_history()), {tr!("Очистити історію прослуховування")} }
             }
@@ -440,7 +509,7 @@ fn SongListInner(kind: String) -> Element {
         if kind == "downloads" { ActiveDownloads {} }
         if songs.is_empty() && !(kind == "downloads" && !super::dl::DOWNLOADS.read().is_empty()) && all.is_empty() {
             p { class: "dim", match kind.as_str() {
-                "liked" => tr!("Натисніть 👍 у плеєрі або в меню пісні. Лайки зберігаються лише на цьому пристрої."),
+                "liked" => tr!("Натисніть ♥ у плеєрі або в меню пісні. Лайки зберігаються лише на цьому пристрої."),
                 "downloads" => tr!("Завантажені пісні грають без інтернету."),
                 _ => tr!("Тут з'являться пісні, які ви слухали."),
             } }
@@ -527,7 +596,20 @@ pub fn Collection(id: String, album: bool) -> Element {
     let compact = *compact_m.read();
     let state = use_rows(0, compact);
     let out = match &*page.read() {
-        None => rsx! { div { class: "page", TopBar { title: "".to_string() } div { class: "loading", span { class: "spinner" } } } },
+        // The cover and the name are known from the card that was clicked: they are here at once, the songs follow.
+        None => { let seen = previewed(&if album { Route::Album(id.clone()) } else { Route::Playlist(id.clone()) }); rsx! {
+            div { class: "page",
+                if let Some(v) = seen {
+                    PageLight { style: light_of(v.thumb.as_deref()) }
+                    TopBar { title: "".to_string() }
+                    div { class: "collection-head",
+                        div { class: "big-art", Thumb { url: v.thumb.clone(), class: "big-cover".to_string(), round: false } }
+                        div { class: "collection-info", h1 { "{v.title}" } div { class: "meta", "{v.sub}" } div { class: "pills", div { class: "sk", style: "width:138px;height:40px;border-radius:20px" } div { class: "sk", style: "width:138px;height:40px;border-radius:20px" } } }
+                    }
+                } else { TopBar { title: "".to_string() } }
+                SkeletonRows { n: 10 }
+            }
+        } },
         Some(Err(e)) => rsx! { div { class: "page", TopBar { title: "".to_string() } ErrorNote { err: e.to_string() } } },
         Some(Ok(p)) => {
             let item = if album { Item::Album { id: id.clone(), title: p.title.clone(), artists: p.artists.clone(), year: None, thumbnail: p.thumbnail.clone() } }
@@ -540,8 +622,11 @@ pub fn Collection(id: String, album: bool) -> Element {
             let (t1, t2) = (p.title.clone(), p.title.clone());
             let it = item.clone();
             let link = share_link(&item).unwrap_or_default();
+            let (s4, t4) = (songs.clone(), p.title.clone());
             rsx! {
                 div { class: "page",
+                    PageLight { style: light_of(p.thumbnail.as_deref()) }
+                    Stick { title: p.title.clone(), onplay: move |_| playback::play_queue(s4.to_vec(), 0, Some(t4.clone()), false) }
                     TopBar { title: "".to_string(),
                         if id != "__liked" {
                             button { class: "icon-btn", title: if saved { tr!("У медіатеці") } else { tr!("Додати в медіатеку") }, onclick: move |_| { db::save(&it, !saved); toast(if saved { tr!("Видалено з медіатеки") } else { tr!("Додано в медіатеку") }) }, Icon { name: if saved { "library_add_check" } else { "library_add" } } }
@@ -549,16 +634,19 @@ pub fn Collection(id: String, album: bool) -> Element {
                         }
                         button { class: "icon-btn", title: tr!("Завантажити"), onclick: move |_| player::download(s3.to_vec()), Icon { name: "download" } }
                     }
-                    div { class: "collection-head glass",
-                        Thumb { url: p.thumbnail.clone(), class: "big-cover".to_string(), round: false }
+                    div { class: "collection-head",
+                        div { class: "big-art", Thumb { url: p.thumbnail.clone(), class: "big-cover".to_string(), round: false } }
                         div { class: "collection-info",
                             h1 { "{p.title}" }
-                            div { class: "artists",
-                                for a in p.artists.clone() {
-                                    span { class: if a.id.is_some() { "link" } else { "" }, onclick: move |_| if let Some(i) = a.id.clone() { go(Route::Artist(i)) }, "{a.name} " }
+                            if !p.artists.is_empty() {
+                                div { class: "artists",
+                                    for (i, a) in p.artists.clone().into_iter().enumerate() {
+                                        if i > 0 { ", " }
+                                        span { key: "{i}", class: if a.id.is_some() { "link" } else { "" }, onclick: move |_| if let Some(i) = a.id.clone() { go(Route::Artist(i)) }, "{a.name}" }
+                                    }
                                 }
                             }
-                            div { class: "meta", "{p.subtitle} • " {tr!("{0} треків", p.songs.len())} }
+                            div { class: "meta", if !p.subtitle.is_empty() { "{p.subtitle} • " } {tr!("{0} треків", p.songs.len())} }
                             if let Some(d) = &p.description { p { class: "desc", "{d}" } }
                             div { class: "pills",
                                 button { class: "btn accent", onclick: move |_| playback::play_queue(s1.to_vec(), 0, Some(t1.clone()), false), Icon { name: "play_arrow", fill: true } {tr!("Відтворити")} }
@@ -568,7 +656,7 @@ pub fn Collection(id: String, album: bool) -> Element {
                     }
                     div { class: "list-bar", div { class: "grow" } ListTools { list: list_id.clone(), custom: true, query } }
                     if songs.is_empty() && !p.songs.is_empty() { p { class: "dim", {tr!("Нічого не знайдено")} } }
-                    div { class: if compact { "tracklist glass compact" } else { "tracklist glass" }, "data-flip": "", "data-rows": "{songs.len()}", "data-from": "{rows.from}", "data-to": "{rows.to}", "data-h": "{rows.h}",
+                    div { class: if compact { "tracklist compact" } else { "tracklist" }, "data-flip": "", "data-rows": "{songs.len()}", "data-from": "{rows.from}", "data-to": "{rows.to}", "data-h": "{rows.h}",
                         RowsBefore { rows }
                         for (k, s, i) in shown.rows(rows) {
                             div { key: "{k}", "data-key": "{k}",
@@ -592,7 +680,15 @@ pub fn Artist(id: String) -> Element {
     let page = use_resource(move || { let id = i2.clone(); async move { bg(async move { crate::yt::artist_page(&id).await }).await } });
     let subscribed = db::is_saved("artist", &id);
     let out = match &*page.read() {
-        None => rsx! { div { class: "page", TopBar { title: "".to_string() } div { class: "loading", span { class: "spinner" } } } },
+        None => { let seen = previewed(&Route::Artist(id.clone())); rsx! {
+            div { class: "page",
+                if let Some(v) = seen {
+                    div { class: "artist-hero", style: "background-image:url('{img(v.thumb.as_deref())}')", div { class: "hero-shade" } }
+                    div { class: "artist-name-row", div { class: "grow", h1 { "{v.title}" } } }
+                } else { TopBar { title: "".to_string() } }
+                div { class: "sk sk-title" } SkeletonRows { n: 5 } SkeletonShelf {}
+            }
+        } },
         Some(Err(e)) => rsx! { div { class: "page", TopBar { title: "".to_string() } ErrorNote { err: e.to_string() } } },
         Some(Ok(a)) => {
             let item = Item::Artist { id: id.clone(), name: a.name.clone(), subtitle: a.subscribers.clone().unwrap_or_default(), thumbnail: a.image.clone() };
@@ -601,17 +697,15 @@ pub fn Artist(id: String) -> Element {
             let bgimg = img(a.image.as_deref());
             rsx! {
                 div { class: "page",
-                    div { class: "artist-hero", style: "background-image:url('{bgimg}')",
-                        div { class: "hero-shade" }
-                        div { class: "hero-text",
-                            div { class: "grow", h1 { "{a.name}" } if let Some(s) = &a.subscribers { div { class: "dim", "{s}" } } }
-                            if let Some(r) = radio.clone() {
-                                { let (r, n) = (r.clone(), name.clone()); rsx! { button { class: "round-play", title: tr!("Радіо"), onclick: move |_| playback::play_radio_playlist(r.clone(), tr!("Радіо: {0}", n)), Icon { name: "play_arrow", fill: true } } } }
-                            }
+                    div { class: "artist-hero", style: "background-image:url('{bgimg}')", div { class: "hero-shade" } }
+                    if let Some(r) = radio.clone() { { let n = name.clone(); rsx! { Stick { title: a.name.clone(), onplay: move |_| playback::play_radio_playlist(r.clone(), tr!("Радіо: {0}", n)) } } } }
+                    div { class: "artist-name-row",
+                        div { class: "grow", h1 { "{a.name}" } if let Some(s) = &a.subscribers { div { class: "dim", "{s}" } } }
+                        if let Some(r) = radio.clone() {
+                            { let n = name.clone(); rsx! { button { class: "round-play", title: tr!("Радіо"), onclick: move |_| playback::play_radio_playlist(r.clone(), tr!("Радіо: {0}", n)), Icon { name: "play_arrow", fill: true } } } }
                         }
                     }
                     div { class: "pills",
-                        if STACK.read().len() > 1 { button { class: "btn", onclick: move |_| back(), Icon { name: "chevron_left" } {tr!("Назад")} } }
                         button { class: "btn", onclick: move |_| { db::save(&item, !subscribed) }, Icon { name: "star", fill: subscribed } if subscribed { {tr!("Ви підписані")} } else { {tr!("Підписатися")} } }
                         if let Some(r) = radio.clone() { button { class: "btn", onclick: move |_| playback::play_radio_playlist(r.clone(), tr!("Радіо: {0}", name)), Icon { name: "sensors" } {tr!("Радіо")} } }
                     }
@@ -673,8 +767,12 @@ pub fn LocalPlaylist(id: i64) -> Element {
     }); };
     let commit = move |f: usize, t: usize| { let mut v = all_m.peek().clone(); let x = v.remove(f); v.insert(t, x); db::set_playlist_songs(id, &v) };
     let commit2 = commit.clone();
+    let light = light_of(p.thumbnail.as_deref());
+    let (s4, t4) = (songs.clone(), p.name.clone());
     rsx! {
         div { class: "page",
+            PageLight { style: light }
+            Stick { title: p.name.clone(), onplay: move |_| playback::play_queue(s4.to_vec(), 0, Some(t4.clone()), false) }
             TopBar { title: "".to_string(),
                 button { class: "icon-btn", title: tr!("Перейменувати"), onclick: { let n = p.name.clone(); move |_| { name.set(n.clone()); renaming.set(true) } }, Icon { name: "edit" } }
                 button { class: "icon-btn", title: tr!("Змінити обкладинку"), onclick: pick_cover, Icon { name: "add_photo_alternate" } }
@@ -682,8 +780,8 @@ pub fn LocalPlaylist(id: i64) -> Element {
                 button { class: "icon-btn", title: tr!("Поділитися плейлистом"), onclick: move |_| share_playlist(id), Icon { name: "share" } }
                 button { class: "icon-btn", title: tr!("Видалити плейлист"), onclick: { let n = p.name.clone(); move |_| confirm_delete_playlist(id, n.clone()) }, Icon { name: "delete" } }
             }
-            div { class: "collection-head glass",
-                div { class: "cover-edit", title: tr!("Змінити обкладинку"), onclick: pick_cover,
+            div { class: "collection-head",
+                div { class: "big-art cover-edit", title: tr!("Змінити обкладинку"), onclick: pick_cover,
                     PlaylistCover { pl: p.clone(), class: "big-cover".to_string() }
                     div { class: "cover-hint", Icon { name: "add_photo_alternate", size: 36 } span { {tr!("Змінити обкладинку")} } }
                     if custom_cover {
@@ -698,7 +796,7 @@ pub fn LocalPlaylist(id: i64) -> Element {
                             button { class: "btn accent", onclick: move |_| { db::rename_playlist(id, name.read().trim(), ""); renaming.set(false) }, {tr!("Зберегти")} }
                         }
                     } else { h1 { "{p.name}" } }
-                    div { class: "dim", {tr!("Плейлист на пристрої • {0} треків • {1}", all.len(), crate::model::fmt_dur(all.iter().filter_map(|s| s.duration).sum()))} }
+                    div { class: "meta", {tr!("Плейлист на пристрої • {0} треків • {1}", all.len(), crate::model::fmt_dur(all.iter().filter_map(|s| s.duration).sum()))} }
                     div { class: "pills",
                         button { class: "btn accent", disabled: songs.is_empty(), onclick: move |_| playback::play_queue(s1.to_vec(), 0, Some(t1.clone()), false), Icon { name: "play_arrow", fill: true } {tr!("Відтворити")} }
                         button { class: "btn", disabled: songs.is_empty(), onclick: move |_| playback::play_queue(s2.to_vec(), 0, Some(t2.clone()), true), Icon { name: "shuffle" } {tr!("Перемішати")} }
@@ -731,7 +829,7 @@ pub fn LocalPlaylist(id: i64) -> Element {
             }
             if *adding.read() { AddSongs { id, on_close: move |_| adding.set(false) } }
             if songs.is_empty() && !all.is_empty() { p { class: "dim", {tr!("Нічого не знайдено")} } }
-            div { class: if compact { "tracklist glass compact" } else { "tracklist glass" }, "data-flip": "", "data-rows": "{songs.len()}", "data-from": "{rows.from}", "data-to": "{rows.to}", "data-h": "{rows.h}",
+            div { class: if compact { "tracklist compact" } else { "tracklist" }, "data-flip": "", "data-rows": "{songs.len()}", "data-from": "{rows.from}", "data-to": "{rows.to}", "data-h": "{rows.h}",
                 onmouseup: move |_| if let Some((f, t)) = reorder_end(drag) { commit(f, t) },
                 onmouseleave: move |_| if let Some((f, t)) = reorder_end(drag) { commit2(f, t) },
                 RowsBefore { rows }
@@ -788,7 +886,7 @@ fn AddSongs(id: i64, on_close: EventHandler<()>) -> Element {
         div { class: "scrim dim", onclick: move |_| on_close.call(()) }
         div { class: "dialog add-songs",
             div { class: "add-head", h3 { {tr!("Додати пісні")} } button { class: "icon-btn", title: tr!("Закрити"), onclick: move |_| on_close.call(()), Icon { name: "close" } } }
-            div { class: "seg",
+            div { class: "seg", style: "--n:3;--i:{[\"liked\", \"recent\", \"search\"].iter().position(|k| *k == cur).unwrap_or(0)}",
                 for (k, label) in [("liked", tr!("Сподобалися")), ("recent", tr!("Нещодавні")), ("search", tr!("YouTube Music"))] {
                     button { class: if cur == k { "on" } else { "" }, onclick: move |_| tab.set(k), "{label}" }
                 }
@@ -865,7 +963,7 @@ pub fn Genre(id: String, name: String) -> Element {
         div { class: "page",
             TopBar { title: name.clone() }
             match &*page.read() {
-                None => rsx! { div { class: "loading", span { class: "spinner" } } },
+                None => rsx! { SkeletonShelf {} SkeletonShelf {} },
                 Some(Err(e)) => rsx! { ErrorNote { err: e.to_string() } },
                 Some(Ok(sh)) => rsx! { for s in sh.clone() { ShelfView { key: "{s.title}", shelf: s } } },
             }

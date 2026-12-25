@@ -270,7 +270,7 @@
  "7h": "Ensuite",
  "7i": "Appuyez sur « Ajouter à la bibliothèque » sur la page d'un album.",
  "7j": "Appuyez sur « S'abonner » sur la page d'un artiste. Les abonnements ne sont stockés que sur cet appareil.",
- "7k": "Appuyez sur 👍 dans le lecteur ou le menu d'un titre. Les « j'aime » ne sont stockés que sur cet appareil.",
+ "7k": "Appuyez sur ♥ dans le lecteur ou le menu d'un titre. Les « j'aime » ne sont stockés que sur cet appareil.",
  "7l": "Dim",
  "7m": "Impossible d'ouvrir l'image",
  "7n": "Impossible de restaurer",
@@ -1210,5 +1210,8 @@
  "xl": "Source des paroles",
  "xm": "mot à mot",
  "xn": "ligne par ligne",
- "xo": "sans synchronisation"
+ "xo": "sans synchronisation",
+ "xp": "Lumière vivante",
+ "xq": "La fenêtre s'éclaire aux couleurs de la pochette en cours de lecture",
+ "xr": "Auto : la couleur de la pochette en cours"
 }

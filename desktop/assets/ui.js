@@ -110,7 +110,7 @@
         if (!(h > 8)) return;
         // While a row glides to its new place the measure is off: keep the known height unless it clearly changed.
         if (Math.abs(h - l.dataset.h) < .05) h = +l.dataset.h;
-        const box = l.closest('.full-body, .sp-body, .content').getBoundingClientRect(), top = l.getBoundingClientRect().top;
+        const box = l.closest('.q-scroll, .full-body, .sp-body, .content').getBoundingClientRect(), top = l.getBoundingClientRect().top;
         const first = Math.floor((box.top - top) / h), last = Math.ceil((box.bottom - top) / h);
         const clamp = n => Math.max(0, Math.min(total, n));
         const short = clamp(first - NEAR) < from || clamp(last + NEAR) > to;
@@ -169,11 +169,11 @@
     // Scroll the playing song of a queue to the top of its panel (instead of the list's start or end).
     window.pmShowCurrent = () => requestAnimationFrame(() => {
         for (const el of document.querySelectorAll('.drag-wrap.current')) {
-            const sc = el.closest('.full-body, .sp-body');
+            const sc = el.closest('.q-scroll');
             if (!sc) continue;
-            const head = sc.querySelector('.queue-head');
+            // One played song stays in sight above it.
             const off = el.getBoundingClientRect().top - sc.getBoundingClientRect().top;
-            sc.scrollTop = Math.max(0, sc.scrollTop + off - (head ? head.offsetHeight + 8 : 8));
+            sc.scrollTop = Math.max(0, sc.scrollTop + off - el.offsetHeight - 6);
         }
     });
 })();

@@ -395,6 +395,25 @@ async fn resolved_soon(id: &str) -> Option<(String, u64, bool)> {
 
 fn cached_file(id: &str) -> std::path::PathBuf { crate::settings::cache_dir().join("audio").join(format!("{id}.audio")) }
 
+/// Bars in the time line.
+pub const WAVE: usize = 88;
+/// The outline of a song for the time line, once its sound is on this computer (downloaded, or cached while it played).
+/// Worked out once per song and kept in the cache. None: not here yet.
+pub async fn wave(id: &str) -> Option<Vec<u8>> {
+    use sha2::Digest;
+    let dir = crate::settings::cache_dir().join("waves");
+    let store = dir.join(format!("{:x}", sha2::Sha256::digest(id.as_bytes())));
+    if let Ok(w) = tokio::fs::read(&store).await { if w.len() == WAVE { return Some(w) } }
+    let file = crate::db::download_path(id).map(std::path::PathBuf::from).filter(|p| p.exists()).unwrap_or_else(|| cached_file(id));
+    // A file that is still being written is left for the next look.
+    let age = file.metadata().ok()?.modified().ok()?.elapsed().unwrap_or_default();
+    if age.as_millis() < 1200 { return None }
+    let w = tokio::task::spawn_blocking(move || audio::waveform(file, WAVE)).await.ok()?.ok()?;
+    let _ = tokio::fs::create_dir_all(&dir).await;
+    let _ = tokio::fs::write(&store, &w).await;
+    Some(w)
+}
+
 /// A click on the progress bar while the song was still starting.
 static PENDING_SEEK: Lazy<Mutex<Option<u64>>> = Lazy::new(Default::default);
 

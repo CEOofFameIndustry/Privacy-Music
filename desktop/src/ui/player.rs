@@ -46,7 +46,29 @@ pub fn download(songs: Vec<Song>) { super::dl::download(songs) }
 
 fn toggle_panel(t: Tab) { let cur = *PANEL.peek(); *PANEL.write() = if cur == Some(t) { None } else { Some(t) } }
 
-/// Bottom bar: song (click = full-screen player) · transport controls with the progress bar · volume and panels.
+/// Play and pause in one place: one turns into the other.
+#[component]
+pub fn PlayPause(playing: bool, size: u32) -> Element {
+    rsx! { span { class: "pp",
+        span { class: if playing { "ms-w off" } else { "ms-w" }, Icon { name: "play_arrow", fill: true, size } }
+        span { class: if playing { "ms-w" } else { "ms-w off" }, Icon { name: "pause", fill: true, size } }
+    } }
+}
+
+/// The names under a title; the ones with a page of their own are links.
+#[component]
+fn Artists(song: Song) -> Element {
+    let n = song.artists.len();
+    rsx! {
+        for (i, a) in song.artists.into_iter().enumerate() {
+            span { key: "{i}", class: if a.id.is_some() { "link" } else { "" }, onclick: move |e| if let Some(i) = a.id.clone() { e.stop_propagation(); go(Route::Artist(i)) }, "{a.name}" }
+            if i + 1 < n { ", " }
+        }
+    }
+}
+
+/// The player dock: the song (a click opens the player page) · transport and progress · lyrics, queue, sound and volume.
+/// On the player page it keeps its place and loses its glass, so the controls never move away.
 #[component]
 pub fn PlayerBar() -> Element {
     let st = PSTATE.read();
@@ -68,53 +90,54 @@ pub fn PlayerBar() -> Element {
         LINK.read().devices.iter().find(|d| d.online && d.remote.as_ref().map_or(false, |r| r.song.is_some() && (r.playing || ctl.as_deref() == Some(d.id.as_str())))).cloned()
     };
     if let Some(dev) = remote { return rsx! { RemoteBar { dev } } }
+    let full = *FULL.read();
+    let panel = *PANEL.read();
+    let eq_on = { let s = SETTINGS.read(); s.eq_on || song.as_ref().map_or(false, |x| s.eq_songs.contains_key(&x.id)) };
+    // On the player page the same buttons switch its own tabs.
+    let show = move |t: Tab| { if *FULL.peek() { *STAGE_TAB.write() = t } else { toggle_panel(t) } };
+    let lit = move |t: Tab| if full { *STAGE_TAB.read() == t } else { panel == Some(t) };
     rsx! {
         div { class: "playerbar",
             onclick: move |_| if has { let f = *FULL.peek(); *FULL.write() = !f },
             div { class: "pb-song",
                 if let Some(song) = song.clone() {
-                    {
-                        let s2 = song.clone();
-                        rsx! {
-                            div { class: "pb-open", title: if *FULL.read() { tr!("Згорнути плеєр") } else { tr!("Відкрити плеєр") },
-                                Thumb { url: song.thumbnail.clone(), class: "t56".to_string(), round: false }
-                                div { class: "row-text",
-                                    div { class: "row-title ellipsis", "{song.title}" }
-                                    div { class: "row-sub ellipsis",
-                                        for a in song.artists.clone() {
-                                            span { class: if a.id.is_some() { "link" } else { "" }, onclick: move |e| { e.stop_propagation(); if let Some(i) = a.id.clone() { go(Route::Artist(i)) } }, "{a.name} " }
-                                        }
-                                    }
-                                }
-                            }
-                            button { class: if liked { "icon-btn on" } else { "icon-btn dimmed" }, title: tr!("Подобається"), onclick: move |e| { e.stop_propagation(); db::set_liked(&s2, !liked) }, Icon { name: if liked { "check_circle" } else { "add_circle" }, fill: liked, size: 22 } }
+                    div { class: "pb-open", "data-song": "{song.id}", title: if full { tr!("Згорнути плеєр") } else { tr!("Відкрити плеєр") },
+                        div { class: "pb-cover", Thumb { url: song.thumbnail.clone(), class: "t56".to_string(), round: false } span { class: "pb-up", Icon { name: "expand_less", size: 30 } } }
+                        div { class: "row-text",
+                            div { class: "row-title ellipsis", "{song.title}" }
+                            div { class: "row-sub ellipsis", Artists { song: song.clone() } }
                         }
                     }
-                }
+                    {
+                        let (s2, it) = (song.clone(), Item::Song(song.clone()));
+                        rsx! {
+                            button { class: if liked { "icon-btn like on" } else { "icon-btn like" }, title: if liked { tr!("Прибрати з «Сподобалися»") } else { tr!("Подобається") }, onclick: move |e| { e.stop_propagation(); db::set_liked(&s2, !liked) }, Icon { name: "favorite", fill: liked, size: 21 } }
+                            button { class: "icon-btn pb-more", title: tr!("Більше"), onclick: move |e| { e.stop_propagation(); open_menu(&e, it.clone(), None, None) }, Icon { name: "more_horiz", size: 22 } }
+                        }
+                    }
+                } else { div { class: "pb-idle", {tr!("Нічого не грає")} } }
             }
             div { class: "pb-center",
                 div { class: "pb-controls", onclick: move |e| e.stop_propagation(),
-                    button { class: if st.shuffle { "icon-btn on" } else { "icon-btn dimmed" }, title: tr!("Перемішати"), disabled: !has, onclick: move |_| playback::toggle_shuffle(), Icon { name: "shuffle", size: 22 } }
-                    button { class: "icon-btn", title: tr!("Попередня"), disabled: !has, onclick: move |_| playback::previous(), Icon { name: "skip_previous", fill: true, size: 32 } }
-                    button { class: if buffering { "icon-btn play buffering" } else { "icon-btn play" }, title: tr!("Відтворити/пауза"), disabled: !has, onclick: move |_| playback::toggle(),
-                        Icon { name: if st.playing { "pause" } else { "play_arrow" }, fill: true, size: 32 } }
-                    button { class: "icon-btn", title: tr!("Наступна"), disabled: !has, onclick: move |_| playback::next(), Icon { name: "skip_next", fill: true, size: 32 } }
-                    button { class: if st.repeat > 0 { "icon-btn on" } else { "icon-btn dimmed" }, title: tr!("Повтор"), disabled: !has, onclick: move |_| playback::cycle_repeat(), Icon { name: if st.repeat == 2 { "repeat_one" } else { "repeat" }, size: 22 } }
+                    button { class: if st.shuffle { "icon-btn on" } else { "icon-btn dimmed" }, title: tr!("Перемішати"), disabled: !has, onclick: move |_| playback::toggle_shuffle(), Icon { name: "shuffle", size: 20 } }
+                    button { class: "icon-btn skip back", title: tr!("Попередня"), disabled: !has, onclick: move |_| { *SKIP.write() = -1; playback::previous(); spawn(async { sleep_ms(1500).await; *SKIP.write() = 1 }); }, Icon { name: "skip_previous", fill: true, size: 28 } }
+                    button { class: if buffering { "icon-btn play buffering" } else { "icon-btn play" }, title: tr!("Відтворити/пауза"), disabled: !has, onclick: move |_| playback::toggle(), PlayPause { playing: st.playing, size: 28 } }
+                    button { class: "icon-btn skip", title: tr!("Наступна"), disabled: !has, onclick: move |_| { if *SKIP.peek() != 1 { *SKIP.write() = 1 } playback::next() }, Icon { name: "skip_next", fill: true, size: 28 } }
+                    button { class: if st.repeat > 0 { "icon-btn on" } else { "icon-btn dimmed" }, title: tr!("Повтор"), disabled: !has, onclick: move |_| playback::cycle_repeat(), Icon { name: if st.repeat == 2 { "repeat_one" } else { "repeat" }, size: 20 } }
                 }
                 ProgressBar { dur, has }
             }
             div { class: "pb-right", onclick: move |e| e.stop_propagation(),
-                if let Some(song) = song.clone() {
-                    { let it = Item::Song(song); rsx! { button { class: "icon-btn dimmed pb-more", title: tr!("Більше"), onclick: move |e| open_menu(&e, it.clone(), None, None), Icon { name: "more_horiz", size: 24 } } } }
-                }
-                button { class: if SETTINGS.read().eq_on || song.as_ref().map_or(false, |s| SETTINGS.read().eq_songs.contains_key(&s.id)) { "icon-btn on" } else { "icon-btn dimmed" }, title: tr!("Еквалайзер"),
-                    onclick: move |e| { e.stop_propagation(); let v = *EQ_OPEN.peek(); *EQ_OPEN.write() = !v; *DEVICES.write() = false }, Icon { name: "tune", size: 22 } }
+                button { class: if lit(Tab::Lyrics) { "icon-btn p-lyrics on" } else { "icon-btn p-lyrics" }, title: tr!("Текст"), disabled: !has, onclick: move |_| show(Tab::Lyrics), Icon { name: "lyrics", size: 20 } }
+                button { class: if lit(Tab::Queue) { "icon-btn p-queue on" } else { "icon-btn p-queue" }, title: tr!("Черга"), disabled: !has, onclick: move |_| show(Tab::Queue), Icon { name: "queue_music", size: 21 } }
+                button { class: if eq_on { "icon-btn p-eq on" } else { "icon-btn p-eq" }, title: tr!("Еквалайзер"),
+                    onclick: move |e| { e.stop_propagation(); let v = *EQ_OPEN.peek(); *EQ_OPEN.write() = !v; *DEVICES.write() = false }, Icon { name: "tune", size: 20 } }
                 DevicesButton {}
                 VolumeControl {}
             }
             if let Some(f) = FAILED.read().clone() {
                 div { class: "pb-error", onclick: move |e| e.stop_propagation(),
-                    Icon { name: "error", size: 20 }
+                    Icon { name: "error", size: 22 }
                     div { class: "grow",
                         div { class: "pb-error-title ellipsis", {tr!("Не вдалося відтворити «{0}»", f.title)} }
                         div { class: "pb-error-why", title: "{f.detail}", "{f.reason}" }
@@ -128,6 +151,9 @@ pub fn PlayerBar() -> Element {
         }
     }
 }
+
+/// Which way the last skip went (1 = next, −1 = previous): the covers on the player page pass each other that way.
+pub static SKIP: GlobalSignal<i32> = Signal::global(|| 1);
 
 /// Volume: speaker button (mute / back to the previous level) and a slider. In a narrow window the slider doesn't fit
 /// in the bar: the button then opens it upright in a small pop-up. The wheel over either changes it in 5 % steps.
@@ -148,9 +174,9 @@ fn VolumeControl() -> Element {
     rsx! {
         div { class: "vol", onwheel: wheel,
             button { class: "icon-btn vol-mute", title: if vol > 0.001 { tr!("Вимкнути звук") } else { tr!("Увімкнути звук") },
-                onclick: move |_| { playback::toggle_mute(); *SETTINGS.write() = crate::settings::get() }, Icon { name: icon, size: 24 } }
+                onclick: move |_| { playback::toggle_mute(); *SETTINGS.write() = crate::settings::get() }, Icon { name: icon, size: 21 } }
             button { class: if *pop.read() { "icon-btn vol-pop-btn on" } else { "icon-btn vol-pop-btn" }, title: "{title}",
-                onclick: move |_| { let v = *pop.peek(); pop.set(!v) }, Icon { name: icon, size: 24 } }
+                onclick: move |_| { let v = *pop.peek(); pop.set(!v) }, Icon { name: icon, size: 21 } }
             input { class: "{class}", r#type: "range", min: "0", max: "{max}", value: "{pct}", style: "{style}", title: "{title}",
                 oninput: move |e| if let Ok(v) = e.value().parse::<f32>() { apply(v / 100.0) } }
             if *pop.read() {
@@ -190,10 +216,9 @@ fn RemoteBar(dev: crate::link::DeviceView) -> Element {
             div { class: "pb-song",
                 if let Some(song) = r.song.clone() {
                     div { class: "pb-open",
-                        Thumb { url: song.thumbnail.clone(), class: "t56".to_string(), round: false }
+                        div { class: "pb-cover", Thumb { url: song.thumbnail.clone(), class: "t56".to_string(), round: false } }
                         div { class: "row-text",
                             div { class: "row-title ellipsis", "{song.title}" }
-                            div { class: "row-sub ellipsis", "{song.artist_text()}" }
                             div { class: "remote-on ellipsis", Icon { name: "mobile", size: 14 } span { {tr!("Відтворюється на «{0}»", dev.name)} } }
                         }
                     }
@@ -201,15 +226,17 @@ fn RemoteBar(dev: crate::link::DeviceView) -> Element {
             }
             div { class: "pb-center",
                 div { class: "pb-controls",
-                    button { class: "icon-btn", title: tr!("Попередня"), onclick: move |_| crate::link::remote(&i1, "prev", None), Icon { name: "skip_previous", fill: true, size: 32 } }
+                    button { class: "icon-btn", title: tr!("Попередня"), onclick: move |_| crate::link::remote(&i1, "prev", None), Icon { name: "skip_previous", fill: true, size: 28 } }
                     button { class: "icon-btn play", title: tr!("Відтворити/пауза"), onclick: move |_| crate::link::remote(&i2, "toggle", None),
-                        Icon { name: if r.playing { "pause" } else { "play_arrow" }, fill: true, size: 32 } }
-                    button { class: "icon-btn", title: tr!("Наступна"), onclick: move |_| crate::link::remote(&i3, "next", None), Icon { name: "skip_next", fill: true, size: 32 } }
+                        PlayPause { playing: r.playing, size: 28 } }
+                    button { class: "icon-btn", title: tr!("Наступна"), onclick: move |_| crate::link::remote(&i3, "next", None), Icon { name: "skip_next", fill: true, size: 28 } }
                 }
                 div { class: "pb-prog",
                     span { class: "t", "{fmt_ms(pos)}" }
-                    input { class: "seek", r#type: "range", min: "0", max: "{dur}", value: "{pos}", style: "--p:{pos as f64 * 100.0 / dur as f64}%",
-                        onchange: move |e| if let Ok(v) = e.value().parse::<u64>() { crate::link::remote(&i4, "seek", Some(serde_json::json!(v))) } }
+                    div { class: "line", style: "--p:{pos as f64 * 100.0 / dur as f64}%",
+                        input { class: "seek", r#type: "range", min: "0", max: "{dur}", value: "{pos}",
+                            onchange: move |e| if let Ok(v) = e.value().parse::<u64>() { crate::link::remote(&i4, "seek", Some(serde_json::json!(v))) } }
+                    }
                     span { class: "t", "{fmt_ms(r.dur)}" }
                 }
             }
@@ -228,8 +255,8 @@ fn RemoteBar(dev: crate::link::DeviceView) -> Element {
 fn DevicesButton() -> Element {
     let active = LINK.read().devices.iter().any(|d| d.online);
     rsx! {
-        button { class: if active { "icon-btn on" } else { "icon-btn dimmed" }, title: tr!("Пристрої поруч"),
-            onclick: move |e| { e.stop_propagation(); let v = *DEVICES.peek(); *DEVICES.write() = !v }, Icon { name: "devices", size: 22 } }
+        button { class: if active { "icon-btn p-dev on" } else { "icon-btn p-dev" }, title: tr!("Пристрої поруч"),
+            onclick: move |e| { e.stop_propagation(); let v = *DEVICES.peek(); *DEVICES.write() = !v; *EQ_OPEN.write() = false }, Icon { name: "devices", size: 20 } }
     }
 }
 
@@ -353,14 +380,45 @@ fn DevicesPopover() -> Element {
     }
 }
 
+/// The outline of the song that plays, for its time line: (song id, CSS mask).
+static OUTLINE: GlobalSignal<(String, String)> = Signal::global(Default::default);
+/// Looks for the outline as soon as the song's sound is on this computer.
+fn use_outline() {
+    use_resource(|| async {
+        let id = CURRENT.read().clone();
+        if id.is_empty() || OUTLINE.peek().0 == id { return }
+        for _ in 0..150 {
+            let i = id.clone();
+            if let Some(w) = bg(async move { playback::wave(&i).await }).await {
+                // Rounded bars as one picture; it is only a mask, so progress is a single gradient behind it.
+                let bars: String = w.iter().enumerate().map(|(n, v)| { let h = *v as f32 / 255.0 * 38.0; format!("<rect x='{}' y='{:.1}' width='2.6' height='{h:.1}' rx='1.3'/>", n * 4, (40.0 - h) / 2.0) }).collect();
+                let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {} 40' preserveAspectRatio='none'>{bars}</svg>", w.len() * 4 - 1);
+                let url = format!("url(\"data:image/svg+xml,{}\")", urlencoding::encode(&svg));
+                *OUTLINE.write() = (id, format!("-webkit-mask-image:{url};mask-image:{url};"));
+                return;
+            }
+            sleep_ms(2000).await;
+        }
+    });
+}
+
+/// The song's time line: its own outline once that is known, a plain line until then. While the thumb is dragged it follows the pointer only; the song jumps when it is let go.
 #[component]
 fn ProgressBar(dur: u64, has: bool) -> Element {
-    let pos = *POS.read();
+    let mut drag = use_signal(|| None::<u64>);
+    let pos = drag.read().unwrap_or(*POS.read()).min(dur);
+    use_outline();
+    let mask = OUTLINE.read().clone();
+    let outline = (has && mask.0 == *CURRENT.read()).then_some(mask.1);
     rsx! {
-        div { class: "pb-prog", onclick: move |e| e.stop_propagation(),
-            span { class: "t", "{fmt_ms(pos.min(dur))}" }
-            input { class: "seek", r#type: "range", min: "0", max: "{dur}", value: "{pos.min(dur)}", disabled: !has, style: "--p:{pos as f64 * 100.0 / dur as f64}%",
-                onchange: move |e| if let Ok(v) = e.value().parse::<u64>() { playback::seek(v) } }
+        div { class: if outline.is_some() { "pb-prog waved" } else { "pb-prog" }, onclick: move |e| e.stop_propagation(),
+            span { class: "t", "{fmt_ms(pos)}" }
+            div { class: "line", style: "--p:{pos as f64 * 100.0 / dur as f64}%",
+                if let Some(m) = &outline { div { key: "{mask.0}", class: "wave", style: "{m}" } }
+                input { class: "seek", r#type: "range", min: "0", max: "{dur}", value: "{pos}", disabled: !has, "data-drag": drag.read().is_some().then_some("1"),
+                    oninput: move |e| if let Ok(v) = e.value().parse::<u64>() { drag.set(Some(v)) },
+                    onchange: move |e| { if let Ok(v) = e.value().parse::<u64>() { *POS.write() = v; playback::seek(v) } drag.set(None) } }
+            }
             span { class: "t", if has { "{fmt_ms(dur)}" } else { "0:00" } }
         }
     }
@@ -372,11 +430,10 @@ pub fn SidePanel() -> Element {
     let tab = PANEL.read().unwrap_or(Tab::Queue);
     let song = PSTATE.read().current().cloned();
     rsx! {
-        aside { class: "sidepanel", inert: (*FULL.read()).then_some(""),
-            div { class: "sp-tabs",
-                for (t, label) in [(Tab::Lyrics, tr!("Текст")), (Tab::Queue, tr!("Далі")), (Tab::Related, tr!("Схожі")), (Tab::About, tr!("Про пісню"))] {
-                    button { class: if tab == t { "on" } else { "" }, onclick: move |_| *PANEL.write() = Some(t), "{label}" }
-                }
+        aside { class: "sidepanel",
+            div { class: "sp-head",
+                Tabs { class: "sp-tabs", tab, onpick: move |t| *PANEL.write() = Some(t) }
+                button { class: "icon-btn", title: tr!("Закрити"), onclick: move |_| *PANEL.write() = None, Icon { name: "close", size: 19 } }
             }
             div { key: "{tab:?}", class: "sp-body panel-enter",
                 match (tab, song) {
@@ -391,89 +448,94 @@ pub fn SidePanel() -> Element {
     }
 }
 
-/// The player page (like YouTube Music / Spotify on desktop): big artwork with the song's actions on the left,
-/// "Up next / Lyrics / Related" on the right. The bottom bar stays, so the controls are always in one place.
+/// "Up next / Lyrics / Related / About the song": a segmented control whose thumb slides to the open one.
 #[component]
-pub fn PlayerOverlay() -> Element {
-    let open = *FULL.read();
-    // The page stays mounted (and fully drawn) while closed, so opening only slides an existing layer.
-    let mut tab = use_signal(|| Tab::Queue);
-    use_resource(move || {
-        let open = *FULL.read();
-        async move {
-            // Reset the tab only after the close slide has finished, never mid-animation.
-            sleep_ms(320).await;
-            if !open && *tab.peek() != Tab::Queue { tab.set(Tab::Queue); }
-        }
-    });
+fn Tabs(class: &'static str, tab: Tab, onpick: EventHandler<Tab>) -> Element {
+    let all = [(Tab::Queue, tr!("Далі")), (Tab::Lyrics, tr!("Текст")), (Tab::Related, tr!("Схожі")), (Tab::About, tr!("Про пісню"))];
+    let at = all.iter().position(|x| x.0 == tab).unwrap_or(0);
     rsx! {
-        div { class: if open { "player-overlay open" } else { "player-overlay" },
-            FullPlayer { tab }
+        div { class: "seg {class}", style: "--n:4;--i:{at}",
+            for (t, label) in all { button { key: "{t:?}", class: if tab == t { "on" } else { "" }, onclick: move |_| onpick.call(t), "{label}" } }
         }
     }
 }
 
+/// The open tab of the player page.
+pub static STAGE_TAB: GlobalSignal<Tab> = Signal::global(|| Tab::Queue);
+
+/// The player page: the panels step back, the light of the cover fills the window, and in front of it stand the big cover
+/// with the song's actions on the left and "Up next / Lyrics / Related / About" on the right. The dock stays in its place.
 #[component]
-fn FullPlayer(mut tab: Signal<Tab>) -> Element {
+pub fn PlayerOverlay() -> Element {
+    let open = *FULL.read();
+    // The page stays mounted while closed, so opening it only shows an existing layer.
+    use_resource(move || {
+        let open = *FULL.read();
+        async move {
+            // Back to the first tab only after the page has gone, never while it is still seen.
+            sleep_ms(420).await;
+            if !open && *STAGE_TAB.peek() != Tab::Queue { *STAGE_TAB.write() = Tab::Queue }
+        }
+    });
+    rsx! { div { class: if open { "player-overlay open" } else { "player-overlay" }, inert: (!open).then_some(""), FullPlayer {} } }
+}
+
+#[component]
+fn FullPlayer() -> Element {
     let st = PSTATE.read();
     let Some(song) = st.current().cloned() else { return rsx! {} };
     let _ = LIBV.read();
+    let open = *FULL.read();
     let liked = db::is_liked(&song.id);
     let downloaded = db::download_path(&song.id).is_some();
     let preview = img(song.thumbnail.as_deref());
     // The sharp 1200-px copy is fetched only once the page is open: most songs play without anyone looking at it.
-    let detail = if *FULL.read() { crate::yt::hq(song.thumbnail.as_deref()) } else { None }
+    let detail = if open { crate::yt::hq(song.thumbnail.as_deref()) } else { None }
         .filter(|url| Some(url) != song.thumbnail.as_ref()).map(|u| img(Some(&u)));
     // Which HQ cover has finished decoding (so a new song never flashes the previous one's sharp copy).
     let mut hq_ready = use_signal(String::new);
-    // A 32-px copy of the cover scaled up is already soft: no costly blur filter.
-    let bgimg = song.thumbnail.as_deref().map(|u| img(Some(&crate::yt::resize(u, 32))));
     let (s1, s2, s3, s4) = (song.clone(), song.clone(), song.clone(), song.clone());
     let it = Item::Song(song.clone());
     let link = share_link(&it);
-    let cur = *tab.read();
+    let cur = *STAGE_TAB.read();
     rsx! {
         div { class: "full",
-            div { class: "full-bg", style: bgimg.map(|url| format!("background-image:url('{url}')")) }
-            div { class: "full-shade" }
+            button { class: "icon-btn close", title: tr!("Згорнути"), onclick: move |_| *FULL.write() = false, Icon { name: "expand_more", size: 28 } }
             div { class: "full-left",
-                button { class: "icon-btn close", title: tr!("Згорнути"), onclick: move |_| *FULL.write() = false, Icon { name: "expand_more", size: 32 } }
-                div { class: if st.playing { "thumb full-art" } else { "thumb full-art paused" },
-                    if preview.is_empty() { Icon { name: "music_note" } }
-                    else { img { src: "{preview}", decoding: "async", draggable: "false" } }
-                    if let Some(url) = detail {
-                        img { key: "{url}", class: if *hq_ready.read() == url { "full-art-hq ready" } else { "full-art-hq" },
-                            src: "{url}", decoding: "async", draggable: "false",
-                            onload: { let u = url.clone(); move |_| hq_ready.set(u.clone()) } }
+                // assets/motion.js: the cover flies here from the dock, leans to the pointer, and a new song's cover pushes the old one out.
+                div { class: if st.playing { "art-box" } else { "art-box paused" }, "data-song": "{song.id}", "data-skip": "{SKIP}",
+                    div { class: "art-glow", style: super::light_of(song.thumbnail.as_deref()) }
+                    div { class: "thumb full-art",
+                        if preview.is_empty() { Icon { name: "music_note", size: 96 } }
+                        else { img { src: "{preview}", decoding: "async", draggable: "false" } }
+                        if let Some(url) = detail {
+                            img { key: "{url}", class: if *hq_ready.read() == url { "full-art-hq ready" } else { "full-art-hq" },
+                                src: "{url}", decoding: "async", draggable: "false",
+                                onload: { let u = url.clone(); move |_| hq_ready.set(u.clone()) } }
+                        }
                     }
                 }
-                div { class: "full-title", "{song.title}" }
-                div { class: "full-artist",
-                    for a in song.artists.clone() {
-                        span { class: if a.id.is_some() { "link" } else { "" }, onclick: move |_| if let Some(i) = a.id.clone() { *FULL.write() = false; go(Route::Artist(i)) }, "{a.name} " }
-                    }
+                div { class: "full-title ellipsis2", "{song.title}" }
+                div { class: "full-artist ellipsis2",
+                    Artists { song: song.clone() }
                     if let Some(al) = song.album.clone() {
-                        span { class: "dim", "· " } span { class: if al.id.is_some() { "link dim" } else { "dim" }, onclick: move |_| if let Some(i) = al.id.clone() { *FULL.write() = false; go(Route::Album(i)) }, "{al.name}" }
+                        " · " span { class: if al.id.is_some() { "link" } else { "" }, onclick: move |_| if let Some(i) = al.id.clone() { go(Route::Album(i)) }, "{al.name}" }
                     }
                 }
                 div { class: "full-actions",
-                    button { class: if liked { "act on" } else { "act" }, onclick: move |_| db::set_liked(&s1, !liked), Icon { name: "thumb_up", fill: liked } span { if liked { {tr!("Подобається ✓")} } else { {tr!("Подобається")} } } }
-                    button { class: "act", onclick: move |_| *ADD_TO.write() = Some(vec![s2.clone()]), Icon { name: "playlist_add" } span { {tr!("Зберегти")} } }
+                    button { class: if liked { "act like on" } else { "act like" }, title: if liked { tr!("Прибрати з «Сподобалися»") } else { tr!("Подобається") }, onclick: move |_| db::set_liked(&s1, !liked), Icon { name: "favorite", fill: liked } }
+                    button { class: "act", title: tr!("Зберегти в плейлист"), onclick: move |_| *ADD_TO.write() = Some(vec![s2.clone()]), Icon { name: "playlist_add" } }
                     if !song.id.starts_with("file:") {
-                        button { class: "act", onclick: move |_| if downloaded { db::remove_download(&s3.id) } else { download(vec![s3.clone()]) },
-                            Icon { name: if downloaded { "download_done" } else { "download" } } span { if downloaded { {tr!("Завантажено")} } else { {tr!("Завантажити")} } } }
-                        button { class: "act", onclick: move |_| playback::start_radio(s4.clone()), Icon { name: "sensors" } span { {tr!("Радіо")} } }
+                        button { class: if downloaded { "act on" } else { "act" }, title: if downloaded { tr!("Видалити завантаження") } else { tr!("Завантажити") }, onclick: move |_| if downloaded { db::remove_download(&s3.id) } else { download(vec![s3.clone()]) },
+                            Icon { name: if downloaded { "download_done" } else { "download" } } }
+                        button { class: "act", title: tr!("Почати радіо"), onclick: move |_| playback::start_radio(s4.clone()), Icon { name: "sensors" } }
                     }
-                    if let Some(l) = link { button { class: "act", onclick: move |_| { copy(&l); toast(tr!("Посилання скопійовано")) }, Icon { name: "link" } span { {tr!("Поділитися")} } } }
-                    button { class: "act", onclick: move |e| open_menu(&e, it.clone(), None, None), Icon { name: "more_horiz" } }
+                    if let Some(l) = link { button { class: "act", title: tr!("Поділитися"), onclick: move |_| { copy(&l); toast(tr!("Посилання скопійовано")) }, Icon { name: "share", size: 20 } } }
+                    button { class: "act", title: tr!("Більше"), onclick: move |e| open_menu(&e, it.clone(), None, None), Icon { name: "more_horiz" } }
                 }
             }
             div { class: "full-right",
-                div { class: "full-tabs",
-                    for (t, label) in [(Tab::Queue, tr!("Далі")), (Tab::Lyrics, tr!("Текст")), (Tab::Related, tr!("Схожі")), (Tab::About, tr!("Про пісню"))] {
-                        button { class: if cur == t { "on" } else { "" }, onclick: move |_| tab.set(t), "{label}" }
-                    }
-                }
+                Tabs { class: "full-tabs", tab: cur, onpick: move |t| *STAGE_TAB.write() = t }
                 div { key: "{cur:?}", class: "full-body panel-enter",
                     match cur {
                         Tab::Queue => rsx! { QueueView {} },
@@ -507,6 +569,7 @@ fn QueueView() -> Element {
     let opened = *FULL.read();
     use_effect(use_reactive!(|cur_index, opened| { let _ = (cur_index, opened); document::eval("window.pmShowCurrent && window.pmShowCurrent()"); }));
     let keys = stable_keys(queue);
+    // The header stays above the songs, which scroll on their own.
     rsx! {
         div { class: "queue-head",
             div { class: "grow", div { class: "dim", {tr!("Відтворення з")} }
@@ -523,6 +586,7 @@ fn QueueView() -> Element {
             button { class: if st.repeat > 0 { "sq on" } else { "sq" }, title: tr!("Повтор"), onclick: move |_| playback::cycle_repeat(), Icon { name: if st.repeat == 2 { "repeat_one" } else { "repeat" } } }
             button { class: if autoplay { "sq on" } else { "sq" }, title: tr!("Автовідтворення"), onclick: move |_| set(|s| s.autoplay = !s.autoplay), Icon { name: "all_inclusive" } }
         }
+        div { class: "q-scroll",
         div { "data-flip": "", "data-rows": "{queue.len()}", "data-from": "{rows.from}", "data-to": "{rows.to}", "data-h": "{rows.h}",
             onmouseup: move |_| if let Some((f, t)) = reorder_end(drag) { playback::move_item(f, t) },
             onmouseleave: move |_| if let Some((f, t)) = reorder_end(drag) { playback::move_item(f, t) },
@@ -539,6 +603,7 @@ fn QueueView() -> Element {
         div { class: "pills",
             button { class: "btn", onclick: move |_| playback::clear_upcoming(), {tr!("Очистити наступні")} }
             button { class: "btn", onclick: move |_| *ADD_TO.write() = Some(PSTATE.read().queue.to_vec()), {tr!("Зберегти чергу як плейлист")} }
+        }
         }
     }
 }
@@ -582,7 +647,7 @@ fn LyricsView(song: Song) -> Element {
                         if l.synced.is_some() || all.len() > 1 {
                             div { class: "lyr-tools",
                                 if l.synced.is_some() {
-                                    div { class: "seg",
+                                    div { class: "seg", style: "--n:2;--i:{flow as u8}",
                                         button { class: if !flow { "on" } else { "" }, title: tr!("Рядок, який співають, підсвічується цілком"), onclick: move |_| set(|s| s.lyrics_flow = false), {tr!("Рядками")} }
                                         button { class: if flow { "on" } else { "" }, title: tr!("Слова заповнюються кольором у міру співу, як у караоке"), onclick: move |_| set(|s| s.lyrics_flow = true), {tr!("Поступово")} }
                                     }
@@ -669,7 +734,7 @@ fn RelatedView(song: Song) -> Element {
     let id = song.id.clone();
     let r = use_resource(move || { let id = id.clone(); async move { bg(async move { crate::yt::related(&id).await }).await } });
     let out = match &*r.read() {
-        None => rsx! { div { class: "loading", span { class: "spinner" } } },
+        None => rsx! { SkeletonRows { n: 8 } },
         // Network / YouTube errors are not shown raw: a plain sentence instead.
         Some(Err(_)) => rsx! { div { class: "dim center", {tr!("Не вдалося завантажити схожі пісні. Спробуйте пізніше.")} } },
         Some(Ok(sh)) if sh.is_empty() => rsx! { div { class: "dim center", {tr!("Схожих пісень не знайдено.")} } },
@@ -906,7 +971,7 @@ fn EqPopover() -> Element {
         div { class: "dev-pop eq-pop", onclick: move |e| e.stop_propagation(),
             div { class: "eq-head",
                 div { class: "eq-title", Icon { name: "equalizer", size: 22 } span { {tr!("Еквалайзер")} } }
-                div { class: "seg",
+                div { class: "seg", style: "--n:2;--i:{song_mode as u8}",
                     button { class: if !song_mode { "on" } else { "" }, onclick: move |_| per_song.set(false), {tr!("Для всіх пісень")} }
                     button { class: if song_mode { "on" } else { "" }, disabled: sid.is_empty(), title: song.as_ref().map(|x| x.title.clone()).unwrap_or_default(), onclick: move |_| per_song.set(true), {tr!("Для цієї пісні")} }
                 }

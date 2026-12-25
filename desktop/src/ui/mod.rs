@@ -1,4 +1,5 @@
-//! Desktop UI (Dioxus): one clean design in the spirit of Apple Music for Mac, adapted to a big screen.
+//! Desktop UI (Dioxus). "Living light": the window is lit by the cover of the song that plays; the panels and the player
+//! dock are glass on top of it. Styles: assets/style.css; movement that CSS alone can't do: assets/motion.js.
 pub mod components;
 pub mod dl;
 pub mod icon_map;
@@ -43,6 +44,13 @@ pub fn img_small(url: Option<&str>, px: u32) -> String {
     match url { Some(u) if u.starts_with("https://") => format!("{IMAGE_ORIGIN}/s{px}/{}", urlencoding::encode(u)), _ => img(url) }
 }
 
+/// The app's mark (the icon's picture).
+pub fn brand() -> String { format!("{IMAGE_ORIGIN}/__brand") }
+/// The soft light of a cover, as a CSS background ("" = no cover).
+pub fn light_of(url: Option<&str>) -> String {
+    match url { Some(u) if !u.is_empty() => format!("background-image:url('{IMAGE_ORIGIN}/aura/{}')", urlencoding::encode(u)), _ => String::new() }
+}
+
 // ---------- navigation ----------
 #[derive(Clone, Debug, PartialEq)]
 pub enum Route {
@@ -77,20 +85,35 @@ pub fn queue_source(title: &str) -> Option<Route> {
 pub fn route() -> Route { STACK.read().last().cloned().unwrap_or(Route::Home) }
 /// Pages left with "back", for "forward" (mouse side buttons, Alt+→).
 static FORWARD: GlobalSignal<Vec<Route>> = Signal::global(Vec::new);
-/// Any navigation shows the page: the player page slides away first (Home, a link in the player, Settings…).
+/// Which way the last page change went ("fwd", "back", "tab"): the new page comes from that side.
+pub static DIR: GlobalSignal<&'static str> = Signal::global(|| "tab");
+fn dir(d: &'static str) { if *DIR.peek() != d { *DIR.write() = d } }
+/// What is already known about the page being opened (from the card or row that was clicked), so its cover and name are
+/// there at once while the rest loads: (page, title, line under it, cover).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preview { pub to: Route, pub title: String, pub sub: String, pub thumb: Option<String> }
+pub static PREVIEW: GlobalSignal<Option<Preview>> = Signal::global(|| None);
+pub fn preview(item: &Item) {
+    let to = match item { Item::Album { id, .. } => Route::Album(id.clone()), Item::Playlist { id, .. } => Route::Playlist(id.clone()), Item::Artist { id, .. } => Route::Artist(id.clone()), _ => return };
+    *PREVIEW.write() = Some(Preview { to, title: item.title().to_string(), sub: item.subtitle(), thumb: item.thumbnail().map(String::from) });
+}
+pub fn previewed(to: &Route) -> Option<Preview> { PREVIEW.peek().clone().filter(|p| p.to == *to) }
+/// Any navigation shows the page: the player page steps back first (Home, a link in the player, Settings…).
 fn close_player() { if *FULL.peek() { *FULL.write() = false } }
-pub fn go(r: Route) { close_player(); if route() != r { STACK.write().push(r); FORWARD.write().clear() } }
+pub fn go(r: Route) { close_player(); if route() != r { dir("fwd"); STACK.write().push(r); FORWARD.write().clear() } }
 /// Back: with the player page open it only closes it (like Esc); otherwise the previous page.
 pub fn back() {
     if *FULL.peek() { *FULL.write() = false; return }
-    let mut s = STACK.write(); if s.len() > 1 { if let Some(r) = s.pop() { FORWARD.write().push(r) } }
+    if STACK.peek().len() < 2 { return }
+    dir("back");
+    if let Some(r) = STACK.write().pop() { FORWARD.write().push(r) }
 }
 pub fn has_forward() -> bool { !FORWARD.read().is_empty() }
-pub fn forward() { close_player(); let r = FORWARD.write().pop(); if let Some(r) = r { STACK.write().push(r) } }
+pub fn forward() { close_player(); let r = FORWARD.write().pop(); if let Some(r) = r { dir("fwd"); STACK.write().push(r) } }
 /// Top-level tab: resets the stack.
 pub fn tab(r: Route) {
     close_player();
-    if *STACK.peek() != [r.clone()] { *STACK.write() = vec![r.clone()] }
+    if *STACK.peek() != [r.clone()] { dir("tab"); *STACK.write() = vec![r.clone()] }
     if !FORWARD.peek().is_empty() { FORWARD.write().clear() }
     if r == Route::Search { *FOCUS_SEARCH.write() = true }
 }
@@ -116,6 +139,11 @@ pub static LIBV: GlobalSignal<u64> = Signal::global(|| 0);
 pub static HISTV: GlobalSignal<u64> = Signal::global(|| 0);
 /// The id of the song in the player. Rows compare with this, so a pause or a queue edit redraws none of them.
 pub static CURRENT: GlobalMemo<String> = Signal::global_memo(|| PSTATE.read().current().map(|s| s.id.clone()).unwrap_or_default());
+/// Music is playing here (the app is redrawn when this changes, not with every step of the player).
+pub static PLAYING: GlobalMemo<bool> = Signal::global_memo(|| PSTATE.read().playing);
+/// The cover of the song in the player ("" = none) and its colours.
+pub static COVER: GlobalMemo<String> = Signal::global_memo(|| PSTATE.read().current().and_then(|s| s.thumbnail.clone()).unwrap_or_default());
+pub static LIGHT: GlobalSignal<Option<crate::aura::Light>> = Signal::global(|| None);
 pub static SETTINGS: GlobalSignal<crate::settings::Settings> = Signal::global(crate::settings::get);
 pub static MENU: GlobalSignal<Option<MenuReq>> = Signal::global(|| None);
 pub static TOAST: GlobalSignal<Option<String>> = Signal::global(|| None);
@@ -166,9 +194,9 @@ pub fn open(item: &Item, context: Option<(Vec<Song>, Option<String>)>) {
             Some((songs, title)) => { let i = songs.iter().position(|x| x.id == s.id).unwrap_or(0); playback::play_queue(songs, i, title, false) }
             None => playback::play_song(s.clone()),
         },
-        Item::Album { id, .. } => go(Route::Album(id.clone())),
-        Item::Playlist { id, .. } => go(Route::Playlist(id.clone())),
-        Item::Artist { id, .. } => go(Route::Artist(id.clone())),
+        Item::Album { id, .. } => { preview(item); go(Route::Album(id.clone())) }
+        Item::Playlist { id, .. } => { preview(item); go(Route::Playlist(id.clone())) }
+        Item::Artist { id, .. } => { preview(item); go(Route::Artist(id.clone())) }
         Item::Local { id, .. } => go(Route::Local(*id)),
     }
     if !matches!(item, Item::Song(_)) { *FULL.write() = false }
@@ -344,39 +372,39 @@ pub fn App() -> Element {
             }
         });
     });
+    // The colours of the cover that plays (worked out in the background, remembered per cover).
+    use_resource(|| async {
+        let url = COVER.read().clone();
+        let found = if url.is_empty() { None } else { bg(crate::aura::light(url)).await };
+        if *LIGHT.peek() != found { *LIGHT.write() = found }
+    });
     let s = SETTINGS.read().clone();
-    let accent = hex(s.theme_accent);
-    let on_accent = if luminance(s.theme_accent) > 0.55 { "#000" } else { "#fff" };
     // A light background (white or any pale colour) gets dark text: the light theme.
     let light = luminance(s.theme_bg) > 0.5;
-    let vars = format!("--bg:{};--fg:{};color-scheme:{};--accent:{};--on-accent:{};", hex(s.theme_bg), if light { "#141414" } else { "#ffffff" }, if light { "light" } else { "dark" }, accent, on_accent);
+    let fg = if light { 0x15151b } else { 0xffffff };
+    // The accent: the cover's own colour (a black-and-white cover: the text colour), or the one chosen in Appearance.
+    let accent = if !s.theme_auto || COVER.read().is_empty() { s.theme_accent } else { LIGHT.read().map_or(fg, |l| if light { l.on_light } else { l.on_dark }) };
+    let on_accent = if luminance(accent) > 0.52 { "#0e0e14" } else { "#fff" };
     let r = route();
     let page = format!("{r:?}");
-    let panel = *PANEL.read();
-    let lib_w = if s.library_collapsed { 72 } else { s.library_width.clamp(220, 640) };
+    let panel = PANEL.read().is_some();
+    let lib_w = if s.library_collapsed { 70 } else { s.library_width.clamp(220, 640) };
+    let vars = format!("--bg:{};--fg:{};color-scheme:{};--accent:{};--on-accent:{on_accent};--lib-w:{lib_w}px;--panel:{};", hex(s.theme_bg), hex(fg), if light { "light" } else { "dark" }, hex(accent), if panel { "382px" } else { "0px" });
     // Interface scale (Settings → General): zooms the whole web view, so layouts reflow instead of blurring.
     let scale = s.ui_scale;
     use_effect(use_reactive!(|scale| { let _ = dioxus::desktop::window().webview.zoom(scale.clamp(50, 300) as f64 / 100.0); }));
-    // Blur is drawn once (the picture never moves), scaled up a little so the soft edges stay off-screen.
-    let blur = s.theme_blur.min(60);
-    // A blurred copy is made once by the app (main.rs image()), so nothing is re-blurred while drawing.
-    let bg_style = format!("background-image:url('{IMAGE_ORIGIN}/__bg{}b{blur}')", s.theme_image_v);
-    let dim = s.theme_dim.min(90) as f32 / 100.0;
-    // The picture sits outside `.app`, where the theme variables don't reach: give the dimming layer its colour directly.
-    let bg_hex = hex(s.theme_bg);
+    let mut cls = String::from("app");
+    for (on, c) in [(light, " light"), (s.theme_image, " has-bg"), (!s.theme_aura, " no-aura"), (*FULL.read(), " stage"), (panel, " paneled")] { if on { cls += c } }
     rsx! {
         style { {CSS} }
-        if s.theme_image { div { class: "app-bg", style: "{bg_style}", div { class: "app-bg-dim", style: "opacity:{dim};background:{bg_hex}" } } }
-        div { class: match (s.theme_image, light) { (true, true) => "app has-bg light", (true, false) => "app has-bg", (false, true) => "app light", _ => "app" },
-            style: "{vars}--lib-w:{lib_w}px;", tabindex: "0",
-
+        div { class: "{cls}", style: "{vars}", "data-playing": if *PLAYING.read() { "1" } else { "0" }, tabindex: "0",
             onkeydown: move |e: KeyboardEvent| {
                 // Space = play / pause, unless typing in a field.
                 if e.key() == Key::Character(" ".into()) && !e.modifiers().ctrl() { player::space_pressed() }
                 // ⌘ on a Mac, Ctrl elsewhere.
                 let cmd = if cfg!(target_os = "macos") { e.modifiers().meta() } else { e.modifiers().ctrl() };
                 if cmd && e.key() == Key::Character("q".into()) { quit() }
-                if e.key() == Key::Escape { if *FULL.peek() { *FULL.write() = false } else if MENU.peek().is_some() { *MENU.write() = None } }
+                if e.key() == Key::Escape { if MENU.peek().is_some() { *MENU.write() = None } else if *FULL.peek() { *FULL.write() = false } }
                 // Ctrl + / − / 0: interface scale (always reachable, even when a big scale hides the settings).
                 if cmd {
                     match e.key() { Key::Character(c) if c == "=" || c == "+" => zoom_step(1), Key::Character(c) if c == "-" || c == "_" => zoom_step(-1), Key::Character(c) if c == "0" => zoom_step(0), _ => {} }
@@ -391,11 +419,11 @@ pub fn App() -> Element {
                     _ => {}
                 }
             },
-            components::TopNav {}
+            Canvas {}
             components::Sidebar {}
-            player::PlayerBar {}
-            // data-page: assets/ui.js scrolls to the top when it changes.
-            main { class: "content", "data-page": "{page}",
+            components::TopNav {}
+            // data-page: assets/ui.js scrolls to the top when it changes. data-dir: the side the new page comes from.
+            main { class: "content", "data-page": "{page}", "data-dir": "{DIR}",
                 match r {
                     Route::Home => rsx! { pages::Home {} },
                     Route::Search => rsx! { pages::Search {} },
@@ -419,8 +447,9 @@ pub fn App() -> Element {
                     Route::Genre(id, name) => rsx! { pages::Genre { id, name } },
                 }
             }
-            if panel.is_some() { player::SidePanel {} }
+            if panel { player::SidePanel {} }
             player::PlayerOverlay {}
+            player::PlayerBar {}
             if MENU.read().is_some() { components::Menu {} }
             components::AskDialog {}
             components::ShareDialog {}
@@ -429,6 +458,49 @@ pub fn App() -> Element {
             if ADD_TO.read().is_some() { components::AddToPlaylist {} }
             if *components::NEW_PLAYLIST.read() { components::NewPlaylistDialog {} }
             if let Some(t) = TOAST.read().clone() { div { class: "toast", "{t}" } }
+        }
+    }
+}
+
+/// The light of the open page (an album's or a playlist's own cover), on top of the light of the song that plays:
+/// (which page it belongs to, CSS background, class).
+static PAGE_LIGHT: GlobalSignal<Option<(u64, String, &'static str)>> = Signal::global(|| None);
+/// Put on a page, lights the window with `style` (see `light_of`) or with one of the app's own colours (`tint`) while the
+/// page is open.
+#[component]
+pub fn PageLight(#[props(default)] style: String, #[props(default)] tint: &'static str) -> Element {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let me = use_hook(|| NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    use_effect(use_reactive!(|style| { *PAGE_LIGHT.write() = Some((me, style, tint)) }));
+    use_drop(move || if PAGE_LIGHT.peek().as_ref().is_some_and(|l| l.0 == me) { *PAGE_LIGHT.write() = None });
+    rsx! {}
+}
+
+/// What lies behind everything: the user's own picture, or the light of the cover that plays. There are two layers of light:
+/// a new song's rises over the previous one's. Both are pictures blurred once in the background (aura.rs).
+#[component]
+fn Canvas() -> Element {
+    let mut layers = use_signal(|| (String::new(), String::new(), false));
+    use_effect(move || {
+        let url = COVER.read().clone();
+        let (a, b, second) = layers.peek().clone();
+        if *(if second { &b } else { &a }) == url { return }
+        layers.set(if second { (url, b, false) } else { (a, url, true) });
+    });
+    let s = SETTINGS.read();
+    // The user's picture. A blurred copy is made once by the app (main.rs image()), so nothing is re-blurred while drawing.
+    let picture = s.theme_image.then(|| (format!("background-image:url('{IMAGE_ORIGIN}/__bg{}b{}')", s.theme_image_v, s.theme_blur.min(60)), format!("opacity:{};background:{}", s.theme_dim.min(90) as f32 / 100.0, hex(s.theme_bg))));
+    let (a, b, second) = layers.read().clone();
+    rsx! {
+        div { class: "canvas",
+            if let Some((pic, dim)) = picture { div { class: "app-bg", style: "{pic}", div { class: "app-bg-dim", style: "{dim}" } } }
+            div { class: "aura",
+                div { class: if second { "aura-l" } else { "aura-l on" }, style: light_of(Some(&a)) }
+                div { class: if second { "aura-l on" } else { "aura-l" }, style: light_of(Some(&b)) }
+                div { class: "aura-veil" }
+            }
+            // Keyed by its page: another page's light fades in anew. assets/motion.js moves it with the page's scrolling.
+            for (id, style, tint) in PAGE_LIGHT.read().clone() { div { key: "{id}", class: "page-light {tint}", style: "{style}" } }
         }
     }
 }

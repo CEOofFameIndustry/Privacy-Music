@@ -956,6 +956,36 @@ impl Fade {
 }
 
 /// Self-test helper: decode up to `seconds` of audio without playing it. Returns seconds decoded.
+/// How loud a song is along its length, for its time line: `n` values 0–255, read from a file on this computer.
+pub fn waveform(path: std::path::PathBuf, n: usize) -> anyhow::Result<Vec<u8>> {
+    let mut t = open(Source::File(path))?;
+    let win = (t.src_rate as usize / 25).max(1); // 40 ms
+    let (mut scratch, mut loud) = (Vec::new(), Vec::<f32>::new());
+    let (mut sum, mut count) = (0f32, 0usize);
+    while let Some(p) = t.next(&mut scratch)? {
+        for f in p.chunks_exact(2) {
+            let m = (f[0] + f[1]) * 0.5;
+            sum += m * m; count += 1;
+            if count == win { loud.push((sum / win as f32).sqrt()); sum = 0.0; count = 0 }
+        }
+    }
+    anyhow::ensure!(loud.len() >= n, "too short");
+    Ok(outline(&loud, n))
+}
+/// Loudness turned into an outline that shows the song's shape: today's records are loud from end to end, so what is
+/// drawn is the difference from the song's own quiet and loud parts, never zero.
+fn outline(loud: &[f32], n: usize) -> Vec<u8> {
+    let parts: Vec<f32> = (0..n).map(|i| {
+        let part = &loud[i * loud.len() / n..((i + 1) * loud.len() / n).max(i * loud.len() / n + 1)];
+        let peak = part.iter().cloned().fold(0.0, f32::max);
+        (part.iter().sum::<f32>() / part.len() as f32) * 0.6 + peak * 0.4
+    }).collect();
+    let mut sorted = parts.clone();
+    sorted.sort_by(f32::total_cmp);
+    let (low, high) = (sorted[n / 12] * 0.7, sorted[n - 1 - n / 40].max(1e-6));
+    parts.iter().map(|v| { let k = ((v - low) / (high - low).max(1e-6)).clamp(0.0, 1.0); ((0.14 + 0.86 * k.powf(1.25)) * 255.0) as u8 }).collect()
+}
+
 pub fn decode_test(src: Source, seconds: f64) -> anyhow::Result<f64> {
     let mut t = open(src)?;
     let mut scratch = Vec::new();
@@ -969,6 +999,16 @@ pub fn decode_test(src: Source, seconds: f64) -> anyhow::Result<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn outline_shows_the_shape() {
+        // A quiet start, a loud middle, silence at the end.
+        let loud: Vec<f32> = (0..1000).map(|i| if i < 300 { 0.1 } else if i < 800 { 0.5 } else { 0.0 }).collect();
+        let o = outline(&loud, 100);
+        assert_eq!(o.len(), 100);
+        assert!(o[50] > 240 && o[10] < 110 && o[10] > o[95], "{o:?}");
+        assert!(o.iter().all(|v| *v >= 30), "every bar is seen");
+        assert!(outline(&vec![0.0; 500], 100).iter().all(|v| *v >= 30));
+    }
     #[test]
     fn sinc_resampler_is_clean() {
         // A 10 kHz tone at 44.1 kHz → 48 kHz, fed in uneven chunks: the right pitch and level, almost no error.

@@ -270,7 +270,7 @@
  "7h": "Em seguida",
  "7i": "Toque em “Adicionar à biblioteca” na página de um álbum.",
  "7j": "Toque em “Inscrever-se” na página de um artista. As inscrições ficam só neste dispositivo.",
- "7k": "Toque em 👍 no player ou no menu de uma música. As curtidas ficam só neste dispositivo.",
+ "7k": "Toque em ♥ no player ou no menu de uma música. As curtidas ficam só neste dispositivo.",
  "7l": "Dom",
  "7m": "Não foi possível abrir a imagem",
  "7n": "Não foi possível restaurar",
@@ -1210,5 +1210,8 @@
  "xl": "Fonte da letra",
  "xm": "palavra por palavra",
  "xn": "linha por linha",
- "xo": "sem tempos"
+ "xo": "sem tempos",
+ "xp": "Luz viva",
+ "xq": "A janela se ilumina com as cores da capa em reprodução",
+ "xr": "Automático: a cor da capa em reprodução"
 }

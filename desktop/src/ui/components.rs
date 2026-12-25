@@ -10,50 +10,87 @@ pub fn Icon(#[props(into)] name: String, #[props(default)] fill: bool, #[props(d
     rsx! { svg { class: "ms", width: "{px}", height: "{px}", view_box: vb, "aria-hidden": "true", path { d: "{d}" } } }
 }
 
-/// Top row (like Spotify's): back / forward, Home and a search field in the middle, statistics and settings on the right.
+/// The row above the page: back / forward, the search field, and a note when a new version is out.
 #[component]
 pub fn TopNav() -> Element {
-    let r = route();
-    // With the player page open, "back" closes it.
-    let can_back = STACK.read().len() > 1 || *FULL.read();
+    let can_back = STACK.read().len() > 1;
     let can_fwd = has_forward();
-    let home = matches!(current_tab(), Route::Home) && !matches!(r, Route::Search | Route::Results(_));
-    let searching = matches!(r, Route::Search | Route::Results(_));
+    let searching = matches!(route(), Route::Search | Route::Results(_));
     rsx! {
         header { class: "topnav",
             div { class: "tn-left",
-                button { class: "tn-round", disabled: !can_back, title: tr!("Назад"), onclick: move |_| back(), Icon { name: "chevron_left", size: 26 } }
-                button { class: "tn-round", disabled: !can_fwd, title: tr!("Вперед"), onclick: move |_| forward(), Icon { name: "chevron_right", size: 26 } }
+                button { class: "tn-round", disabled: !can_back, title: tr!("Назад"), onclick: move |_| back(), Icon { name: "chevron_left", size: 24 } }
+                button { class: "tn-round", disabled: !can_fwd, title: tr!("Вперед"), onclick: move |_| forward(), Icon { name: "chevron_right", size: 24 } }
             }
-            div { class: "tn-center",
-                button { class: if home { "tn-home on" } else { "tn-home" }, title: tr!("Головна"), onclick: move |_| tab(Route::Home), Icon { name: "home", fill: home, size: 26 } }
-                // A real field: what is typed here is the search (the Search page shows the suggestions under it).
-                label { class: if searching { "tn-search on" } else { "tn-search" },
-                    Icon { name: "search", size: 22 }
-                    input { class: "tn-input", placeholder: tr!("Що хочете послухати?"), value: "{QUERY}", spellcheck: "false",
-                        onmounted: move |e| async move { if *FOCUS_SEARCH.peek() { let _ = e.set_focus(true).await; } },
-                        onfocus: move |_| { if !matches!(route(), Route::Search | Route::Results(_)) { tab(Route::Search) } },
-                        oninput: move |e| { *QUERY.write() = e.value(); *super::pages::PICK_SEL.write() = -1; if route() != Route::Search { tab(Route::Search) } },
-                        onkeydown: move |e: KeyboardEvent| {
-                            let n = super::pages::PICKS.peek().len() as i32;
-                            match e.key() {
-                                Key::ArrowDown => { e.prevent_default(); let v = *super::pages::PICK_SEL.peek(); *super::pages::PICK_SEL.write() = if n == 0 { -1 } else { (v + 1).min(n - 1) } }
-                                Key::ArrowUp => { e.prevent_default(); let v = *super::pages::PICK_SEL.peek(); *super::pages::PICK_SEL.write() = (v - 1).max(-1) }
-                                Key::Enter => super::pages::submit_pick(),
-                                Key::Escape => { *super::pages::PICK_SEL.write() = -1 }
-                                _ => {}
-                            }
-                        } }
-                    if !QUERY.read().is_empty() { button { class: "icon-btn", title: tr!("Очистити"), onclick: move |e| { e.prevent_default(); QUERY.write().clear() }, Icon { name: "close", size: 18 } } }
-                }
+            // A real field: what is typed here is the search (the Search page shows the suggestions under it).
+            label { class: if searching { "tn-search on" } else { "tn-search" },
+                Icon { name: "search", size: 20 }
+                input { class: "tn-input", placeholder: tr!("Що хочете послухати?"), value: "{QUERY}", spellcheck: "false",
+                    onmounted: move |e| async move { if *FOCUS_SEARCH.peek() { let _ = e.set_focus(true).await; } },
+                    onfocus: move |_| { if !matches!(route(), Route::Search | Route::Results(_)) { tab(Route::Search) } },
+                    oninput: move |e| { *QUERY.write() = e.value(); *super::pages::PICK_SEL.write() = -1; if route() != Route::Search { tab(Route::Search) } },
+                    onkeydown: move |e: KeyboardEvent| {
+                        let n = super::pages::PICKS.peek().len() as i32;
+                        match e.key() {
+                            Key::ArrowDown => { e.prevent_default(); let v = *super::pages::PICK_SEL.peek(); *super::pages::PICK_SEL.write() = if n == 0 { -1 } else { (v + 1).min(n - 1) } }
+                            Key::ArrowUp => { e.prevent_default(); let v = *super::pages::PICK_SEL.peek(); *super::pages::PICK_SEL.write() = (v - 1).max(-1) }
+                            Key::Enter => super::pages::submit_pick(),
+                            Key::Escape => { *super::pages::PICK_SEL.write() = -1 }
+                            _ => {}
+                        }
+                    } }
+                if !QUERY.read().is_empty() { button { class: "icon-btn", title: tr!("Очистити"), onclick: move |e| { e.prevent_default(); QUERY.write().clear() }, Icon { name: "close", size: 18 } } }
             }
-            div { class: "tn-right",
-                if let Some(u) = UPDATE.read().clone() { UpdateCard { rel: u } }
-                button { class: if r == Route::Stats { "tn-round on" } else { "tn-round" }, title: tr!("Статистика"), onclick: move |_| go(Route::Stats), Icon { name: "bar_chart", size: 20 } }
-                button { class: if r == Route::Settings { "tn-round on" } else { "tn-round" }, title: tr!("Налаштування"), onclick: move |_| go(Route::Settings), Icon { name: "settings", size: 20 } }
+            div { class: "tn-right", if let Some(u) = UPDATE.read().clone() { UpdateCard { rel: u } } }
+        }
+    }
+}
+
+/// Home, search, statistics and settings in one strip: the open one widens and shows its name.
+#[component]
+fn SideTabs() -> Element {
+    let r = route();
+    let tabs = [
+        ("home", tr!("Головна"), Route::Home, r == Route::Home),
+        ("search", tr!("Пошук"), Route::Search, matches!(r, Route::Search | Route::Results(_) | Route::Genre(..))),
+        ("bar_chart", tr!("Статистика"), Route::Stats, r == Route::Stats),
+        ("settings", tr!("Налаштування"), Route::Settings, matches!(r, Route::Settings | Route::Privacy | Route::Appearance | Route::Support | Route::Import | Route::Transfer)),
+    ];
+    rsx! {
+        div { class: "side-tabs",
+            for (icon, label, to, on) in tabs {
+                button { key: "{icon}", class: if on { "on" } else { "" }, title: if on { String::new() } else { label.clone() },
+                    onclick: move |_| {
+                        let t = to.clone();
+                        // Search puts the caret into the field; statistics and settings open on top of the current page.
+                        if t == Route::Search { document::eval("document.querySelector('.tn-input')?.focus()"); }
+                        if matches!(t, Route::Home | Route::Search) { tab(t) } else { go(t) }
+                    },
+                    Icon { name: icon, fill: on, size: 21 } span { "{label}" } }
             }
         }
     }
+}
+
+/// Four bars that move while the music plays (and rest on pause): marks the song, playlist or album that is on.
+#[component]
+pub fn Bars() -> Element { rsx! { span { class: "bars", "aria-hidden": "true", i {} i {} i {} i {} } } }
+
+/// The name of a page and its play button, in the top row once the page's own header has scrolled away.
+#[component]
+pub fn Stick(title: String, onplay: EventHandler<()>) -> Element {
+    rsx! { div { class: "stick", div { class: "stick-in", button { class: "round-play", title: tr!("Відтворити"), onclick: move |_| onplay.call(()), Icon { name: "play_arrow", fill: true } } b { class: "ellipsis", "{title}" } } } }
+}
+
+/// Quiet shapes of rows that are still loading.
+#[component]
+pub fn SkeletonRows(n: usize) -> Element {
+    rsx! { div { "aria-busy": "true", for i in 0..n { div { key: "{i}", class: "sk-row", div { class: "sk" } div { class: "sk-lines", div { class: "sk", style: "width:{26 + (i * 17) % 34}%" } div { class: "sk", style: "width:{16 + (i * 11) % 22}%" } } } } } }
+}
+/// …and of a row of cards.
+#[component]
+pub fn SkeletonShelf() -> Element {
+    rsx! { div { "aria-busy": "true", div { class: "sk sk-title" } div { class: "sk-cards", for i in 0..8 { div { key: "{i}", div { class: "sk" } div { class: "sk", style: "width:{60 + (i * 13) % 36}%" } } } } } }
 }
 
 /// The library panel: create / import, type filters, search, sort and view, then every playlist, album and artist with
@@ -80,6 +117,9 @@ pub fn Sidebar() -> Element {
     let dl_active = super::dl::DOWNLOADS.read().iter().filter(|e| e.1 != super::dl::DlState::Failed).count();
     // Everything as plain entries first, so search / sort / view work the same for every kind.
     struct Entry { key: String, to: Route, cover: Element, title: String, sub: String, creator: String, menu: Option<Item> }
+    // The page the music plays from gets the moving bars.
+    let from = use_memo(|| { let st = PSTATE.read(); st.title.as_deref().and_then(super::queue_source).filter(|_| st.current().is_some()) });
+    let from = from.read().clone();
     let mut entries: Vec<Entry> = Vec::new();
     if f.is_empty() || f == "playlists" {
         for p in playlists.iter() {
@@ -118,27 +158,32 @@ pub fn Sidebar() -> Element {
     let mut fixed: Vec<Entry> = Vec::new();
     if f.is_empty() || f == "playlists" {
         for (key, to, cover, title, sub) in [
-            ("liked", Route::Liked, tile("thumb_up", "liked"), tr!("Сподобалися"), tr!("Плейлист • {0} пісень", liked)),
+            ("liked", Route::Liked, tile("favorite", "liked"), tr!("Сподобалися"), tr!("Плейлист • {0} пісень", liked)),
             ("dl", Route::Downloads, tile(if dl_active > 0 { "download" } else { "download_done" }, "dl"), tr!("Завантажено"), if dl_active > 0 { tr!("Завантажується: {0}", dl_active) } else { tr!("Плейлист • {0} пісень", downloads) }),
             ("hist", Route::History, tile("history", "hist"), tr!("Історія"), tr!("Нещодавно прослухані")),
         ] {
             if q.is_empty() || title.to_lowercase().contains(&q) { fixed.push(Entry { key: key.into(), to, cover, title, sub, creator: String::new(), menu: None }) }
         }
     }
-    let sort_label = match sort.as_str() { "alpha" => tr!("За алфавітом"), "creator" => tr!("За автором"), _ => tr!("Нещодавні") };
     let view_icon = match view.as_str() { "compact" => "menu", "grid" => "grid_view", _ => "format_list_bulleted" };
     let searching = search.read().is_some();
     rsx! {
         nav { class: if collapsed { "sidebar folded" } else { "sidebar" }, "data-view": "{view}",
+            div { class: "brand",
+                img { src: "{super::brand()}", alt: "", draggable: "false" }
+                button { class: "icon-btn", title: tr!("Згорнути медіатеку"), onclick: move |_| set(|s| s.library_collapsed = true), Icon { name: "dock_to_right", size: 20 } }
+            }
+            SideTabs {}
             div { class: "yl-head",
-                button { class: "yl-name", title: if collapsed { tr!("Розгорнути медіатеку") } else { tr!("Згорнути медіатеку") }, "data-tip-narrow": "",
-                    onclick: move |_| set(|s| s.library_collapsed = !s.library_collapsed),
-                    Icon { name: "library_music", fill: true, size: 24 } span { {tr!("Медіатека")} } }
+                button { class: "yl-name", title: if collapsed { tr!("Розгорнути медіатеку") } else { String::new() }, onclick: move |_| if collapsed { set(|s| s.library_collapsed = false) },
+                    Icon { name: "dock_to_left", size: 22 } span { {tr!("Медіатека")} } }
                 div { class: "yl-actions",
-                    button { class: "tn-round small", title: tr!("Створити або імпортувати"), onclick: move |_| menu.set(if menu.peek().is_some() { None } else { Some("add") }), Icon { name: "add", size: 20 } }
-                    button { class: "tn-round small", title: if st.library_width >= 480 { tr!("Звузити медіатеку") } else { tr!("Ширша медіатека (сітка обкладинок)") },
+                    button { class: if searching { "icon-btn on" } else { "icon-btn" }, title: tr!("Шукати в медіатеці"), onclick: move |_| { let v = if search.peek().is_some() { None } else { Some(String::new()) }; search.set(v) }, Icon { name: "search", size: 19 } }
+                    button { class: "icon-btn", title: tr!("Сортування й подання"), onclick: move |_| { let v = if menu.peek().is_some() { None } else { Some("sort") }; menu.set(v) }, Icon { name: view_icon, size: 19 } }
+                    button { class: "icon-btn", title: tr!("Створити або імпортувати"), onclick: move |_| { let v = if menu.peek().is_some() { None } else { Some("add") }; menu.set(v) }, Icon { name: "add", size: 21 } }
+                    button { class: "icon-btn", title: if st.library_width >= 480 { tr!("Звузити медіатеку") } else { tr!("Ширша медіатека (сітка обкладинок)") },
                         onclick: move |_| { let wide = SETTINGS.peek().library_width >= 480; set(move |s| { if wide { s.library_width = 300; s.library_view = "list".into() } else { s.library_width = 560; s.library_view = "grid".into() } }) },
-                        Icon { name: if st.library_width >= 480 { "close_fullscreen" } else { "open_in_full" }, size: 18 } }
+                        Icon { name: if st.library_width >= 480 { "close_fullscreen" } else { "open_in_full" }, size: 17 } }
                 }
                 if *menu.read() == Some("add") {
                     div { class: "dev-scrim", onclick: move |_| menu.set(None) }
@@ -147,29 +192,6 @@ pub fn Sidebar() -> Element {
                         button { class: "sort-item", onclick: move |_| { menu.set(None); go(Route::Import) }, Icon { name: "upload_file", size: 20 } div { class: "grow", div { {tr!("Імпортувати музику")} } div { class: "dim small", {tr!("Telegram, Spotify, YouTube Music, CSV, резервна копія з телефона")} } } }
                     }
                 }
-            }
-            div { class: "yl-chips",
-                if !f.is_empty() { button { class: "chip x", title: tr!("Усе"), onclick: move |_| filter.set(""), Icon { name: "close", size: 16 } } }
-                for (id, label) in [("playlists", tr!("Плейлисти")), ("albums", tr!("Альбоми")), ("artists", tr!("Виконавці"))] {
-                    if f.is_empty() || f == id { button { class: if f == id { "chip on" } else { "chip" }, onclick: move |_| filter.set(if *filter.peek() == id { "" } else { id }), "{label}" } }
-                }
-            }
-            div { class: "yl-tools",
-                if searching {
-                    div { class: "yl-search",
-                        Icon { name: "search", size: 18 }
-                        input { placeholder: tr!("Шукати в медіатеці"), value: "{search.read().clone().unwrap_or_default()}",
-                            onmounted: move |e| async move { let _ = e.set_focus(true).await; },
-                            oninput: move |e| search.set(Some(e.value())),
-                            onkeydown: move |e| if e.key() == Key::Escape { search.set(None) } }
-                        button { class: "icon-btn", title: tr!("Закрити пошук"), onclick: move |_| search.set(None), Icon { name: "close", size: 16 } }
-                    }
-                } else {
-                    button { class: "icon-btn", title: tr!("Шукати в медіатеці"), onclick: move |_| search.set(Some(String::new())), Icon { name: "search", size: 20 } }
-                    div { class: "grow" }
-                }
-                button { class: "sort-btn", title: tr!("Сортування й подання"), onclick: move |_| menu.set(if menu.peek().is_some() { None } else { Some("sort") }),
-                    if !searching { span { "{sort_label}" } } Icon { name: view_icon, size: 18 } }
                 if *menu.read() == Some("sort") {
                     div { class: "dev-scrim", onclick: move |_| menu.set(None) }
                     div { class: "yl-pop right",
@@ -184,17 +206,35 @@ pub fn Sidebar() -> Element {
                     }
                 }
             }
+            if searching {
+                div { class: "yl-search",
+                    Icon { name: "search", size: 18 }
+                    input { placeholder: tr!("Шукати в медіатеці"), value: "{search.read().clone().unwrap_or_default()}",
+                        onmounted: move |e| async move { let _ = e.set_focus(true).await; },
+                        oninput: move |e| search.set(Some(e.value())),
+                        onkeydown: move |e| if e.key() == Key::Escape { search.set(None) } }
+                    button { class: "icon-btn", title: tr!("Закрити пошук"), onclick: move |_| search.set(None), Icon { name: "close", size: 16 } }
+                }
+            }
+            div { class: "yl-chips",
+                if !f.is_empty() { button { class: "chip x", title: tr!("Усе"), onclick: move |_| filter.set(""), Icon { name: "close", size: 16 } } }
+                for (id, label) in [("playlists", tr!("Плейлисти")), ("albums", tr!("Альбоми")), ("artists", tr!("Виконавці"))] {
+                    if f.is_empty() || f == id { button { key: "{id}", class: if f == id { "chip on" } else { "chip" }, onclick: move |_| { let v = if *filter.peek() == id { "" } else { id }; filter.set(v) }, "{label}" } }
+                }
+            }
             div { class: "yl-list",
                 for e in fixed.into_iter().chain(entries) {
                     {
-                        let cls = if r == e.to { "yl-item active" } else { "yl-item" };
-                        let (to, m1, m2) = (e.to.clone(), e.menu.clone(), e.menu.clone());
+                        let on = from.as_ref() == Some(&e.to);
+                        let cls = match (r == e.to, on) { (true, true) => "yl-item active playing", (true, false) => "yl-item active", (false, true) => "yl-item playing", _ => "yl-item" };
+                        let (to, m1, m2, pre) = (e.to.clone(), e.menu.clone(), e.menu.clone(), e.menu.clone());
                         rsx! {
                             div { key: "{e.key}", class: "{cls}", title: "{e.title}", "data-tip-narrow": "",
-                                onclick: move |_| go(to.clone()),
+                                onclick: move |_| { if let Some(it) = &pre { super::preview(it) } go(to.clone()) },
                                 oncontextmenu: move |ev| { ev.prevent_default(); if let Some(it) = m1.clone() { open_menu(&ev, it, None, None) } },
                                 {e.cover}
                                 div { class: "yl-text", div { class: "yl-title ellipsis", "{e.title}" } div { class: "yl-sub ellipsis", "{e.sub}" } }
+                                if on { Bars {} }
                                 if let Some(it) = m2 { button { class: "icon-btn side-more", title: tr!("Більше"), onclick: move |ev| { ev.stop_propagation(); open_menu(&ev, it.clone(), None, None) }, Icon { name: "more_horiz", size: 20 } } }
                             }
                         }
@@ -305,7 +345,8 @@ pub fn ItemRow(item: Item, context: Option<RowQueue>, ctx_title: Option<String>,
     let cls = if playing { "row playing" } else { "row" };
     let dur = if let Item::Song(s) = &item { s.duration.map(fmt_dur).unwrap_or_default() } else { String::new() };
     let sub = match &item { Item::Song(s) => s.artist_text() + &s.album.as_ref().map(|a| format!(" — {}", a.name)).unwrap_or_default(), _ => item.subtitle() };
-    // Songs get a ♥ that shows on hover (and stays lit when liked), like Spotify / Apple Music.
+    // Songs get a ♥ that shows on hover (and stays lit when liked). Its sparks: assets/motion.js.
+    let is_song = matches!(item, Item::Song(_));
     let like_song = if let Item::Song(s) = &item { (!s.id.starts_with("file:")).then(|| s.clone()) } else { None };
     let like_id = like_song.as_ref().map(|s| s.id.clone());
     let liked = use_memo(use_reactive!(|like_id| { let _ = LIBV.read(); like_id.is_some_and(|id| db::is_liked(&id)) }));
@@ -320,8 +361,13 @@ pub fn ItemRow(item: Item, context: Option<RowQueue>, ctx_title: Option<String>,
             onmousedown: move |_| { let id = warm_id2.clone(); if !id.is_empty() { spawn(async move { bg(async move { playback::warm(&id) }).await }); } },
             onclick: move |_| { match queue_index { Some(q) => playback::skip_to(q), None => open(&it, context.as_ref().map(|c| (c.to_vec(), ctx_title.clone()))) } },
             oncontextmenu: move |e| { e.prevent_default(); open_menu(&e, it2.clone(), queue_index, local) },
-            if let Some(i) = index { div { class: "idx", if playing { Icon { name: "graphic_eq" } } else { "{i}" } } }
-            else { Thumb { url: item.thumbnail().map(String::from), class: "t40".to_string(), round: item.is_round(), fallback: fallback_icon(&item) } }
+            if let Some(i) = index { div { class: "idx", if playing { Bars {} } else { span { "{i}" } Icon { name: "play_arrow", fill: true, size: 20 } } } }
+            else {
+                div { class: if item.is_round() { "row-art round" } else { "row-art" },
+                    Thumb { url: item.thumbnail().map(String::from), class: "t40".to_string(), round: item.is_round(), fallback: fallback_icon(&item) }
+                    if is_song { span { class: "over", if playing { Bars {} } else { Icon { name: "play_arrow", fill: true, size: 24 } } } }
+                }
+            }
             div { class: "row-text",
                 div { class: "row-title ellipsis", "{item.title()}" }
                 div { class: "row-sub ellipsis", "{sub}" }
@@ -329,11 +375,11 @@ pub fn ItemRow(item: Item, context: Option<RowQueue>, ctx_title: Option<String>,
             if let Some(s) = like_song {
                 button { class: if liked { "icon-btn like on" } else { "icon-btn like" }, title: if liked { tr!("Прибрати з «Сподобалися»") } else { tr!("Подобається") },
                     onclick: move |e| { e.stop_propagation(); db::set_liked(&s, !liked); toast(if liked { tr!("Прибрано з «Сподобалися»") } else { tr!("Додано в «Сподобалися»") }) },
-                    Icon { name: if liked { "check_circle" } else { "add_circle" }, fill: liked, size: 20 } }
+                    Icon { name: "favorite", fill: liked, size: 19 } }
             }
             // Always there (empty when unknown), so like / ⋯ buttons line up in every row.
             span { class: "dur", "{dur}" }
-            button { class: "icon-btn more", title: tr!("Більше"), onclick: move |e| { e.stop_propagation(); open_menu(&e, it3.clone(), queue_index, local) }, Icon { name: "more_horiz" } }
+            button { class: "icon-btn more", title: tr!("Більше"), onclick: move |e| { e.stop_propagation(); open_menu(&e, it3.clone(), queue_index, local) }, Icon { name: "more_horiz", size: 20 } }
         }
     }
 }
@@ -345,9 +391,9 @@ pub fn ItemCard(item: Item) -> Element {
         div { class: "card",
             onclick: move |_| open(&it, None),
             oncontextmenu: move |e| { e.prevent_default(); open_menu(&e, it2.clone(), None, None) },
-            div { class: "card-art",
+            div { class: "card-art", style: super::light_of(item.thumbnail()).replacen("background-image", "--glow", 1),
                 Thumb { url: item.thumbnail().map(String::from), class: "cover".to_string(), round: item.is_round(), fallback: fallback_icon(&item) }
-                // The round play button that rises on hover plays the whole album / playlist / artist mix.
+                // The round play button that springs up on hover plays the whole album / playlist / artist mix.
                 button { class: "card-play", title: tr!("Відтворити"), onclick: move |e| { e.stop_propagation(); let it = it3.clone(); play_item(it) },
                     Icon { name: "play_arrow", fill: true, size: 26 } }
             }
@@ -383,8 +429,14 @@ pub fn ShelfView(shelf: Shelf, #[props(default)] on_refresh: Option<EventHandler
                     for item in shelf.items.iter().take(rows) { ItemRow { key: "{item.key()}", item: item.clone(), context: ctx.clone(), ctx_title: Some(shelf.title.clone()) } }
                 }
             } else {
-                div { class: if expanded { "grid shelf-grid" } else { "carousel" },
-                    for (i, item) in shelf.items.iter().enumerate() { ItemCard { key: "{i}:{item.key()}", item: item.clone() } }
+                div { class: "shelf-body",
+                    div { class: if expanded { "grid shelf-grid" } else { "carousel" },
+                        for (i, item) in shelf.items.iter().enumerate() { ItemCard { key: "{i}:{item.key()}", item: item.clone() } }
+                    }
+                    if !expanded {
+                        button { class: "shelf-nav prev", hidden: true, tabindex: "-1", "aria-hidden": "true", Icon { name: "chevron_left", size: 26 } }
+                        button { class: "shelf-nav next", hidden: true, tabindex: "-1", "aria-hidden": "true", Icon { name: "chevron_right", size: 26 } }
+                    }
                 }
             }
         }
@@ -602,7 +654,7 @@ pub fn Menu() -> Element {
             }
             {act!(tr!("Зберегти в плейлист"), "playlist_add", |it: Item| { dioxus::dioxus_core::spawn_forever(async move { *ADD_TO.write() = Some(songs_of(&it).await) }); })}
             if let Some(s) = song.clone() {
-                {act!(if liked { tr!("Прибрати з «Сподобалися»") } else { tr!("Подобається") }, if liked { "check_circle" } else { "add_circle" }, move |_| db::set_liked(&s, !liked))}
+                {act!(if liked { tr!("Прибрати з «Сподобалися»") } else { tr!("Подобається") }, if liked { "heart_check" } else { "favorite" }, move |_| db::set_liked(&s, !liked))}
             }
             if let Some(s) = song.clone().filter(|s| !s.id.starts_with("file:")) {
                 if downloaded { {act!(tr!("Видалити завантаження"), "file_download_off", move |_| db::remove_download(&s.id))} }

@@ -270,7 +270,7 @@
  "7h": "Play next",
  "7i": "Tap “Add to library” on an album page.",
  "7j": "Tap “Subscribe” on an artist page. Subscriptions are stored only on this device.",
- "7k": "Tap 👍 in the player or in a song's menu. Likes are stored only on this device.",
+ "7k": "Tap ♥ in the player or in a song's menu. Likes are stored only on this device.",
  "7l": "Sun",
  "7m": "Couldn't open the image",
  "7n": "Couldn't restore",
@@ -1210,5 +1210,8 @@
  "xl": "Lyrics source",
  "xm": "word by word",
  "xn": "line by line",
- "xo": "not timed"
+ "xo": "not timed",
+ "xp": "Living light",
+ "xq": "The window is lit by the colours of the cover that is playing",
+ "xr": "Auto: the colour of the cover that is playing"
 }
