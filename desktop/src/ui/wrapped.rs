@@ -1,6 +1,6 @@
-//! Statistics as bold, colourful cards in the spirit of a year-in-review story (same cards as the phone,
-//! app/.../ui/screens/WrappedScreens.kt): minutes, song and artist №1, the tops, your kind of listener,
-//! discoveries, a summary. A carousel on the Statistics page, or full screen as a story. Computed on this computer.
+//! Statistics as a full-window story in the spirit of a year in review: minutes, song and artist №1, the tops, your kind
+//! of listener, discoveries, a summary — each card lit by a cover it is about. Computed on this computer; the page they
+//! are opened from is stats.rs.
 use super::components::*;
 use super::*;
 use crate::model::Song;
@@ -13,9 +13,12 @@ pub struct Wrap {
     pub total_ms: i64, pub streams: usize, pub tracks: usize, pub artists_n: usize, pub skips: usize,
     pub songs: Vec<(Song, usize, i64)>, pub artists: Vec<Artist>,
     pub hours: [i64; 24], pub weekdays: [i64; 7], pub streak: usize, pub best_day: Option<(i64, i64)>, pub new_artists: usize,
+    /// When the first play counted here began.
+    pub first: Option<i64>,
 }
 
-fn is_stream(r: &(Song, i64, i64)) -> bool { let d = r.0.duration.map(|d| d as i64 * 1000).unwrap_or(0); r.2 >= 30_000 || (d > 0 && d < 30_000 && r.2 >= d * 9 / 10) }
+/// Heard for 30 seconds (or nearly to the end, if the song is shorter than that).
+pub fn is_stream(r: &(Song, i64, i64)) -> bool { let d = r.0.duration.map(|d| d as i64 * 1000).unwrap_or(0); r.2 >= 30_000 || (d > 0 && d < 30_000 && r.2 >= d * 9 / 10) }
 
 /// Spotify's rules: a stream after 30 s; songs ranked by streams, artists by minutes.
 pub fn compute(plays: &[(Song, i64, i64)], from: i64) -> Wrap {
@@ -43,6 +46,7 @@ pub fn compute(plays: &[(Song, i64, i64)], from: i64) -> Wrap {
             *days.entry(t.date_naive().num_days_from_ce() as i64).or_default() += r.2;
         }
     }
+    w.first = rows.iter().map(|r| r.1).min();
     w.tracks = songs.len();
     w.artists_n = artists.len();
     let mut s: Vec<_> = songs.into_values().filter(|s| s.1 > 0).collect();
@@ -71,12 +75,12 @@ pub fn pretty(ms: i64) -> String {
     let m = ms / 60_000;
     if ms > 0 && ms < 60_000 { tr!("< 1 хв") } else if m >= 120 { tr!("{0} год {1} хв", m / 60, m % 60) } else { tr!("{0} хв", m) }
 }
-fn spaced(n: i64) -> String {
+pub fn spaced(n: i64) -> String {
     let s = n.to_string(); let mut out = String::new();
     for (i, c) in s.chars().enumerate() { if i > 0 && (s.len() - i) % 3 == 0 { out.push('\u{202f}') } out.push(c) }
     out
 }
-fn persona(w: &Wrap) -> (String, String, &'static str) {
+pub fn persona(w: &Wrap) -> (String, String, &'static str) {
     let peak = (0..24).max_by_key(|h| w.hours[*h]).unwrap_or(20);
     match peak {
         5..=11 => (tr!("Ранкова пташка"), tr!("Музика у вас звучить переважно зранку — найчастіше о {0}:00.", peak), "wb_sunny"),
@@ -103,7 +107,7 @@ pub fn cards(w: &Wrap) -> Vec<Card> {
 static PHOTOS: once_cell::sync::Lazy<parking_lot::Mutex<HashMap<String, Option<String>>>> = once_cell::sync::Lazy::new(Default::default);
 pub fn with_photos(mut w: Wrap) -> Wrap {
     let p = PHOTOS.lock();
-    for a in w.artists.iter_mut().take(5) { if let Some(Some(u)) = a.id.as_ref().and_then(|i| p.get(i)) { a.thumb = Some(u.clone()) } }
+    for a in w.artists.iter_mut().take(10) { if let Some(Some(u)) = a.id.as_ref().and_then(|i| p.get(i)) { a.thumb = Some(u.clone()) } }
     w
 }
 pub async fn fetch_photos(ids: Vec<String>) -> bool {
@@ -118,8 +122,7 @@ pub async fn fetch_photos(ids: Vec<String>) -> bool {
 }
 
 #[component]
-pub fn WrapCard(card: Card, w: Wrap, period: String, #[props(default)] story: bool) -> Element {
-    let n = card as usize;
+pub fn WrapCard(card: Card, w: Wrap, period: String) -> Element {
     let st = |i: usize| format!("--i:{i}");
     let body = match card {
         Card::Minutes => {
@@ -227,9 +230,13 @@ pub fn WrapCard(card: Card, w: Wrap, period: String, #[props(default)] story: bo
             }
         }
     };
+    // The light of a cover the card is about; no two neighbours share one.
+    let song = |i: usize| w.songs.get(i.min(w.songs.len().saturating_sub(1))).and_then(|s| s.0.thumbnail.clone());
+    let artist = |i: usize| w.artists.get(i.min(w.artists.len().saturating_sub(1))).and_then(|a| a.thumb.clone());
+    let light = match card { Card::Minutes => song(1), Card::TopSong => song(0), Card::TopSongs => song(2), Card::TopArtist => artist(0), Card::TopArtists => artist(1), Card::Persona => song(3), Card::Discovery => artist(2), Card::Summary => song(0) };
     rsx! {
-        div { class: if story { "wr-card g{n} story" } else { "wr-card g{n}" },
-            div { class: "wr-glow" }
+        div { class: "wr-card",
+            div { class: "wr-light", style: "{light_of(light.as_deref())}" }
             div { class: "wr-in",
                 div { class: "wr-period", style: "--i:0", "{period}" }
                 {body}
@@ -246,9 +253,12 @@ pub fn as_text(w: &Wrap, period: &str) -> String {
     s + &format!("\n{}: {}", tr!("Ваш типаж"), persona(w).0)
 }
 
+/// The story that is open (its numbers and the name of their period). Drawn over the whole window (mod.rs).
+pub static STORY: GlobalSignal<Option<(Wrap, String)>> = Signal::global(|| None);
+
 /// Full-window story: segments on top, click right / left, Space pauses, Esc closes; 7 s per card.
 #[component]
-pub fn Story(w: Wrap, period: String, on_close: EventHandler<()>) -> Element {
+pub fn Story(w: Wrap, period: String) -> Element {
     let list = cards(&w);
     let count = list.len();
     let mut page = use_signal(|| 0usize);
@@ -270,7 +280,7 @@ pub fn Story(w: Wrap, period: String, on_close: EventHandler<()>) -> Element {
         div { class: "wr-story", tabindex: "0", autofocus: true,
             onmounted: move |e| async move { let _ = e.set_focus(true).await; },
             onkeydown: move |e: KeyboardEvent| match e.key() {
-                Key::Escape => on_close.call(()),
+                Key::Escape => { e.stop_propagation(); *STORY.write() = None }
                 Key::ArrowRight => { if *page.peek() + 1 < count { page += 1 } elapsed.set(0) }
                 Key::ArrowLeft => { if *page.peek() > 0 { page -= 1 } elapsed.set(0) }
                 Key::Character(c) if c == " " => { let p = *paused.peek(); paused.set(!p) }
@@ -285,10 +295,10 @@ pub fn Story(w: Wrap, period: String, on_close: EventHandler<()>) -> Element {
                     if x < 160.0 { if *page.peek() > 0 { page -= 1 } } else if *page.peek() + 1 < count { page += 1 }
                     elapsed.set(0);
                 },
-                WrapCard { key: "{cur}", card, w: w.clone(), period: period.clone(), story: true }
+                WrapCard { key: "{cur}", card, w: w.clone(), period: period.clone() }
             }
             div { class: "wr-story-bar",
-                button { class: "icon-btn", title: tr!("Закрити"), onclick: move |_| on_close.call(()), Icon { name: "close", size: 26 } }
+                button { class: "icon-btn", title: tr!("Закрити"), onclick: move |_| *STORY.write() = None, Icon { name: "close", size: 26 } }
                 if cur + 1 == count { button { class: "wr-btn", onclick: move |_| { copy(&text); toast(tr!("Підсумок скопійовано")) }, Icon { name: "content_copy" } {tr!("Скопіювати підсумок")} } }
                 button { class: "icon-btn", title: tr!("Пауза"), onclick: move |_| { let p = *paused.peek(); paused.set(!p) }, Icon { name: if *paused.read() { "play_arrow" } else { "pause" }, size: 26 } }
             }

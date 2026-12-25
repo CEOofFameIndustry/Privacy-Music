@@ -19,6 +19,8 @@ mod settings;
 mod sys;
 mod outputs;
 mod yt;
+mod align;
+mod whisper;
 mod share;
 mod diag;
 

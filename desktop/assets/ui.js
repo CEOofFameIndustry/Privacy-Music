@@ -26,9 +26,11 @@
         tip.classList.add('measure');
         const w = tip.offsetWidth, h = tip.offsetHeight;
         tip.classList.remove('measure');
-        const below = r.bottom + 8 + h < innerHeight - 4;
+        // Over a bar of a chart: above it, where the bar ends.
+        const bar = el.dataset.now !== undefined && el.querySelector(':scope > i')?.getBoundingClientRect(), edge = bar ? bar.top - 22 : r.top;
+        const below = !(el.dataset.now !== undefined && edge - h - 8 > 4) && r.bottom + 8 + h < innerHeight - 4;
         const x = Math.max(6, Math.min(innerWidth - w - 6, r.left + r.width / 2 - w / 2));
-        const y = below ? r.bottom + 8 : r.top - h - 8;
+        const y = below ? r.bottom + 8 : edge - h - 8;
         tip.style.left = x + 'px'; tip.style.top = Math.max(4, y) + 'px';
         tip.classList.toggle('up', !below);
         tip.classList.add('on');
@@ -45,7 +47,8 @@
         if (el.hasAttribute('title')) { el.dataset.tip = text; el.removeAttribute('title'); }
         cur = el;
         // Quick for icon buttons, a bit slower for long explanations.
-        timer = setTimeout(() => show(el, el.dataset.tip || text), text.length > 60 ? 650 : 380);
+        // Data (a bar of a chart) answers at once.
+        timer = setTimeout(() => show(el, el.dataset.tip || text), el.dataset.now !== undefined ? 0 : text.length > 60 ? 650 : 380);
     }, true);
     document.addEventListener('mouseout', e => { if (!e.relatedTarget) hide(); }, true);
     for (const ev of ['mousedown', 'wheel', 'keydown']) document.addEventListener(ev, hide, {capture: true, passive: true});

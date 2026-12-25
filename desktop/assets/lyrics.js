@@ -1,6 +1,6 @@
 // The audio thread supplies clock samples. All drawing and scrolling share the web view's frame clock.
 (() => {
-    let root, scroller, lines = [], active = -1, points = [], words = [];
+    let root, version, scroller, lines = [], active = -1, points = [], words = [];
     let base = 0, sampledAt = 0, playing = false, lastSample = null;
     let frameId = 0, glide, manualUntil = 0, centerPending = false, aimed = -1;
     // Timing (ms). A scroll starts GLIDE before its line so it lands as the line begins (never late).
@@ -51,8 +51,9 @@
     });
     window.pmSync = (sample, running, snap) => {
         const nextRoot = document.querySelector('.player-overlay.open .lyrics, .sidepanel .lyrics');
-        const changed = nextRoot !== root;
-        if (changed) bind(nextRoot);
+        // The same lines may get other times while they are on the screen: the words were heard in the sound.
+        const v = nextRoot?.dataset.v, changed = nextRoot !== root || v !== version;
+        if (changed) { version = v; bind(nextRoot); }
         const now = performance.now();
         const predicted = base + (playing ? now - sampledAt : 0);
         const moving = running && (sample !== lastSample || changed);

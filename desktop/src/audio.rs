@@ -972,6 +972,42 @@ pub fn waveform(path: std::path::PathBuf, n: usize) -> anyhow::Result<Vec<u8>> {
     anyhow::ensure!(loud.len() >= n, "too short");
     Ok(outline(&loud, n))
 }
+/// A song on this computer as the speech model hears it: one channel, 16,000 samples a second (align.rs).
+pub fn speech(path: &std::path::Path) -> anyhow::Result<Vec<f32>> {
+    let mut t = open(Source::File(path.to_path_buf()))?;
+    let (mut scratch, mut mono) = (Vec::new(), Vec::<f32>::new());
+    while let Some(p) = t.next(&mut scratch)? { mono.extend(p.chunks_exact(2).map(|f| (f[0] + f[1]) * 0.5)) }
+    Ok(lower(&mono, t.src_rate, crate::whisper::RATE as u32))
+}
+/// To a lower rate, everything the lower rate can't hold taken out first (windowed sinc, exact for whole ratios).
+fn lower(x: &[f32], from: u32, to: u32) -> Vec<f32> {
+    if from <= to { return x.to_vec() }
+    let gcd = |mut a: u32, mut b: u32| { while b > 0 { (a, b) = (b, a % b) } a };
+    let g = gcd(from, to);
+    let (up, down) = ((to / g) as usize, (from / g) as usize);
+    let ratio = from as f64 / to as f64;
+    let half = (16.0 * ratio).ceil() as usize;
+    // One row of weights for every place an output sample can have between two input samples.
+    let table: Vec<f32> = (0..up).flat_map(|p| {
+        let frac = p as f64 / up as f64;
+        let row: Vec<f64> = (0..2 * half).map(|k| {
+            let d = k as f64 - (half as f64 - 1.0) - frac;
+            let (a, t) = (std::f64::consts::PI * d * 0.95 / ratio, d / half as f64);
+            let win = if t.abs() >= 1.0 { 0.0 } else { 0.42 + 0.5 * (std::f64::consts::PI * t).cos() + 0.08 * (2.0 * std::f64::consts::PI * t).cos() };
+            win * if a.abs() < 1e-9 { 1.0 } else { a.sin() / a }
+        }).collect();
+        let sum: f64 = row.iter().sum();
+        row.into_iter().map(move |w| (w / sum) as f32)
+    }).collect();
+    (0..x.len() * up / down).map(|n| {
+        let (i, p) = (n * down / up, n * down % up);
+        let row = &table[p * 2 * half..(p + 1) * 2 * half];
+        // Input sample i + k − half + 1 meets weight k.
+        let (skip, start) = if i + 1 >= half { (0, i + 1 - half) } else { (half - 1 - i, 0) };
+        row[skip..].iter().zip(&x[start..]).map(|(w, s)| w * s).sum()
+    }).collect()
+}
+
 /// Loudness turned into an outline that shows the song's shape: today's records are loud from end to end, so what is
 /// drawn is the difference from the song's own quiet and loud parts, never zero.
 fn outline(loud: &[f32], n: usize) -> Vec<u8> {
@@ -1008,6 +1044,19 @@ mod tests {
         assert!(o[50] > 240 && o[10] < 110 && o[10] > o[95], "{o:?}");
         assert!(o.iter().all(|v| *v >= 30), "every bar is seen");
         assert!(outline(&vec![0.0; 500], 100).iter().all(|v| *v >= 30));
+    }
+    #[test]
+    fn lowering_keeps_speech_and_drops_the_rest() {
+        for from in [44_100u32, 48_000] {
+            let tone = |hz: f32| (0..from as usize).map(|i| (std::f32::consts::TAU * hz * i as f32 / from as f32).sin()).collect::<Vec<_>>();
+            let loud = |x: &[f32]| (x[2000..14_000].iter().map(|v| v * v).sum::<f32>() / 12_000.0).sqrt();
+            let low = lower(&tone(1000.0), from, 16_000);
+            assert_eq!(low.len(), 16_000);
+            assert!((loud(&low) - 0.7071).abs() < 0.01, "{from}: {}", loud(&low));
+            // The same moment stays the same moment.
+            assert!((low[8004] - (std::f32::consts::TAU * 1000.0 * 8004.0 / 16_000.0).sin()).abs() < 0.02, "{from}");
+            assert!(loud(&lower(&tone(11_000.0), from, 16_000)) < 0.003, "{from}: folded back");
+        }
     }
     #[test]
     fn sinc_resampler_is_clean() {

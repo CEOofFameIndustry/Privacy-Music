@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -80,9 +80,11 @@ pub fn local_address() -> Option<String> {
     Some(s.local_addr().ok()?.ip().to_string())
 }
 
+fn drop_peer(id: &str) { let mut i = IDENT.lock(); i.peers.retain(|p| p.id != id); save_ident(&i); }
 pub fn forget(id: &str) {
-    { let mut i = IDENT.lock(); i.peers.retain(|p| p.id != id); save_ident(&i); }
-    if let Some(tx) = SESSIONS.lock().remove(id) { let _ = tx.send(json!({"t": "bye"})); }
+    drop_peer(id);
+    // The phone forgets this computer as well (when it is connected now): a phone that still knew it could not pair again.
+    if let Some(tx) = SESSIONS.lock().remove(id) { let _ = tx.send(json!({"t": "bye", "forget": true})); }
     publish();
 }
 
@@ -146,7 +148,7 @@ impl Remote {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Pairing { Idle, Waiting, Confirm { code: String, name: String }, Done(String), Failed(String) }
+pub enum Pairing { Idle, Waiting, /** `said`: confirmed here, the phone's own yes is still to come */ Confirm { code: String, name: String, said: bool }, Done(String), Failed(String) }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DeviceView { pub id: String, pub name: String, pub kind: String, pub online: bool, pub remote: Option<Remote> }
@@ -160,8 +162,8 @@ static REMOTES: Lazy<Mutex<HashMap<String, Remote>>> = Lazy::new(Default::defaul
 static SESSIONS: Lazy<Mutex<HashMap<String, mpsc::UnboundedSender<Value>>>> = Lazy::new(Default::default);
 static TASKS: Lazy<Mutex<Vec<tokio::task::JoinHandle<()>>>> = Lazy::new(Default::default);
 static PAIR_UNTIL: Lazy<Mutex<i64>> = Lazy::new(|| Mutex::new(0));
-static PAIR_DECISION: Lazy<Mutex<Option<oneshot::Sender<bool>>>> = Lazy::new(Default::default);
-static PAIR_BUSY: AtomicBool = AtomicBool::new(false);
+static ASKING: Lazy<Mutex<Option<Asking>>> = Lazy::new(Default::default);
+static REFUSED: Lazy<Mutex<(u32, i64)>> = Lazy::new(Default::default);
 static RT: once_cell::sync::OnceCell<tokio::runtime::Handle> = once_cell::sync::OnceCell::new();
 
 fn publish() {
@@ -235,7 +237,7 @@ async fn serve() -> Result<()> {
         // Only the local network (private / link-local addresses) may connect.
         if !is_local(addr.ip()) { continue }
         let _ = stream.set_nodelay(true);
-        tokio::spawn(async move { let _ = session(stream).await; });
+        tokio::spawn(async move { if let Err(e) = session(stream).await { crate::diag::log(&format!("link: {e:#}")) } });
     }
 }
 
@@ -278,6 +280,8 @@ async fn beacon() {
     let _ = sock.set_broadcast(true);
     loop {
         let bytes = beacon_msg();
+        // "Ready to connect" is on the screen only while it is so.
+        if !pairable() && VIEW.borrow().pairing == Pairing::Waiting { VIEW.send_modify(|v| v.pairing = Pairing::Idle) }
         let _ = sock.send_to(bytes.as_bytes(), ("255.255.255.255", UDP_PORT)).await;
         // Some routers drop 255.255.255.255 but pass the network's own broadcast address (e.g. 192.168.1.255).
         if let Some(std::net::IpAddr::V4(ip)) = local_address().and_then(|a| a.parse().ok()) {
@@ -289,21 +293,55 @@ async fn beacon() {
 }
 
 // ---------- pairing (the UI drives these) ----------
-/// A phone may pair now: after "Connect a phone", and always while no phone is paired yet (the first pairing
-/// needs nothing but switching it on). Both screens still show a code that the user confirms on both devices.
+/// This computer shows itself (its name) to phones that look for one: after "Connect a phone", and always while no phone
+/// is paired yet (the first pairing needs nothing but switching it on).
 fn pairable() -> bool { *PAIR_UNTIL.lock() > crate::db::now_ms() || peers().is_empty() }
 pub fn start_pairing() {
-    *PAIR_UNTIL.lock() = crate::db::now_ms() + 180_000;
+    *PAIR_UNTIL.lock() = crate::db::now_ms() + 600_000;
+    *REFUSED.lock() = (0, 0);
     VIEW.send_modify(|v| v.pairing = Pairing::Waiting);
 }
 pub fn cancel_pairing() {
     *PAIR_UNTIL.lock() = 0;
-    if let Some(tx) = PAIR_DECISION.lock().take() { let _ = tx.send(false); }
+    answer(false);
     VIEW.send_modify(|v| v.pairing = Pairing::Idle);
 }
 pub fn confirm_pairing(ok: bool) {
-    if let Some(tx) = PAIR_DECISION.lock().take() { let _ = tx.send(ok); }
-    if !ok { cancel_pairing() }
+    if !ok { return cancel_pairing() }
+    answer(true);
+    VIEW.send_modify(|v| if let Pairing::Confirm { said, .. } = &mut v.pairing { *said = true });
+}
+fn answer(ok: bool) { if let Some(tx) = ASKING.lock().as_mut().and_then(|a| a.answer.take()) { let _ = tx.send(ok); } }
+
+/// The phone whose code is on the screen: its key, which question of all this is, and where the user's answer goes.
+struct Asking { spk: Vec<u8>, turn: u64, answer: Option<oneshot::Sender<bool>> }
+
+/// A phone asks to pair: may its code be shown now? Any phone may ask, not only one this computer waits for — a phone whose
+/// app was installed anew, or that forgot this computer, shows a code by then, and a computer that kept silent looked broken.
+/// One code at a time: nobody takes the place of another phone's (`busy`). After a "no" it is `quiet` for a while, longer each
+/// time: only phones that are known or waited for are heard, so a stranger on the network can't keep opening windows.
+fn heard(known: bool, waited: bool, quiet: bool, busy: bool) -> bool { !busy && (known || waited || !quiet) }
+fn ask(them: &Hello, known: bool) -> Option<(u64, oneshot::Receiver<bool>)> {
+    static TURN: AtomicU64 = AtomicU64::new(0);
+    let (waited, quiet) = (pairable(), REFUSED.lock().1 > crate::db::now_ms());
+    let mut asking = ASKING.lock();
+    // The same phone may ask again while its code is shown: the new code replaces the old one.
+    if !heard(known, waited, quiet, asking.as_ref().is_some_and(|a| a.spk != them.spk)) { return None }
+    let (tx, rx) = oneshot::channel();
+    let turn = TURN.fetch_add(1, Relaxed) + 1;
+    *asking = Some(Asking { spk: them.spk.clone(), turn, answer: Some(tx) });
+    Some((turn, rx))
+}
+/// The question is over, however it went (also when the connection broke): the code leaves the screen and others may ask.
+struct Asked { turn: u64, name: String, ok: bool, no: bool }
+impl Drop for Asked {
+    fn drop(&mut self) {
+        { let mut a = ASKING.lock(); if a.as_ref().is_some_and(|a| a.turn == self.turn) { *a = None } else { return } }
+        if self.ok { *PAIR_UNTIL.lock() = 0; *REFUSED.lock() = (0, 0) }
+        if self.no { let mut r = REFUSED.lock(); r.0 += 1; r.1 = crate::db::now_ms() + (15_000i64 << r.0.min(8)) }
+        let now = if self.ok { Pairing::Done(self.name.clone()) } else if self.no { Pairing::Idle } else { Pairing::Failed(crate::tr!("Пристрій не під'єднано")) };
+        VIEW.send_modify(|v| v.pairing = now);
+    }
 }
 
 // ---------- one connection from a phone ----------
@@ -322,18 +360,13 @@ async fn session(mut stream: TcpStream) -> Result<()> {
     let raw = tokio::time::timeout(Duration::from_secs(10), read_frame(&mut stream)).await??;
     if Sha256::digest(&raw).as_slice() != commit.as_slice() { bail!("commitment mismatch") }
     let them = Hello::from_json(&serde_json::from_slice(&raw)?)?;
-    let known = peers().into_iter().find(|p| p.id == them.id);
-    let pairing = match &known {
-        Some(p) if B64.decode(&p.spk).ok().as_deref() == Some(&them.spk[..]) => false,
-        _ if them.pair && pairable() && !PAIR_BUSY.swap(true, Relaxed) => true,
-        _ => bail!("unknown device"),
-    };
-    let result = run(stream, me, them, esk, sk, pairing).await;
-    if pairing { PAIR_BUSY.store(false, Relaxed) }
-    result
+    let known = peers().into_iter().any(|p| p.id == them.id && B64.decode(&p.spk).ok().as_deref() == Some(&them.spk[..]));
+    // A phone we know may ask to pair too: it forgot this computer, and needs the code to know it again.
+    if !known && !them.pair { bail!("unknown device") }
+    run(stream, me, them, esk, sk, known).await
 }
 
-async fn run(stream: TcpStream, me: Hello, them: Hello, esk: EphemeralSecret, sk: SecretKey, pairing: bool) -> Result<()> {
+async fn run(stream: TcpStream, me: Hello, them: Hello, esk: EphemeralSecret, sk: SecretKey, known: bool) -> Result<()> {
     let (epk_them, spk_them) = (parse_pk(&them.epk)?, parse_pk(&them.spk)?);
     let mut t = PROTO.to_vec();
     them.transcript(&mut t); me.transcript(&mut t); // client first, then server
@@ -344,22 +377,30 @@ async fn run(stream: TcpStream, me: Hello, them: Hello, esk: EphemeralSecret, sk
     let mut ch = Channel { rx: Aes256Gcm::new_from_slice(&keys[..32])?, tx: Aes256Gcm::new_from_slice(&keys[32..])?, ntx: 0, nrx: 0 };
     let (mut rd, mut wr) = stream.into_split();
 
-    if pairing {
+    if them.pair {
         let sas = hkdf(&th, &ikm, "pm-link-v1 sas", 4);
         let code = format!("{:06}", u32::from_be_bytes([sas[0], sas[1], sas[2], sas[3]]) % 1_000_000);
-        let (tx, rx) = oneshot::channel();
-        *PAIR_DECISION.lock() = Some(tx);
+        let Some((turn, rx)) = ask(&them, known) else {
+            // Said, not just hung up: the phone shows a code already, and must not wait for one here.
+            crate::diag::log("link: a phone asked to pair and was not heard (another one is being paired, or it was refused a moment ago)");
+            write_frame(&mut wr, &ch.seal(&json!({"t": "pair", "ok": false}))).await?;
+            return Ok(());
+        };
+        let mut asked = Asked { turn, name: them.name.clone(), ok: false, no: false };
         if std::env::var_os("PM_LINK_TEST").is_some() { println!("link pairing code {code}"); }
-        VIEW.send_modify(|v| v.pairing = Pairing::Confirm { code, name: them.name.clone() });
+        VIEW.send_modify(|v| v.pairing = Pairing::Confirm { code, name: them.name.clone(), said: false });
+        crate::instance::SHOW.store(true, Relaxed); // the code is of no use in a hidden window
         if std::env::var_os("PM_LINK_TEST").is_some() { confirm_pairing(true) }
         // Wait for both: our user's answer and the phone's.
         let mut mine = Box::pin(tokio::time::timeout(Duration::from_secs(120), rx));
+        let end = tokio::time::Instant::now() + Duration::from_secs(150);
         let mut theirs: Option<bool> = None;
         let mut ours: Option<bool> = None;
         while ours.is_none() || theirs.is_none() {
             tokio::select! {
                 r = &mut mine, if ours.is_none() => {
                     let ok = matches!(r, Ok(Ok(true)));
+                    asked.no = matches!(r, Ok(Ok(false)));
                     ours = Some(ok);
                     write_frame(&mut wr, &ch.seal(&json!({"t": "pair", "ok": ok}))).await?;
                     if !ok { break }
@@ -370,21 +411,18 @@ async fn run(stream: TcpStream, me: Hello, them: Hello, esk: EphemeralSecret, sk
                     theirs = Some(ok);
                     if !ok { break }
                 }
+                // The phone fell silent after our "yes" (out of reach): others may ask again.
+                _ = tokio::time::sleep_until(end) => break,
             }
         }
-        *PAIR_DECISION.lock() = None;
-        if ours != Some(true) || theirs != Some(true) {
-            VIEW.send_modify(|v| v.pairing = Pairing::Failed(crate::tr!("Пристрій не під'єднано")));
-            return Ok(());
-        }
-        *PAIR_UNTIL.lock() = 0;
+        if ours != Some(true) || theirs != Some(true) { return Ok(()) }
         {
             let mut i = IDENT.lock();
             i.peers.retain(|p| p.id != them.id);
             i.peers.push(Peer { id: them.id.clone(), name: them.name.clone(), kind: them.kind.clone(), spk: B64.encode(&them.spk), paired_at: crate::db::now_ms() });
             save_ident(&i);
         }
-        VIEW.send_modify(|v| v.pairing = Pairing::Done(them.name.clone()));
+        asked.ok = true;
     }
 
     let id = them.id.clone();
@@ -411,7 +449,10 @@ async fn run(stream: TcpStream, me: Hello, them: Hello, esk: EphemeralSecret, sk
         loop {
             let f = tokio::time::timeout(Duration::from_secs(45), read_frame(&mut rd)).await??;
             let v = rx_ch.lock().open(&f)?;
-            if v["t"] == "bye" { return Ok::<(), anyhow::Error>(()) }
+            if v["t"] == "bye" {
+                if v["forget"].as_bool() == Some(true) { drop_peer(&id) }
+                return Ok::<(), anyhow::Error>(());
+            }
             handle(&id, v);
         }
     };
@@ -694,6 +735,15 @@ mod tests {
         assert_eq!(b.open(&m).unwrap()["t"], "ping");
         let mut bad = a.seal(&json!({"t": "x"})); bad[0] ^= 1;
         assert!(b.open(&bad).is_err());
+    }
+    #[test]
+    fn whose_code_is_shown() {
+        // The usual first time, a phone that forgot this computer, and one whose app is new although an older phone is still listed.
+        assert!(heard(false, true, false, false) && heard(true, false, false, false) && heard(false, false, false, false));
+        // After a "no" strangers wait; a phone that is known or waited for does not.
+        assert!(!heard(false, false, true, false) && heard(true, false, true, false) && heard(false, true, true, false));
+        // Another phone's code on the screen is never replaced: it could be confirmed by mistake.
+        assert!(!heard(true, true, false, true));
     }
     #[test]
     fn wire_song_roundtrip() {

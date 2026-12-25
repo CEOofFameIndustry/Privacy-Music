@@ -21,6 +21,9 @@ pub fn TopNav() -> Element {
             div { class: "tn-left",
                 button { class: "tn-round", disabled: !can_back, title: tr!("Назад"), onclick: move |_| back(), Icon { name: "chevron_left", size: 24 } }
                 button { class: "tn-round", disabled: !can_fwd, title: tr!("Вперед"), onclick: move |_| forward(), Icon { name: "chevron_right", size: 24 } }
+                if let Some((_, name, play)) = STUCK.read().clone() {
+                    div { class: "stick", button { class: "round-play", title: tr!("Відтворити"), onclick: move |_| play.call(()), Icon { name: "play_arrow", fill: true } } b { class: "ellipsis", "{name}" } }
+                }
             }
             // A real field: what is typed here is the search (the Search page shows the suggestions under it).
             label { class: if searching { "tn-search on" } else { "tn-search" },
@@ -76,10 +79,15 @@ fn SideTabs() -> Element {
 #[component]
 pub fn Bars() -> Element { rsx! { span { class: "bars", "aria-hidden": "true", i {} i {} i {} i {} } } }
 
-/// The name of a page and its play button, in the top row once the page's own header has scrolled away.
+/// The name and play button of the open page (and whose they are), for the top row: they come there once the page's own
+/// header has scrolled away. The page itself melts away under that row, so they can't lie in the page.
+static STUCK: GlobalSignal<Option<(ScopeId, String, EventHandler<()>)>> = Signal::global(|| None);
 #[component]
 pub fn Stick(title: String, onplay: EventHandler<()>) -> Element {
-    rsx! { div { class: "stick", div { class: "stick-in", button { class: "round-play", title: tr!("Відтворити"), onclick: move |_| onplay.call(()), Icon { name: "play_arrow", fill: true } } b { class: "ellipsis", "{title}" } } } }
+    let me = dioxus::core::current_scope_id();
+    use_effect(use_reactive!(|title| *STUCK.write() = Some((me, title, onplay))));
+    use_drop(move || if STUCK.peek().as_ref().is_some_and(|s| s.0 == me) { *STUCK.write() = None });
+    rsx! {}
 }
 
 /// Quiet shapes of rows that are still loading.

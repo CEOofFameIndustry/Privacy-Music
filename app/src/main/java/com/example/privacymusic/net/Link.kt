@@ -56,7 +56,8 @@ object Link {
         data object Idle : Pairing()
         data object Searching : Pairing()
         data class Connecting(val name: String) : Pairing()
-        data class Confirm(val name: String, val code: String) : Pairing()
+        /** [said]: confirmed here, the computer's own yes is still to come. */
+        data class Confirm(val name: String, val code: String, val said: Boolean = false) : Pairing()
         data class Done(val name: String) : Pairing()
         data class Failed(val message: String) : Pairing()
     }
@@ -334,7 +335,11 @@ object Link {
         pendingPair?.let { runCatching { it.send(JSONObject().put("t", "pair").put("ok", false)) }; it.close() }; pendingPair = null
         pairing.value = Pairing.Idle
     }
-    fun confirmPairing(ok: Boolean) { myDecision?.complete(ok); if (!ok) cancelPairing() }
+    fun confirmPairing(ok: Boolean) {
+        if (!ok) { cancelPairing(); return }
+        myDecision?.complete(true)
+        (pairing.value as? Pairing.Confirm)?.let { pairing.value = it.copy(said = true) }
+    }
 
     fun pairWith(target: Pairable) {
         pairing.value = Pairing.Connecting(target.name)
@@ -349,13 +354,20 @@ object Link {
             val reader = scope.launch {
                 val ok = runCatching { s.receive() }.getOrNull()?.let { it.optString("t") == "pair" && it.optBoolean("ok") } ?: false
                 theirs.complete(ok)
+                // It said no or hung up: there is no code on its screen to compare with, so don't ask for that.
+                if (!ok) mine.complete(false)
             }
             val ours = withTimeoutOrNull(130_000) { mine.await() } ?: false
             runCatching { s.send(JSONObject().put("t", "pair").put("ok", ours)) }
             val accepted = ours && (withTimeoutOrNull(130_000) { theirs.await() } ?: false)
             reader.cancel()
             myDecision = null; pendingPair = null
-            if (!accepted) { s.close(); if (pairing.value !is Pairing.Idle) pairing.value = Pairing.Failed(T("Пристрій не під'єднано")); return@launch }
+            if (!accepted) {
+                val refused = !ours && theirs.isCompleted
+                s.close()
+                if (pairing.value !is Pairing.Idle) pairing.value = Pairing.Failed(if (refused) T("Комп'ютер не прийняв під'єднання. Натисніть на ньому «Під'єднати телефон» і спробуйте ще раз.") else T("Пристрій не під'єднано"))
+                return@launch
+            }
             savePeers(peers().filter { it.id != s.peer.id } + Peer(s.peer.id, target.name, s.peer.spk, target.address.hostAddress, target.port))
             pairing.value = Pairing.Done(target.name)
             run(s.peer.id, s)
@@ -376,7 +388,8 @@ object Link {
     }
 
     fun forget(id: String) {
-        sessions.remove(id)?.let { runCatching { it.send(JSONObject().put("t", "bye")) }; it.close() }
+        // The computer forgets this phone as well (when it is connected now): one that still knew it could not pair again.
+        sessions.remove(id)?.let { s -> scope.launch { runCatching { s.send(JSONObject().put("t", "bye").put("forget", true)) }; s.close() } }
         remotes.remove(id)
         savePeers(peers().filter { it.id != id })
         if (controlling.value == id) controlling.value = null
@@ -394,7 +407,7 @@ object Link {
         try {
             while (true) {
                 val msg = s.receive()
-                if (msg.optString("t") == "bye") break
+                if (msg.optString("t") == "bye") { if (msg.optBoolean("forget")) savePeers(peers().filter { it.id != id }); break }
                 handle(id, msg)
             }
         } catch (_: Exception) {

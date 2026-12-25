@@ -1,6 +1,7 @@
 use super::components::*;
 use super::*;
 use crate::db;
+use crate::align;
 use crate::lyrics::{karaoke, Lyrics};
 use crate::model::{fmt_ms, Item, Song};
 
@@ -620,6 +621,9 @@ fn LyricsView(song: Song) -> Element {
     let mut pick = use_signal(|| (String::new(), 0usize));
     let picked = if pick.read().0 == song.id { pick.read().1 } else { 0 };
     let flow = s.lyrics_flow;
+    // The lyrics on the screen, and the same with the time of every word once it is heard in the sound.
+    let shown = match &*lyrics.read() { Some(Ok(all)) if !all.is_empty() => Some(all[picked.min(all.len() - 1)].clone()), _ => None };
+    let (times, retry) = use_word_times(&song.id, shown);
     let consent = rsx! {
         if !s.lrclib && !s.word_lyrics {
             details { class: "card-note lyrics-consent", open: !s.lrclib_hint_hidden,
@@ -641,7 +645,8 @@ fn LyricsView(song: Song) -> Element {
                 Some(Ok(all)) if all.is_empty() => rsx! { div { class: "lyr-scroll", {consent} div { class: "dim center", {tr!("Для цієї пісні немає тексту.")} } } },
                 Some(Ok(all)) => {
                     let at = picked.min(all.len() - 1);
-                    let l = all[at].clone();
+                    let l = if let Times::Found(l) = &times { l.clone() } else { all[at].clone() };
+                    let heard = matches!(times, Times::Found(_)).then(|| if crate::lyrics::by_word(&all[at]) { if l.synced == all[at].synced { "" } else { "moved" } } else { "words" }).unwrap_or_default();
                     let song_id = song.id.clone();
                     rsx! {
                         if l.synced.is_some() || all.len() > 1 {
@@ -652,11 +657,12 @@ fn LyricsView(song: Song) -> Element {
                                         button { class: if flow { "on" } else { "" }, title: tr!("Слова заповнюються кольором у міру співу, як у караоке"), onclick: move |_| set(|s| s.lyrics_flow = true), {tr!("Поступово")} }
                                     }
                                 }
+                                if l.synced.is_some() { WordTimes { times: times.clone(), retry } }
                                 if l.synced.is_some() { LyricsOffset {} }
                                 if all.len() > 1 {
                                     select { class: "lyr-src", title: tr!("Джерело тексту"),
                                         onchange: move |e| if let Ok(i) = e.value().parse::<usize>() { pick.set((song_id.clone(), i)) },
-                                        for (i, x) in all.iter().enumerate() { option { value: "{i}", selected: i == at, "{x.source} · {timing(x)}" } }
+                                        for (i, x) in all.iter().enumerate() { option { value: "{i}", selected: i == at, "{x.source} · " if i == at && heard == "words" { {tr!("по словах")} } else { {timing(x)} } } }
                                     }
                                 }
                             }
@@ -666,7 +672,7 @@ fn LyricsView(song: Song) -> Element {
                             if (s.lrclib || s.word_lyrics) && l.synced.is_none() {
                                 div { class: "dim small", {tr!("Текст у такт музиці")} " · " {tr!("Нічого не знайдено")} }
                             }
-                            SyncedOrPlain { key: "{l.source}", lyrics: l.clone(), flow }
+                            SyncedOrPlain { key: "{l.source}", lyrics: l.clone(), flow, heard }
                         }
                     }
                 },
@@ -680,20 +686,98 @@ fn timing(l: &Lyrics) -> String {
     if crate::lyrics::by_word(l) { tr!("по словах") } else if l.synced.is_some() { tr!("по рядках") } else { tr!("без часу") }
 }
 
+/// How far the finding of the words' own times is (align.rs), for the lyrics on the screen.
+#[derive(Clone, PartialEq)]
+enum Times { /** The switch is off. */ Off, /** The song's sound is not here yet. */ Waiting, Working, Found(Lyrics), /** Not heard in the sound. */ No, /** The model could not be fetched. */ NoModel }
+
+/// Finds the times of the words of `shown` when the switch is on: fetches the model once, waits for the song's sound, listens.
+/// Near the end of the song it does the same for the next one, so that one starts with its words in place.
+fn use_word_times(id: &str, shown: Option<Lyrics>) -> (Times, EventHandler<()>) {
+    let (on, id, of) = (SETTINGS.read().word_align, id.to_string(), shown.clone());
+    let mut again = use_signal(|| 0u32);
+    let mut waiting = use_signal(|| false);
+    let found = use_resource(use_reactive!(|on, id, shown| {
+        let _ = again.read();
+        async move {
+            let l = shown.filter(|l| on && l.synced.is_some())?;
+            if !align::have_model() && bg(align::fetch_model()).await.is_err() { return Some((l, Times::NoModel)) }
+            loop {
+                let (i, a) = (id.clone(), l.clone());
+                let w = bg(async move { align::words(&i, &a, false).await }).await;
+                let here = matches!(w, align::Words::NotYet);
+                if *waiting.peek() != here { waiting.set(here) }
+                match w {
+                    align::Words::Found(f) => return Some((l, Times::Found(f))),
+                    align::Words::No => return Some((l, Times::No)),
+                    align::Words::NotYet => sleep_ms(1200).await,
+                }
+            }
+        }
+    }));
+    use_future(move || async move {
+        let mut ready = String::new();
+        loop {
+            sleep_ms(4000).await;
+            let sh = playback::shared();
+            let left = sh.duration_ms.load(std::sync::atomic::Ordering::Relaxed).saturating_sub(sh.position_ms());
+            if !SETTINGS.peek().word_align || left == 0 || left > 45_000 || !align::have_model() { continue }
+            let Some(next) = playback::up_next().filter(|n| n.id != ready) else { continue };
+            let name = next.id.clone();
+            let done = bg(async move {
+                let Some(l) = crate::lyrics::all(&next).await.ok().and_then(|all| all.into_iter().next()) else { return true };
+                !matches!(align::words(&next.id, &l, true).await, align::Words::NotYet)
+            }).await;
+            if done { ready = name }
+        }
+    });
+    let now = match &*found.read() {
+        _ if !on => Times::Off,
+        Some(Some((l, t))) if Some(l) == of.as_ref() => t.clone(),
+        _ if *waiting.read() => Times::Waiting,
+        _ => Times::Working,
+    };
+    (now, use_callback(move |_| again += 1))
+}
+
+/// Asks whether to find the words' own times, saying what that takes.
+fn offer_word_times() {
+    ask(tr!("Точний час кожного слова"), tr!("Невелика модель Whisper послухає пісню на цьому комп'ютері й знайде, коли співають кожне слово. Звук нікуди не надсилається.\n\nМодель (32 МБ) завантажиться один раз з huggingface.co. Вимкнути можна в налаштуваннях відтворення."),
+        tr!("Увімкнути"), false, || set(|s| s.word_align = true));
+}
+
+/// "Exactly by words": offered while the switch is off, then how it goes.
 #[component]
-fn SyncedOrPlain(lyrics: Lyrics, flow: bool) -> Element {
+fn WordTimes(times: Times, retry: EventHandler<()>) -> Element {
+    let mut got = use_signal(|| 0u64);
+    let work = times == Times::Working;
+    use_future(move || async move { loop { let v = align::FETCHED.load(std::sync::atomic::Ordering::Relaxed); if *got.peek() != v { got.set(v) } sleep_ms(250).await } });
+    let percent = *got.read() * 100 / align::MODEL_SIZE;
+    match times {
+        Times::Off => rsx! { button { class: "lyr-exact", title: tr!("Знайти час кожного слова за самим звуком, на цьому комп'ютері"), onclick: move |_| offer_word_times(), Icon { name: "graphic_eq", size: 18 } {tr!("Точно по словах")} } },
+        _ if *got.read() > 0 && work => rsx! { span { class: "lyr-exact work", title: tr!("Модель завантажується один раз"), style: "--p:{percent}%", {tr!("Модель: {0}%", percent)} } },
+        Times::Working => rsx! { span { class: "lyr-exact work", title: tr!("Комп'ютер слухає пісню й шукає, коли співають кожне слово"), Bars {} {tr!("Слухаю пісню…")} } },
+        Times::Waiting => rsx! { span { class: "lyr-exact", title: tr!("Слова буде знайдено, щойно пісня завантажиться"), Icon { name: "graphic_eq", size: 18 } {tr!("Чекаю на звук…")} } },
+        Times::Found(_) => rsx! { span { class: "lyr-exact done", title: tr!("Час кожного слова знайдено за звуком цієї пісні"), Icon { name: "graphic_eq", size: 18 } Icon { name: "check", size: 15 } } },
+        Times::No => rsx! { span { class: "lyr-exact none", title: tr!("У звуці цієї пісні слова не розпізнано, тому їхній час приблизний"), Icon { name: "graphic_eq", size: 18 } Icon { name: "close", size: 15 } } },
+        Times::NoModel => rsx! { button { class: "lyr-exact", title: tr!("Модель не завантажилася. Натисніть, щоб спробувати ще раз"), onclick: move |_| retry.call(()), Icon { name: "refresh", size: 18 } {tr!("Модель не завантажилася")} } },
+    }
+}
+
+#[component]
+fn SyncedOrPlain(lyrics: Lyrics, flow: bool, heard: &'static str) -> Element {
     let Some(lines) = lyrics.synced else {
         return rsx! { div { class: "lyrics-plain", for (i, l) in lyrics.text.lines().enumerate() { p { key: "{i}", "{l}" } } div { class: "dim small", {tr!("Текст: {0}", lyrics.source)} } } };
     };
     rsx! {
-        div { class: if flow { "lyrics flow" } else { "lyrics" },
-            TimedLines { lines, source: lyrics.source }
+        // data-v: the same lines with other times. The script takes them over where it is (assets/lyrics.js).
+        div { class: if flow { "lyrics flow" } else { "lyrics" }, "data-v": "{heard}",
+            TimedLines { lines, source: lyrics.source, heard }
         }
     }
 }
 
 #[component]
-fn TimedLines(lines: Vec<crate::lyrics::SyncedLine>, source: String) -> Element {
+fn TimedLines(lines: Vec<crate::lyrics::SyncedLine>, source: String, heard: &'static str) -> Element {
     // One script for as long as the lyrics are shown, fed the clock 5× a second through its channel. (A new script
     // per update — compiled each time by the web view — made a steady stream of work and garbage.)
     let clock = use_hook(|| std::rc::Rc::new(document::eval(
@@ -725,7 +809,9 @@ fn TimedLines(lines: Vec<crate::lyrics::SyncedLine>, source: String) -> Element 
                 }
             }
         }
-        div { class: "dim small", {tr!("Текст: {0}", source)} }
+        div { class: "dim small", {tr!("Текст: {0}", source)}
+            if heard == "words" { " · " {tr!("час слів знайдено на цьому комп'ютері (Whisper)")} }
+            if heard == "moved" { " · " {tr!("час зсунуто під цей запис (Whisper)")} } }
     }
 }
 
@@ -898,7 +984,7 @@ fn LyricsOffset() -> Element {
     rsx! {
         div { class: "lyr-offset", title: if bt { tr!("Bluetooth-навушники затримують звук. Якщо текст випереджає спів — «пізніше», якщо відстає — «раніше». Запам'ятовується для цього пристрою виводу.") } else { tr!("Якщо текст випереджає спів — «пізніше», якщо відстає — «раніше». Запам'ятовується для цього пристрою виводу.") },
             button { class: "sq", title: tr!("Текст раніше"), onclick: move |_| nudge(-50), "−" }
-            span { class: "small lyr-offset-label", {tr!("Зсув тексту")} " " {format!("{:+.2}{}", ms as f64 / 1000.0, tr!(" с"))} if bt { " · Bluetooth" } }
+            span { class: "small lyr-offset-label", span { class: "lyr-offset-w", {tr!("Зсув тексту")} " " } {format!("{:+.2}{}", ms as f64 / 1000.0, tr!(" с"))} if bt { " · Bluetooth" } }
             button { class: "sq", title: tr!("Текст пізніше"), onclick: move |_| nudge(50), "+" }
         }
     }

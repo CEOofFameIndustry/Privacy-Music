@@ -29,6 +29,9 @@ pub fn permitted(host: &str) -> bool {
         h if img(h) => true,
         "lrclib.net" => s.lrclib,
         "api.betterlyrics.org" | "music.163.com" => s.word_lyrics,
+        // The speech model for word times: one file, once (huggingface.co hands it over to its storage hosts).
+        "huggingface.co" => s.word_align && !crate::align::have_model(),
+        h if h.ends_with(".hf.co") => s.word_align && !crate::align::have_model(),
         "open.spotify.com" => true,
         // Update notice (Settings → General), and only for the release information.
         "api.github.com" => s.update_check,

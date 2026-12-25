@@ -6,6 +6,7 @@ pub mod icon_map;
 pub mod pages;
 pub mod player;
 pub mod settings_ui;
+pub mod stats;
 pub mod wrapped;
 
 use crate::model::{Item, Song};
@@ -434,7 +435,7 @@ pub fn App() -> Element {
                     Route::History => rsx! { pages::SongList { kind: "history" } },
                     Route::Settings => rsx! { settings_ui::Settings {} },
                     Route::Privacy => rsx! { settings_ui::Privacy {} },
-                    Route::Stats => rsx! { settings_ui::Stats {} },
+                    Route::Stats => rsx! { stats::Stats {} },
                     Route::Import => rsx! { settings_ui::Import {} },
                     Route::Transfer => rsx! { settings_ui::Transfer {} },
                     Route::Appearance => rsx! { settings_ui::Appearance {} },
@@ -452,6 +453,7 @@ pub fn App() -> Element {
             settings_ui::PairDialog {}
             if ADD_TO.read().is_some() { components::AddToPlaylist {} }
             if *components::NEW_PLAYLIST.read() { components::NewPlaylistDialog {} }
+            if let Some((w, period)) = wrapped::STORY.read().clone() { wrapped::Story { w, period } }
             if let Some(t) = TOAST.read().clone() { div { class: "toast", "{t}" } }
         }
     }
@@ -486,16 +488,21 @@ fn Canvas() -> Element {
     // The user's picture. A blurred copy is made once by the app (main.rs image()), so nothing is re-blurred while drawing.
     let picture = s.theme_image.then(|| (format!("background-image:url('{IMAGE_ORIGIN}/__bg{}b{}')", s.theme_image_v, s.theme_blur.min(60)), format!("opacity:{};background:{}", s.theme_dim.min(90) as f32 / 100.0, hex(s.theme_bg))));
     let (a, b, second) = layers.read().clone();
+    let page = PAGE_LIGHT.read().clone();
+    // Twice: behind everything, and a strip of the very same over the top of a scrolled page. The page disappears under it
+    // without a seam — it looks as if it melted away in front of the light.
     rsx! {
-        div { class: "canvas",
-            if let Some((pic, dim)) = picture { div { class: "app-bg", style: "{pic}", div { class: "app-bg-dim", style: "{dim}" } } }
-            div { class: "aura",
-                div { class: if second { "aura-l" } else { "aura-l on" }, style: light_of(Some(&a)) }
-                div { class: if second { "aura-l on" } else { "aura-l" }, style: light_of(Some(&b)) }
-                div { class: "aura-veil" }
+        for over in [false, true] {
+            div { key: "{over}", class: if over { "canvas over" } else { "canvas" },
+                if let Some((pic, dim)) = &picture { div { class: "app-bg", style: "{pic}", div { class: "app-bg-dim", style: "{dim}" } } }
+                div { class: "aura",
+                    div { class: if second { "aura-l" } else { "aura-l on" }, style: light_of(Some(&a)) }
+                    div { class: if second { "aura-l on" } else { "aura-l" }, style: light_of(Some(&b)) }
+                    div { class: "aura-veil" }
+                }
+                // Keyed by its page: another page's light fades in anew. assets/motion.js moves it with the page's scrolling.
+                if let Some((id, style, tint)) = &page { div { key: "{id}", class: "page-light {tint}", style: "{style}" } }
             }
-            // Keyed by its page: another page's light fades in anew. assets/motion.js moves it with the page's scrolling.
-            for (id, style, tint) in PAGE_LIGHT.read().clone() { div { key: "{id}", class: "page-light {tint}", style: "{style}" } }
         }
     }
 }

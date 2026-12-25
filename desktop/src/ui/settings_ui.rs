@@ -39,6 +39,22 @@ fn WordLyricsSetting(enabled: bool) -> Element {
     }
 }
 
+/// The time of every word found from the sound (align.rs). Switched off, the model and all it found are deleted.
+#[component]
+fn WordAlignSetting(enabled: bool) -> Element {
+    use crate::align;
+    let mut got = use_signal(|| 0u64);
+    use_future(move || async move { loop { let v = align::FETCHED.load(std::sync::atomic::Ordering::Relaxed); if *got.peek() != v { got.set(v) } sleep_ms(300).await } });
+    let sub = if enabled && *got.read() > 0 { tr!("Завантажую модель: {0}%", *got.read() * 100 / align::MODEL_SIZE) }
+        else { tr!("Невелика модель Whisper слухає пісню на цьому комп'ютері й знаходить, коли співають кожне слово. Звук нікуди не надсилається. Модель (32 МБ) один раз завантажується з huggingface.co") };
+    rsx! {
+        Toggle { icon: "graphic_eq", title: tr!("Точний час кожного слова"), sub: Some(sub), on: enabled, onchange: move |v| {
+            set(|s| s.word_align = v);
+            if v { spawn(async { if bg(align::fetch_model()).await.is_err() && SETTINGS.peek().word_align { toast(tr!("Модель не завантажилася. Перевірте інтернет: спроба повториться, коли відкриєте текст")) } }); } else { align::forget() }
+        } }
+    }
+}
+
 #[component]
 fn Link(icon: &'static str, #[props(default = "")] color: &'static str, title: String, sub: Option<String>, onclick: EventHandler<()>) -> Element {
     rsx! { button { class: "set-row", onclick: move |_| onclick.call(()), Ic { name: icon, color } div { class: "grow", div { "{title}" } if let Some(s) = sub { div { class: "dim small", "{s}" } } } span { class: "chev", Icon { name: "chevron_right" } } } }
@@ -125,7 +141,8 @@ pub fn Settings() -> Element {
                                 Toggle { icon: "queue_music", title: tr!("Пам'ятати чергу"), sub: Some(tr!("Зберігати поточну чергу на пристрої між запусками")), on: s.persist_queue, onchange: move |v| { set(|s| s.persist_queue = v); if !v { playback::forget_queue_file() } } }
                                 SyncedLyricsSetting { enabled: s.lrclib }
                                 WordLyricsSetting { enabled: s.word_lyrics }
-                                if s.lrclib || s.word_lyrics {
+                                WordAlignSetting { enabled: s.word_align }
+                                if s.lrclib || s.word_lyrics || s.word_align {
                                     Toggle { icon: "format_quote", title: tr!("Поступове заповнення тексту"), sub: Some(tr!("Увімкнено: рядок заповнюється так, як його співають. Вимкнено: рядок підсвічується цілком")), on: s.lyrics_flow, onchange: move |v| set(|s| s.lyrics_flow = v) }
                                 }
                             }
@@ -161,6 +178,7 @@ pub fn Settings() -> Element {
                                 Toggle { icon: "image_search", title: tr!("Обкладинки для імпортованих файлів"), sub: Some(tr!("Після імпорту з Telegram шукати кожну пісню на YouTube Music за назвою й виконавцем і брати її обкладинку")), on: s.auto_covers, onchange: move |v| set(|s| s.auto_covers = v) }
                                 SyncedLyricsSetting { enabled: s.lrclib }
                                 WordLyricsSetting { enabled: s.word_lyrics }
+                                WordAlignSetting { enabled: s.word_align }
                                 Link { icon: "delete_sweep", title: tr!("Очистити історію прослуховування"), sub: None, onclick: move |_| { db::clear_history(); toast(tr!("Історію очищено")) } }
                                 Link { icon: "search_off", title: tr!("Очистити історію пошуку"), sub: None, onclick: move |_| { db::clear_searches(); toast(tr!("Історію пошуку очищено")) } }
                             }
@@ -364,6 +382,7 @@ pub fn Privacy() -> Element {
                 ul {
                     li { if s.lrclib { {tr!("LRCLIB (тексти в такт): отримує назву, виконавця й тривалість пісні, текст якої ви відкриваєте.")} } else { {tr!("LRCLIB (тексти в такт) вимкнено, тож запитів туди немає.")} } }
                     li { if s.word_lyrics { {tr!("Better Lyrics і NetEase (текст слово в слово): отримують назву, виконавця, альбом і тривалість пісні, текст якої ви відкриваєте.")} } else { {tr!("Текст слово в слово вимкнено, тож запитів до Better Lyrics і NetEase немає.")} } }
+                    if s.word_align { li { {tr!("Hugging Face (huggingface.co): один раз віддає файл моделі Whisper, яка знаходить час слів. Бачить лише IP-адресу; пісні, звук і тексти туди не надсилаються.")} } }
                     li { {tr!("Spotify: лише під час імпорту за посиланням — відкривається публічна сторінка плейлиста, без входу.")} }
                     if s.update_check { li { {tr!("GitHub (api.github.com): двічі на день — лише запит про номер нової версії. Вимикається в налаштуваннях.")} } }
                     if s.auto_covers { li { {tr!("Обкладинки для файлів з Telegram: назва й виконавець шукаються на YouTube Music, як звичайний пошук.")} } }
@@ -375,96 +394,6 @@ pub fn Privacy() -> Element {
                 div { class: "set-row", Ic { name: "security", color: GREEN } div { class: "grow", {tr!("Дозволено запитів: {0} • заблоковано: {1}", allowed, blocked.len())} } }
                 if blocked.is_empty() { div { class: "set-row", Ic { name: "check", color: GRAY } div { class: "grow dim", {tr!("За цю сесію нічого не довелося блокувати.")} } } }
                 for b in blocked { div { class: "set-row", Ic { name: "close", color: RED } span { class: "grow", "{b.host}" } } }
-            }
-        }
-    }
-}
-
-// ---------- statistics (Spotify rules: a stream = ≥30 s or ≥90 % of a shorter track) ----------
-#[component]
-pub fn Stats() -> Element {
-    let mut range = use_signal(|| 28i64);
-    // Refreshes while open, so the song playing now is counted as it plays.
-    let mut tick = use_signal(|| 0u32);
-    use_future(move || async move { loop { sleep_ms(5000).await; *tick.write() += 1 } });
-    let _ = tick.read();
-    let now = db::now_ms();
-    let plays = db::plays();
-    // -1 = today (since local midnight); otherwise the last N days; 0 = all time.
-    let from = match *range.read() {
-        -1 => { use chrono::TimeZone; let d = chrono::Local::now().date_naive().and_hms_opt(0, 0, 0).unwrap(); chrono::Local.from_local_datetime(&d).single().map(|t| t.timestamp_millis()).unwrap_or(now - 86_400_000) }
-        n if n > 0 => now - n * 86_400_000,
-        _ => 0,
-    };
-    let rows: Vec<&(Song, i64, i64)> = plays.iter().filter(|p| p.1 >= from).collect();
-    // The year-in-review cards (with real photos of the top artists once they are fetched).
-    let mut photos_v = use_signal(|| 0u32);
-    let _ = photos_v.read();
-    let wrap = super::wrapped::with_photos(super::wrapped::compute(&plays, from));
-    let want: Vec<String> = wrap.artists.iter().take(5).filter_map(|a| a.id.clone()).filter(|i| i.starts_with("UC")).collect();
-    use_effect(use_reactive!(|want| { spawn(async move { if super::wrapped::fetch_photos(want).await { *photos_v.write() += 1 } }); }));
-    let mut story = use_signal(|| false);
-    let period = match *range.read() { -1 => tr!("Сьогодні"), 7 => tr!("7 днів"), 28 => tr!("4 тижні"), 183 => tr!("6 місяців"), _ => tr!("Весь час") };
-    let cards = super::wrapped::cards(&wrap);
-    let is_stream = |r: &(Song, i64, i64)| { let d = r.0.duration.map(|d| d as i64 * 1000).unwrap_or(0); r.2 >= 30_000 || (d > 0 && d < 30_000 && r.2 >= d * 9 / 10) };
-    let minutes: i64 = rows.iter().map(|r| r.2).sum::<i64>() / 60_000;
-    let streams = rows.iter().filter(|r| is_stream(r)).count();
-    let mut songs: std::collections::HashMap<String, (Song, usize, i64)> = Default::default();
-    let mut artists: std::collections::HashMap<String, (i64, usize)> = Default::default();
-    for r in &rows {
-        let e = songs.entry(r.0.id.clone()).or_insert((r.0.clone(), 0, 0));
-        if is_stream(r) { e.1 += 1 } e.2 += r.2;
-        for a in &r.0.artists { let x = artists.entry(a.name.clone()).or_insert((0, 0)); x.0 += r.2; if is_stream(r) { x.1 += 1 } }
-    }
-    let mut top_songs: Vec<_> = songs.into_values().filter(|s| s.1 > 0).collect();
-    top_songs.sort_by(|a, b| b.1.cmp(&a.1).then(b.2.cmp(&a.2)));
-    let mut top_artists: Vec<_> = artists.into_iter().collect();
-    top_artists.sort_by(|a, b| b.1.0.cmp(&a.1.0).then(b.1.1.cmp(&a.1.1)));
-    rsx! {
-        div { class: "page",
-            TopBar { title: tr!("Статистика") }
-            div { class: "chips",
-                for (d, l) in [(-1, tr!("Сьогодні")), (7, tr!("7 днів")), (28, tr!("4 тижні")), (183, tr!("6 місяців")), (0, tr!("Весь час"))] { button { class: if *range.read() == d { "chip on" } else { "chip" }, onclick: move |_| range.set(d), "{l}" } }
-            }
-            if !SETTINGS.read().stats { p { class: "dim", {tr!("Збір статистики вимкнено в налаштуваннях.")} } }
-            if rows.is_empty() { p { class: "dim", {tr!("За цей час ще нічого не прослухано.")} } }
-            else {
-                div { class: "wr-carousel",
-                    for c in cards.clone() { super::wrapped::WrapCard { key: "{c:?}", card: c, w: wrap.clone(), period: period.clone() } }
-                }
-                div { class: "wr-actions",
-                    button { class: "btn accent", onclick: move |_| story.set(true), Icon { name: "play_arrow" } {tr!("Переглянути як історію")} }
-                }
-                h2 { class: "section-head", {tr!("Детальніше")} }
-                div { class: "stat-cards",
-                    div { class: "stat", b { "{minutes}" } span { {tr!("хвилин прослухано")} } }
-                    div { class: "stat", b { "{streams}" } span { {tr!("прослуховувань")} } }
-                    div { class: "stat", b { "{wrap.streak}" } span { {tr!("днів поспіль")} } }
-                    div { class: "stat", b { "{wrap.new_artists}" } span { {tr!("нових виконавців")} } }
-                }
-            }
-            if *story.read() { super::wrapped::Story { w: wrap.clone(), period: period.clone(), on_close: move |_| story.set(false) } }
-            // Wide window: artists next to the songs (not lost under a long list); narrow: one under the other.
-            div { class: "stats-cols",
-                div {
-                    h2 { class: "section-head", {tr!("Топ пісень")} }
-                    for (i, (s, n, _)) in top_songs.iter().take(20).enumerate() {
-                        div { key: "{s.id}", class: "stat-row", span { class: "idx", "{i + 1}" } ItemRow { item: Item::Song(s.clone()) } span { class: "stat-n", {tr!("{0} разів", n)} } }
-                    }
-                }
-                div {
-                    h2 { class: "section-head", {tr!("Топ виконавців")} }
-                    div { class: "artist-stats",
-                        for (i, (a, (ms, n))) in top_artists.iter().take(20).enumerate() {
-                            div { key: "{a}", class: "artist-stat",
-                                span { class: "idx", "{i + 1}" }
-                                span { class: "artist-ini", {a.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default()} }
-                                div { class: "grow", div { class: "artist-name ellipsis", "{a}" }
-                                    div { class: "dim small", {tr!("{0} хв", ms / 60_000)} " · " {tr!("{0} прослуховувань", n)} } }
-                            }
-                        }
-                    }
-                }
             }
         }
     }
@@ -873,13 +802,13 @@ pub fn PairingPanel() -> Element {
                         PairHelp {}
                         button { class: "btn small", onclick: move |_| crate::link::cancel_pairing(), {tr!("Скасувати")} }
                     },
-                    crate::link::Pairing::Confirm { code, name } => rsx! {
+                    crate::link::Pairing::Confirm { code, name, said } => rsx! {
                         div { class: "pair-box",
                             div { {tr!("Перевірте, що на «{0}» показано той самий код:", name)} }
                             div { class: "pair-code", "{&code[..3]} {&code[3..]}" }
                             div { class: "dim small", {tr!("Якщо коди відрізняються, хтось у мережі намагається втрутитися — скасуйте.")} }
                             div { class: "row-btns",
-                                button { class: "btn accent", onclick: move |_| crate::link::confirm_pairing(true), {tr!("Код збігається")} }
+                                PairYes { said }
                                 button { class: "btn", onclick: move |_| crate::link::confirm_pairing(false), {tr!("Скасувати")} }
                             }
                         }
@@ -916,11 +845,20 @@ fn PairHelp() -> Element {
     }
 }
 
+/// "The code matches"; once pressed, what is left is the same on the phone.
+#[component]
+fn PairYes(said: bool) -> Element {
+    rsx! {
+        button { class: "btn accent", disabled: said, onclick: move |_| crate::link::confirm_pairing(true),
+            if said { span { class: "spinner small" } {tr!("Підтвердьте на телефоні")} } else { {tr!("Код збігається")} } }
+    }
+}
+
 /// The code to compare, wherever you are in the app, as soon as a phone asks to connect.
 #[component]
 pub fn PairDialog() -> Element {
     let pairing = LINK.read().pairing.clone();
-    let crate::link::Pairing::Confirm { code, name } = pairing else { return rsx! {} };
+    let crate::link::Pairing::Confirm { code, name, said } = pairing else { return rsx! {} };
     rsx! {
         div { class: "scrim dim" }
         div { class: "dialog", role: "alertdialog",
@@ -930,7 +868,7 @@ pub fn PairDialog() -> Element {
             p { class: "dim small", {tr!("Якщо коди відрізняються, хтось у мережі намагається втрутитися — скасуйте.")} }
             div { class: "pills dialog-btns",
                 button { class: "btn", onclick: move |_| crate::link::confirm_pairing(false), {tr!("Скасувати")} }
-                button { class: "btn accent", onclick: move |_| crate::link::confirm_pairing(true), {tr!("Код збігається")} }
+                PairYes { said }
             }
         }
     }
@@ -941,7 +879,6 @@ pub fn PairDialog() -> Element {
 fn DevicesSettings() -> Element {
     let s = SETTINGS.read().clone();
     let link = LINK.read().clone();
-    let pairing = link.pairing.clone();
     rsx! {
         p { class: "dim", {tr!("Ваш телефон і цей комп'ютер знаходять одне одного лише у вашій локальній мережі (Wi‑Fi) і спілкуються напряму, з наскрізним шифруванням. Жодних серверів чи акаунтів: якщо вимкнено, застосунок нічого не надсилає й не слухає.")} }
         div { class: "group",
@@ -1103,7 +1040,7 @@ fn StorageRows() -> Element {
                 ask(tr!("Очистити кеш ({0})?", fmt_size(cache)), tr!("Будуть видалені збережені копії прослуханих пісень і обкладинок. Завантажені пісні, медіатека й налаштування залишаться. Пісні знову завантажуватимуться з мережі."),
                     tr!("Очистити"), true, move || {
                         let c = crate::settings::cache_dir();
-                        for d in ["audio", "img", "art", "waves"] { let _ = std::fs::remove_dir_all(c.join(d)); }
+                        for d in ["audio", "img", "art", "waves", "words"] { let _ = std::fs::remove_dir_all(c.join(d)); }
                         let mut v = ver; v += 1;
                         toast(tr!("Кеш очищено"));
                     });

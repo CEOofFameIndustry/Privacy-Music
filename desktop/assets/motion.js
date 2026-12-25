@@ -5,6 +5,7 @@
     const calm = matchMedia('(prefers-reduced-motion: reduce)');
     const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || 'ease-out';
     const app = () => document.querySelector('.app');
+    const FLY = 480;   // the way back to the dock (ms); the page behind it waits for that (.player-overlay)
     let GLIDE = 'cubic-bezier(.25,1.05,.4,1)', SPRING = 'cubic-bezier(.34,1.45,.55,1)';
     addEventListener('DOMContentLoaded', () => setTimeout(() => { GLIDE = css('--glide'); SPRING = css('--spring'); }, 0));
     /** From box `a` to box `b`, as the transform that makes an element lying at `b` look as if it lay at `a`. */
@@ -30,20 +31,45 @@
     // ---------- the cover on the player page ----------
     let lastCover = '';
     const artImage = box => box?.querySelector('.full-art img')?.src || '';
-    /** Opening: the dock's cover grows into the big one. Closing: it goes back. */
+    /** Where `el` will lie once `moving` have come to rest. They are on their way (a transition has just begun): looked at
+     *  their end for a moment, they then go on as if nothing had been. */
+    function rest(el, moving) {
+        el.getBoundingClientRect();
+        const run = moving.flatMap(m => m.getAnimations()).filter(a => a.playState !== 'finished' && a.effect), at = run.map(a => a.currentTime);
+        for (const a of run) a.currentTime = a.effect.getComputedTiming().endTime;
+        const r = el.getBoundingClientRect();
+        run.forEach((a, n) => { a.currentTime = at[n]; });
+        return r;
+    }
+    /** Opening: the dock's cover grows into the big one. Closing: it goes back, to where the dock will be (the dock itself
+     *  is still on its way from the middle of the window). In flight it is in front of everything, the dock's glass too. */
     function stage(open) {
-        const small = document.querySelector('.pb-cover .thumb'), box = document.querySelector('.art-box');
+        const small = document.querySelector('.pb-cover .thumb'), box = document.querySelector('.art-box'), page = box?.closest('.player-overlay');
         lastCover = artImage(box);
-        if (!small || !box || !box.offsetParent || calm.matches) return;
+        if (!box || !box.offsetParent || calm.matches) return;
+        // Turned back halfway: it goes on from where it is.
+        const midway = box.getAnimations().some(a => a.playState === 'running') ? getComputedStyle(box).transform : '';
         for (const a of box.getAnimations()) a.cancel();
-        const a = small.getBoundingClientRect(), b = box.getBoundingClientRect();
-        if (!a.width || !b.width) return;
+        const a = !small ? null : open ? small.getBoundingClientRect() : rest(small, [document.querySelector('.playerbar'), small.closest('.pb-song'), small]), b = box.getBoundingClientRect();
+        if (!a?.width || !b.width) {
+            // No cover in the dock (a narrow window): there is nowhere to fly, it just goes.
+            if (!open) box.animate([{opacity: 1}, {opacity: 0}], {duration: 200, fill: 'forwards'});
+            return;
+        }
+        // A paused cover is drawn smaller than its box; it is the cover that has to fit, not the box.
+        const art = box.querySelector('.full-art'), k = box.classList.contains('paused') ? .86 : 1, w = a.width / k, off = (w - a.width) / 2;
         box.style.transformOrigin = '0 0';
-        const there = {transform: over(a, b)}, here = {transform: 'none'};
-        // In flight it is in front of the title it passes.
         box.style.zIndex = '5';
-        const flight = box.animate(open ? [there, here] : [here, there], {duration: open ? 640 : 380, easing: open ? GLIDE : 'cubic-bezier(.4,0,.2,1)'});
-        flight.onfinish = flight.oncancel = () => { box.style.zIndex = ''; };
+        page.style.zIndex = '21';
+        const there = {transform: over({left: a.left - off, top: a.top - off, width: w, height: w}, b)}, here = {transform: 'none'};
+        const time = {duration: open ? 640 : FLY, easing: GLIDE, fill: open ? 'none' : 'forwards'};
+        const flight = box.animate(open ? [midway ? {transform: midway} : there, here] : [midway ? {transform: midway} : here, there], time);
+        // Its corners are the small cover's when it is small.
+        const far = {borderRadius: getComputedStyle(art).borderRadius}, near = {borderRadius: `${parseFloat(getComputedStyle(small).borderRadius) * b.width / a.width}px`};
+        art.animate(open ? [near, far] : [far, near], time);
+        // The dock shows its own cover when this one has landed on it.
+        if (!open) small.animate([{opacity: 0}, {opacity: 0}], {duration: FLY});
+        flight.onfinish = flight.oncancel = () => { box.style.zIndex = page.style.zIndex = ''; };
     }
     /** Another song while the page is open: its cover comes in from the side of the skip and the old one leaves the other way. */
     function nextCover(box) {

@@ -137,6 +137,8 @@ fn next_song(s: &State) -> Option<Song> {
     if s.repeat == 2 { return None }
     s.queue.get(s.index + 1).cloned().or_else(|| if s.repeat == 1 { s.queue.first().cloned() } else { None })
 }
+/// The song that comes after the one that plays, once it is certain.
+pub fn up_next() -> Option<Song> { next_song(&state()) }
 fn ready_file(id: &str) -> Option<std::path::PathBuf> {
     crate::db::download_path(id).map(Into::into).or_else(|| Some(cached_file(id)).filter(|p| p.exists()))
 }
@@ -395,6 +397,14 @@ async fn resolved_soon(id: &str) -> Option<(String, u64, bool)> {
 
 fn cached_file(id: &str) -> std::path::PathBuf { crate::settings::cache_dir().join("audio").join(format!("{id}.audio")) }
 
+/// The whole song as a file on this computer: downloaded, cached while it played, or the user's own. None: not here (yet).
+pub fn sound_file(id: &str) -> Option<std::path::PathBuf> {
+    if let Some(own) = id.strip_prefix("file:") { return Some(std::path::PathBuf::from(own)).filter(|p| p.exists()) }
+    let file = crate::db::download_path(id).map(std::path::PathBuf::from).filter(|p| p.exists()).unwrap_or_else(|| cached_file(id));
+    // A file that is still being written is left for the next look.
+    (file.metadata().ok()?.modified().ok()?.elapsed().unwrap_or_default().as_millis() >= 1200).then_some(file)
+}
+
 /// Bars in the time line.
 pub const WAVE: usize = 88;
 /// The outline of a song for the time line, once its sound is on this computer (downloaded, or cached while it played).
@@ -404,10 +414,7 @@ pub async fn wave(id: &str) -> Option<Vec<u8>> {
     let dir = crate::settings::cache_dir().join("waves");
     let store = dir.join(format!("{:x}", sha2::Sha256::digest(id.as_bytes())));
     if let Ok(w) = tokio::fs::read(&store).await { if w.len() == WAVE { return Some(w) } }
-    let file = crate::db::download_path(id).map(std::path::PathBuf::from).filter(|p| p.exists()).unwrap_or_else(|| cached_file(id));
-    // A file that is still being written is left for the next look.
-    let age = file.metadata().ok()?.modified().ok()?.elapsed().unwrap_or_default();
-    if age.as_millis() < 1200 { return None }
+    let file = sound_file(id)?;
     let w = tokio::task::spawn_blocking(move || audio::waveform(file, WAVE)).await.ok()?.ok()?;
     let _ = tokio::fs::create_dir_all(&dir).await;
     let _ = tokio::fs::write(&store, &w).await;

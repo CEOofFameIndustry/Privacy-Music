@@ -143,7 +143,7 @@ private fun SyncDirections() {
 private fun PairingBlock(pairing: Link.Pairing, found: List<Link.Pairable>) {
     when (pairing) {
         is Link.Pairing.Searching -> {
-            SettingRow(null, T("Пошук комп'ютера…"), T("На комп'ютері в Privacy Music натисніть кнопку пристроїв біля гучності й увімкніть «Пристрої поруч». Обидва пристрої — в одній мережі Wi‑Fi.")) {
+            SettingRow(null, T("Пошук комп'ютера…"), T("На комп'ютері в Privacy Music натисніть кнопку пристроїв біля гучності й увімкніть «Пристрої поруч». Якщо там уже є телефон, натисніть «Під'єднати телефон». Обидва пристрої — в одній мережі Wi‑Fi.")) {
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = Pal.accent)
             }
             found.forEach { p -> SettingRow(Icons.Rounded.Computer, p.name, T("Натисніть, щоб під'єднати"), { Link.pairWith(p) }) }
@@ -179,7 +179,7 @@ private fun PairingBlock(pairing: Link.Pairing, found: List<Link.Pairable>) {
             }
             Text(T("Якщо коди відрізняються, хтось у мережі намагається втрутитися — скасуйте."), color = Dim, fontSize = 13.sp)
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PillButton(Icons.Rounded.Check, T("Код збігається"), Modifier.weight(1.4f), main = true) { Link.confirmPairing(true) }
+                PillButton(Icons.Rounded.Check, if (pairing.said) T("Підтвердьте на комп'ютері") else T("Код збігається"), Modifier.weight(1.4f), main = true) { Link.confirmPairing(true) }
                 PillButton(Icons.Rounded.Close, T("Скасувати"), Modifier.weight(1f)) { Link.confirmPairing(false) }
             }
         }
