@@ -72,7 +72,7 @@ class Reorder internal constructor(private val list: LazyListState, private val 
     internal fun release() {
         if (held == null) return
         home?.cancel(); pull = 0f
-        home = scope.launch { animate(shift, 0f, animationSpec = glide(.5f)) { v, _ -> shift = v }; finish() }
+        home = scope.launch { animate(shift, 0f, animationSpec = glide()) { v, _ -> shift = v }; finish() }
     }
     private fun finish() {
         val key = held ?: return

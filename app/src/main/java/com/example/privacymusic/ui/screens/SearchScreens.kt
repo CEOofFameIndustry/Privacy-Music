@@ -101,7 +101,7 @@ fun SearchScreen() {
                 textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 16.5.sp), cursorBrush = androidx.compose.ui.graphics.SolidColor(Pal.accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), keyboardActions = KeyboardActions(onSearch = { submit(query) })) { inner ->
                 val edge by androidx.compose.animation.animateColorAsState(if (focused.value) Pal.accent.copy(alpha = .8f) else Color.Transparent, label = "edge")
-                Row(Modifier.fillMaxWidth().height(50.dp).drop(RoundedCornerShape(25.dp)).border(1.5.dp, edge, RoundedCornerShape(25.dp)).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().height(50.dp).clip(RoundedCornerShape(25.dp)).background(Pal.chip).border(1.5.dp, edge, RoundedCornerShape(25.dp)).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Search, null, Modifier.size(23.dp), tint = if (focused.value) Pal.accent else Dim)
                     Box(Modifier.weight(1f).padding(horizontal = 11.dp)) {
                         if (query.isEmpty()) Text(T("Шукати пісні, виконавців, альбоми"), color = Dim, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -159,7 +159,7 @@ fun SearchResultsScreen(query: String, params: String?) {
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.statusBarsPadding().padding(start = 10.dp, end = 16.dp, top = 8.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton { app.nav.popBackStack() }
-            Row(Modifier.padding(start = 10.dp).weight(1f).height(48.dp).press(.98f) { app.focusSearch = true; app.nav.navigate("search") }.drop(RoundedCornerShape(24.dp)).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.padding(start = 10.dp).weight(1f).height(48.dp).press(.98f) { app.focusSearch = true; app.nav.navigate("search") }.clip(RoundedCornerShape(24.dp)).background(Pal.chip).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Search, null, Modifier.size(21.dp), tint = Dim)
                 Text(query, Modifier.padding(start = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }

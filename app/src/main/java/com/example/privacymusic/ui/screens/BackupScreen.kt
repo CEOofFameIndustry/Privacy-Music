@@ -1,7 +1,5 @@
 package com.example.privacymusic.ui.screens
 
-import com.example.privacymusic.ui.components.AlertDialog
-import com.example.privacymusic.ui.theme.drop
 import com.example.privacymusic.ui.components.PageList
 import com.example.privacymusic.ui.components.PillButton
 import com.example.privacymusic.ui.theme.title
@@ -101,7 +99,7 @@ fun BackupScreen() {
                 Spacer(Modifier.height(6.dp))
                 Text(T("Не входять: cookie акаунта YouTube (з міркувань безпеки) та самі завантажені аудіофайли."), color = Dim, fontSize = 13.sp)
                 Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth().drop(RoundedCornerShape(26.dp)).clickable { Settings.backupEncrypt.set(!encrypt) }.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Pal.chip).clickable { Settings.backupEncrypt.set(!encrypt) }.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Rounded.Lock, null, tint = if (encrypt) Pal.accent else Dim)
                     Column(Modifier.weight(1f).padding(start = 15.dp, end = 12.dp)) {
                         Text(T("Шифрувати копії"), style = title(16))
@@ -112,7 +110,7 @@ fun BackupScreen() {
                 }
                 Spacer(Modifier.height(12.dp))
                 androidx.compose.animation.AnimatedVisibility(encrypt) {
-                    Column(Modifier.fillMaxWidth().drop(RoundedCornerShape(26.dp)).padding(18.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Pal.chip).padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Key, null, tint = if (hasKey) Pal.accent else Danger)
                             Text(if (hasKey) T("Ключ відновлення створено") else T("Ключа відновлення ще немає"), Modifier.padding(start = 15.dp), style = title(16))
@@ -171,7 +169,7 @@ fun BackupScreen() {
                 Text(T("Запишіть або збережіть у менеджері паролів. Без цього ключа резервну копію неможливо розшифрувати."), fontSize = 14.sp)
                 Spacer(Modifier.height(12.dp))
                 SelectionContainer {
-                    Text(key, Modifier.drop(RoundedCornerShape(8.dp)).padding(12.dp), fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 22.sp)
+                    Text(key, Modifier.clip(RoundedCornerShape(8.dp)).background(Pal.chip).padding(12.dp), fontFamily = FontFamily.Monospace, fontSize = 15.sp, lineHeight = 22.sp)
                 }
                 TextButton(onClick = {
                     val cm = context.getSystemService(ClipboardManager::class.java)
@@ -209,7 +207,7 @@ fun BackupScreen() {
 
 @Composable
 private fun CloudButton(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).press(.97f, enabled, onClick = onClick).drop(RoundedCornerShape(22.dp)).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp).press(.97f, enabled, onClick = onClick).clip(RoundedCornerShape(22.dp)).background(Pal.chip).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, tint = Pal.accent)
         Column(Modifier.padding(start = 15.dp).weight(1f)) {
             Text(title, fontWeight = FontWeight.SemiBold)

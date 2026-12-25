@@ -20,3 +20,6 @@ fun <T> kept(key: String, empty: T, flow: () -> Flow<T>): State<T> {
     LaunchedEffect(key) { flow().collect { state.value = it; Seen.last[key] = it } }
     return state
 }
+
+/** Finds out [key] ahead of the moment it is asked for (nothing is done if it is known). */
+suspend fun <T> keepAhead(key: String, find: suspend () -> T) { if (!Seen.last.containsKey(key)) { val v = find(); if (!Seen.last.containsKey(key)) Seen.last[key] = v } }

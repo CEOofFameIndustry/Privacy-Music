@@ -1,10 +1,10 @@
 package com.example.privacymusic.ui.screens
 
-import com.example.privacymusic.ui.components.AlertDialog
-import com.example.privacymusic.ui.theme.*
 import com.example.privacymusic.i18n.T
 
+import com.example.privacymusic.ui.theme.Danger
 
+import com.example.privacymusic.ui.theme.Pal
 
 import android.content.Context
 import android.content.Intent
@@ -40,6 +40,9 @@ import com.example.privacymusic.ui.AppController
 import com.example.privacymusic.ui.LocalApp
 import com.example.privacymusic.ui.components.Thumb
 import com.example.privacymusic.ui.components.subtitleText
+import com.example.privacymusic.ui.theme.Dim
+import com.example.privacymusic.ui.theme.press
+import com.example.privacymusic.ui.theme.title
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.CancellationException
@@ -58,24 +61,17 @@ private fun MenuEntry(icon: ImageVector, text: String, tint: Color = Color.White
 
 @Composable
 private fun QuickAction(icon: ImageVector, text: String, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.press(.94f, onClick = onClick).drop(RoundedCornerShape(20.dp)).padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(modifier.press(.94f, onClick = onClick).clip(RoundedCornerShape(20.dp)).background(Pal.chip).padding(vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(icon, null, tint = Pal.accent); Spacer(Modifier.height(7.dp)); Text(text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
-/** Every bottom sheet: one sheet of glass, one shape, a small handle. */
+/** Every bottom sheet: one surface, one shape, a small handle. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Sheet(onDismiss: () -> Unit, state: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = Color.Transparent, contentColor = Color.White, scrimColor = Color.Black.copy(alpha = if (liquid) .42f else .55f), shape = shape,
-        dragHandle = null, contentWindowInsets = { WindowInsets(0) }) {
-        Column(Modifier.glass(LocalGlass.current, shape, tint = .70f, blur = 30.dp).windowInsetsPadding(BottomSheetDefaults.windowInsets), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.padding(top = 12.dp, bottom = 8.dp).size(38.dp, 5.dp).clip(CircleShape).background(Color.White.copy(alpha = .28f)))
-            Column(Modifier.fillMaxWidth(), content = content)
-        }
-    }
-}
+fun Sheet(onDismiss: () -> Unit, state: SheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), content: @Composable ColumnScope.() -> Unit) =
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = state, containerColor = Pal.sheet, contentColor = Color.White, scrimColor = Color.Black.copy(alpha = .55f), shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+        dragHandle = { Box(Modifier.padding(top = 12.dp, bottom = 8.dp).size(38.dp, 5.dp).clip(CircleShape).background(Color.White.copy(alpha = .22f))) }, content = content)
 
 fun shareUrl(item: YTItem): String? = when (item) {
     is Song -> if (item.isLocal) null else "https://music.youtube.com/watch?v=${item.id}"

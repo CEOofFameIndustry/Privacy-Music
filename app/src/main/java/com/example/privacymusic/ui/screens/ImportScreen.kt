@@ -1,6 +1,5 @@
 package com.example.privacymusic.ui.screens
 
-import com.example.privacymusic.ui.theme.drop
 import com.example.privacymusic.ui.components.*
 import com.example.privacymusic.ui.theme.title
 import com.example.privacymusic.ui.theme.glide
@@ -136,7 +135,7 @@ fun ImportScreen() {
 
 /** One way to bring music in: what it takes, and what to press. */
 @Composable
-internal fun Way(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, text: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().drop(RoundedCornerShape(26.dp)).padding(18.dp)) {
+internal fun Way(icon: androidx.compose.ui.graphics.vector.ImageVector, name: String, text: String, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Pal.chip).padding(18.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) { Icon(icon, null, tint = Pal.accent); Text(name, Modifier.padding(start = 12.dp), style = title(18)) }
     Text(text, Modifier.padding(top = 8.dp, bottom = 16.dp), color = Color.White.copy(alpha = .66f), fontSize = 13.5.sp)
     content()

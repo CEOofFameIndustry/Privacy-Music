@@ -52,8 +52,6 @@ object Pal {
     val line: Color get() = Color.White.copy(alpha = .09f)
     /** Solid: menus, dialogs, bottom sheets, a row being dragged. */
     val sheet: Color get() = mix(.10f)
-    /** Words on the chosen part of a strip: a drop of clear glass (or, matte, a white patch). */
-    val picked: Color get() = if (liquid) Color.White else Color(0xff14141a)
     val corner get() = Settings.themeCorner.value.dp
     /** The airy interface (bigger covers and titles, the player shows only what matters) instead of the dense one. */
     val minimal: Boolean get() = Settings.uiStyle.value == "minimal"
@@ -206,7 +204,7 @@ fun PrivacyMusicTheme(content: @Composable () -> Unit) {
     val base = LocalDensity.current
     val density = remember(base, Settings.themeFont.value) { Density(base.density, base.fontScale * Settings.themeFont.value / 100f) }
     CompositionLocalProvider(LocalDensity provides density) {
-        MaterialTheme(colorScheme = scheme, typography = Typography, shapes = Shapes(extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(14.dp), medium = RoundedCornerShape(18.dp),
+        GentleMaterial(scheme, type = Typography, shapes = Shapes(extraSmall = RoundedCornerShape(12.dp), small = RoundedCornerShape(14.dp), medium = RoundedCornerShape(18.dp),
             large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(30.dp)), content = content)
     }
 }

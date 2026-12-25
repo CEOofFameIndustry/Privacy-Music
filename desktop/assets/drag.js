@@ -58,7 +58,7 @@
         getSelection()?.removeAllRanges();
         app().appendChild(cover);
         row.style.visibility = 'hidden';
-        plate.animate([{scale: '1'}, {scale: '1.035'}], {duration: ms(220), easing: 'cubic-bezier(.3,1.5,.5,1)', fill: 'forwards'});
+        plate.animate([{scale: '1'}, {scale: '1.03'}], {duration: ms(280), easing: 'cubic-bezier(.36,0,.1,1)', fill: 'forwards'});
         // Rows that are drawn anew while the list scrolls find their place too.
         d.watch = new MutationObserver(changed);
         d.watch.observe(list, {childList: true, subtree: true, attributes: true, attributeFilter: ['data-i']});
@@ -87,12 +87,12 @@
             const off = i > g.from && i <= g.to ? -g.h : i < g.from && i >= g.to ? g.h : 0;
             if ((el.pmOff || 0) === off) continue;
             el.pmOff = off;
-            el.style.transition = glide ? `transform ${ms(280)}ms cubic-bezier(.2,.9,.25,1)` : 'none';
+            el.style.transition = glide ? `transform ${ms(340)}ms cubic-bezier(.36,0,.1,1)` : 'none';
             el.style.transform = off ? `translateY(${off}px)` : '';
         }
     }
     function free(g, glide) {
-        for (const el of g.list.children) if (el.pmOff) { el.pmOff = 0; el.style.transition = glide ? `transform ${ms(280)}ms cubic-bezier(.2,.9,.25,1)` : 'none'; el.style.transform = ''; }
+        for (const el of g.list.children) if (el.pmOff) { el.pmOff = 0; el.style.transition = glide ? `transform ${ms(340)}ms cubic-bezier(.36,0,.1,1)` : 'none'; el.style.transform = ''; }
     }
     function changed() {
         const g = d; if (!g) return;
@@ -113,9 +113,9 @@
         }
         const goal = `translate(${g.left}px, ${(top0(g) + to * g.h).toFixed(1)}px) rotate(0deg)`;
         g.plate.animate([{scale: '1.035'}, {scale: '1'}], {duration: ms(240), easing: 'ease-out', fill: 'forwards'});
-        const a = g.plate.animate([{transform: g.plate.style.transform}, {transform: goal}], {duration: Math.max(1, ms(260)), easing: 'cubic-bezier(.2,1,.3,1)', fill: 'forwards'});
+        const a = g.plate.animate([{transform: g.plate.style.transform}, {transform: goal}], {duration: Math.max(1, ms(320)), easing: 'cubic-bezier(.36,0,.1,1)', fill: 'forwards'});
         const landed = () => { if (g.landed) return; g.landed = true; if (!g.sent) finish(g); else setTimeout(() => finish(g), 700); };
-        a.onfinish = landed; setTimeout(landed, ms(260) + 120);
+        a.onfinish = landed; setTimeout(landed, ms(320) + 120);
     }
     function finish(g) {
         if (g.over) return; g.over = true;

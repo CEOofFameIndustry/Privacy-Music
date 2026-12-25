@@ -1,5 +1,6 @@
 package com.example.privacymusic.ui.screens
 
+import com.example.privacymusic.ui.theme.ink
 import com.example.privacymusic.ui.theme.title
 import com.example.privacymusic.ui.theme.press
 import com.example.privacymusic.ui.theme.glide
@@ -114,7 +115,7 @@ fun WrapCardView(card: WrapCard, s: StatsCalc.Stats, period: String, modifier: M
             drawRect(Brush.sweepGradient(listOf(.34f, 0f, .2f, 0f, .34f).map { Color.White.copy(alpha = it) }))
             drawRect(Brush.radialGradient(0f to Color.Black, .55f to Color.Black.copy(alpha = .7f), 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
         })
-        Column(Modifier.fillMaxSize().padding(24.dp)) {
+        Column(Modifier.fillMaxSize().ink().padding(24.dp)) {
             Text(period, Modifier.enter(0, play), color = Color.White.copy(alpha = .85f), fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(10.dp))
             when (card) {
@@ -285,7 +286,7 @@ fun WrappedStory(s: StatsCalc.Stats, period: String, onClose: () -> Unit) {
             androidx.compose.animation.AnimatedContent(page, transitionSpec = {
                 // The next card slides over the one that sinks back; going back, the top one is taken away.
                 val on = targetState > initialState
-                if (on) androidx.compose.animation.slideInHorizontally(glide(androidx.compose.ui.unit.IntOffset(1, 1))) { it } togetherWith (androidx.compose.animation.scaleOut(tween(340), .9f) + androidx.compose.animation.fadeOut(tween(340)))
+                if (on) androidx.compose.animation.slideInHorizontally(glide()) { it } togetherWith (androidx.compose.animation.scaleOut(tween(340), .9f) + androidx.compose.animation.fadeOut(tween(340)))
                 else ((androidx.compose.animation.scaleIn(glide(), .9f) + androidx.compose.animation.fadeIn(tween(200))) togetherWith androidx.compose.animation.slideOutHorizontally(tween(300, easing = FastOutSlowInEasing)) { it }).apply { targetContentZIndex = -1f }
             }, label = "story") { p ->
                 WrapCardView(cards[p], s, period, Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(top = 26.dp, start = 6.dp, end = 6.dp, bottom = 64.dp))

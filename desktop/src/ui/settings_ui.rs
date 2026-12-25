@@ -66,8 +66,11 @@ fn WordAlignSetting(enabled: bool) -> Element {
 fn MotionSettings() -> Element {
     let s = SETTINGS.read();
     let (speed, full) = (s.anim_speed, s.anim_full);
+    // How often the screen shows a picture. (Elsewhere the web view keeps to the screen's rate by itself: there is nothing to choose.)
     #[cfg(target_os = "linux")]
     let hz = super::smooth::SCREEN.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(target_os = "linux"))]
+    let hz = 0;
     rsx! {
         div { class: "group-title", {tr!("Анімації")} }
         div { class: "group",
@@ -454,7 +457,6 @@ pub fn Appearance() -> Element {
                     button { class: if light { "on" } else { "" }, onclick: move |_| set(|s| { s.theme_bg = 0xf6f5fa; if s.theme_accent == 0xffffff { s.theme_accent = crate::settings::EMBER } }), {tr!("Світла")} }
                 }
                 Toggle { icon: "blur_on", title: tr!("Живе світло"), sub: Some(tr!("Вікно підсвічується кольорами обкладинки, що грає")), on: s.theme_aura, onchange: move |v| set(|s| s.theme_aura = v) }
-                Toggle { icon: "water_drop", title: tr!("Рідке скло"), sub: Some(tr!("Панелі, меню й кнопки з прозорого скла, край якого заломлює те, що довкола. Без нього вони матові")), on: s.theme_glass, onchange: move |v| set(|s| s.theme_glass = v) }
             }
             MotionSettings {}
             Group { title: tr!("Колір фону"),

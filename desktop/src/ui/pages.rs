@@ -86,7 +86,7 @@ fn Hero() -> Element {
     let next: Vec<(usize, Song)> = st.queue.iter().cloned().enumerate().skip(st.index + 1).take(3).collect();
     let cover = song.thumbnail.as_deref().map(|u| crate::yt::resize(u, 400));
     rsx! {
-        div { class: "hero-box", div { class: "hero", onclick: move |_| *FULL.write() = true,
+        div { class: "hero-box", div { class: "hero", "data-song": "{song.id}", onclick: move |_| *FULL.write() = true,
             div { class: "hero-light", style: light_of(song.thumbnail.as_deref()) }
             Thumb { url: cover, class: "hero-art".to_string(), round: false }
             div { class: "hero-t",

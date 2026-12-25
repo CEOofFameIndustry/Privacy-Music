@@ -1,7 +1,5 @@
 package com.example.privacymusic.ui.screens
 
-import com.example.privacymusic.ui.components.AlertDialog
-import com.example.privacymusic.ui.theme.drop
 import androidx.compose.material.icons.automirrored.rounded.VolumeDown
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.foundation.shape.CircleShape
@@ -176,7 +174,7 @@ private fun PairingBlock(pairing: Link.Pairing, found: List<Link.Pairable>) {
                     val up = remember(pairing.code) { androidx.compose.animation.core.Animatable(0f) }
                     LaunchedEffect(pairing.code) { delay(i * 45L); up.animateTo(1f, bounce()) }
                     if (i == pairing.code.length / 2) Spacer(Modifier.width(6.dp))
-                    Box(Modifier.weight(1f).height(58.dp).graphicsLayer { scaleX = up.value; scaleY = up.value; alpha = up.value.coerceIn(0f, 1f) }.drop(RoundedCornerShape(15.dp), .9f), contentAlignment = Alignment.Center) { Text(c.toString(), style = title(27)) }
+                    Box(Modifier.weight(1f).height(58.dp).graphicsLayer { scaleX = up.value; scaleY = up.value; alpha = up.value.coerceIn(0f, 1f) }.clip(RoundedCornerShape(15.dp)).background(Color.White.copy(alpha = .1f)), contentAlignment = Alignment.Center) { Text(c.toString(), style = title(27)) }
                 }
             }
             Text(T("Якщо коди відрізняються, хтось у мережі намагається втрутитися — скасуйте."), color = Dim, fontSize = 13.sp)

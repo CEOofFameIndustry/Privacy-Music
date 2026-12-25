@@ -437,7 +437,7 @@ pub fn SidePanel() -> Element {
     let l2 = last.clone();
     use_effect(use_reactive!(|open| {
         let last = l2.clone();
-        if open.is_none() && last.get().is_some() { spawn(async move { sleep_ms(paced_ms(330) + 260).await; if PANEL.peek().is_none() { last.set(None); gone += 1 } }); }
+        if open.is_none() && last.get().is_some() { spawn(async move { sleep_ms(paced_ms(660) + 160).await; if PANEL.peek().is_none() { last.set(None); gone += 1 } }); }
     }));
     let Some(tab) = last.get() else { return rsx! {} };
     let song = PSTATE.read().current().cloned();
@@ -485,7 +485,7 @@ pub fn PlayerOverlay() -> Element {
         let open = *FULL.read();
         async move {
             // Back to the first tab only after the page has gone, never while it is still seen.
-            sleep_ms(paced_ms(480) + 20).await;
+            sleep_ms(paced_ms(620) + 20).await;
             if !open && *STAGE_TAB.peek() != Tab::Queue { *STAGE_TAB.write() = Tab::Queue }
         }
     });

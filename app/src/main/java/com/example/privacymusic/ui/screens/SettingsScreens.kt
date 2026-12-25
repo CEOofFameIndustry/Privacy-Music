@@ -1,15 +1,17 @@
 package com.example.privacymusic.ui.screens
 
-import com.example.privacymusic.ui.components.AlertDialog
-import com.example.privacymusic.ui.theme.*
 import com.example.privacymusic.ui.components.PageList
 import kotlinx.coroutines.withContext
 import androidx.compose.animation.animateContentSize
 import com.example.privacymusic.ui.components.SmallButton
+import com.example.privacymusic.ui.theme.glide
+import com.example.privacymusic.ui.theme.press
 import com.example.privacymusic.i18n.T
 import com.example.privacymusic.i18n.I18n
 
+import com.example.privacymusic.ui.theme.Danger
 
+import com.example.privacymusic.ui.theme.Pal
 
 import android.content.Intent
 import androidx.compose.foundation.clickable
@@ -41,6 +43,9 @@ import com.example.privacymusic.net.YouTubeMusic
 import com.example.privacymusic.playback.Downloads
 import com.example.privacymusic.playback.Playback
 import com.example.privacymusic.ui.LocalApp
+import com.example.privacymusic.ui.theme.Dim
+import com.example.privacymusic.ui.theme.bounce
+import com.example.privacymusic.ui.theme.title
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.clip
@@ -52,7 +57,7 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun Group(title: String?, content: @Composable ColumnScope.() -> Unit) = Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
     if (title != null) Text(title, Modifier.padding(start = 16.dp, top = 26.dp, bottom = 10.dp), color = Dim, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-    Column(Modifier.fillMaxWidth().drop(RoundedCornerShape(26.dp), .6f).animateContentSize(glide()).padding(vertical = 6.dp), content = content)
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Pal.card).animateContentSize(glide()).padding(vertical = 6.dp), content = content)
 }
 
 @Composable
@@ -70,7 +75,7 @@ internal fun SettingRow(icon: ImageVector?, title: String, subtitle: String? = n
 
 /** A quiet button whose words may take two lines. */
 @Composable
-private fun WideButton(text: String, onClick: () -> Unit) = Box(Modifier.fillMaxWidth().press(.97f, onClick = onClick).drop(RoundedCornerShape(22.dp), .9f).padding(horizontal = 18.dp, vertical = 13.dp), contentAlignment = Alignment.Center) {
+private fun WideButton(text: String, onClick: () -> Unit) = Box(Modifier.fillMaxWidth().press(.97f, onClick = onClick).clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = .1f)).padding(horizontal = 18.dp, vertical = 13.dp), contentAlignment = Alignment.Center) {
     Text(text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
 }
 
@@ -80,17 +85,12 @@ fun Knob(on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val held by source.collectIsPressedAsState()
     val at by androidx.compose.animation.core.animateFloatAsState(if (on) 1f else 0f, bounce(), label = "knob")
-    val clear = liquid
-    val wide by androidx.compose.animation.core.animateDpAsState(if (clear) (if (held) 34.dp else 28.dp) else if (held) 26.dp else 22.dp, bounce(), label = "wide")
-    val drop by androidx.compose.animation.core.animateFloatAsState(if (held && clear) 1f else 0f, androidx.compose.animation.core.tween(if (held) 90 else 260), label = "drop")
+    val wide by androidx.compose.animation.core.animateDpAsState(if (held) 26.dp else 22.dp, label = "wide")
     val back by androidx.compose.animation.animateColorAsState(if (on) Pal.accent else Color.White.copy(alpha = .2f), label = "back")
     val dot by androidx.compose.animation.animateColorAsState(if (on) Pal.onAccent else Color.White, label = "dot")
-    Box(Modifier.size(if (clear) 54.dp else 48.dp, 29.dp).clip(RoundedCornerShape(15.dp)).background(back).toggleable(on, source, null, enabled, androidx.compose.ui.semantics.Role.Switch, onChange).drawBehind {
+    Box(Modifier.size(48.dp, 29.dp).clip(RoundedCornerShape(15.dp)).background(back).toggleable(on, source, null, enabled, androidx.compose.ui.semantics.Role.Switch, onChange).drawBehind {
         val w = wide.toPx(); val h = 22.dp.toPx(); val pad = 3.5.dp.toPx()
-        val box = androidx.compose.ui.geometry.Rect(androidx.compose.ui.geometry.Offset(pad + (size.width - pad * 2 - w) * at, (size.height - h) / 2), androidx.compose.ui.geometry.Size(w, h)); val r = androidx.compose.ui.geometry.CornerRadius(h / 2)
-        drawRoundRect(dot.copy(alpha = 1f - .7f * drop), box.topLeft, box.size, r)
-        // Under the finger it is a drop of clear glass.
-        if (drop > 0f) dropOf(androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(box, r)), 2f * drop)
+        drawRoundRect(dot, androidx.compose.ui.geometry.Offset(pad + (size.width - pad * 2 - w) * at, (size.height - h) / 2), androidx.compose.ui.geometry.Size(w, h), androidx.compose.ui.geometry.CornerRadius(h / 2))
     })
 }
 
@@ -131,7 +131,7 @@ fun SettingsScreen() {
         TopBar(T("Налаштування"), onBack = { app.nav.popBackStack() })
         PageList {
             item {
-                Column(Modifier.fillMaxWidth().padding(16.dp).drop(RoundedCornerShape(24.dp))) {
+                Column(Modifier.fillMaxWidth().padding(16.dp).clip(RoundedCornerShape(24.dp)).background(Pal.chip)) {
                     Column(Modifier.padding(18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(if (signedIn) Icons.Rounded.AccountCircle else Icons.Rounded.Shield, null, Modifier.size(36.dp), tint = if (signedIn) Color.White else Pal.accent)
@@ -290,7 +290,7 @@ fun SettingsScreen() {
 
 @Composable
 private fun PrivacyBlock(title: String, icon: androidx.compose.ui.graphics.vector.ImageVector, points: List<String>) {
-    Column(Modifier.drop(RoundedCornerShape(24.dp))) {
+    Column(Modifier.clip(RoundedCornerShape(24.dp)).background(Pal.chip)) {
         Column(Modifier.fillMaxWidth().padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(icon, null, tint = Pal.accent); Text(title, Modifier.padding(start = 12.dp), style = title(18))

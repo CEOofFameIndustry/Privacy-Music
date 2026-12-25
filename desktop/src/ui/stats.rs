@@ -138,26 +138,10 @@ fn step(max: i64) -> i64 {
 }
 fn axis(ms: i64) -> String { let m = ms / 60_000; if m >= 60 && m % 60 == 0 { tr!("{0} год", m / 60) } else { tr!("{0} хв", m) } }
 
-/// A number that runs up to its value, from the one it showed before.
+/// A number that runs up to its value, from the one it showed before. It is there at once, and so is its width: nothing beside it
+/// moves while other numbers run over it (assets/motion.js, style.css `.st-count`).
 #[component]
-fn Count(value: i64) -> Element {
-    let mut shown = use_signal(|| 0i64);
-    let mut run = use_signal(|| 0u32);
-    use_effect(use_reactive!(|value| {
-        let me = *run.peek() + 1; run.set(me);
-        let from = *shown.peek();
-        spawn(async move {
-            for i in 1..=26 {
-                if *run.peek() != me { return }
-                let k = 1.0 - (1.0 - i as f64 / 26.0).powi(4);
-                shown.set(from + ((value - from) as f64 * k).round() as i64);
-                sleep_ms(30).await;
-            }
-            if *run.peek() == me { shown.set(value) }
-        });
-    }));
-    rsx! { "{spaced(*shown.read())}" }
-}
+fn Count(value: i64) -> Element { rsx! { span { class: "st-count", "data-count": "{value}", "{spaced(value)}" } } }
 
 /// Listening through the period. `focus`: whose part of every bar is lit (none = the whole bars are).
 #[component]
@@ -249,34 +233,63 @@ fn Place(n: usize, shape: String, thumb: Option<String>, round: bool, name: Stri
 static LAST: GlobalSignal<HashMap<i64, Arc<Data>>> = Signal::global(HashMap::new);
 static RANGE: GlobalSignal<i64> = Signal::global(|| 28);
 
+/// Counts the stretches that have not been counted yet, so that the page opens and changes at once. Off the window's thread.
+pub async fn ahead() {
+    let known: Vec<i64> = LAST.peek().keys().copied().collect();
+    if known.len() == RANGES.len() { return }
+    let new = bg(async move {
+        let (plays, now) = (db::plays(), db::now_ms());
+        RANGES.iter().filter(|r| !known.contains(r)).map(|r| (*r, Arc::new(compute(&plays, *r, now)))).collect::<Vec<_>>()
+    }).await;
+    let mut all = LAST.write();
+    for (r, d) in new { all.entry(r).or_insert(d); }
+}
+
 #[component]
 pub fn Stats() -> Element {
-    let range = *RANGE.read();
+    let chosen = *RANGE.read();
     // Refreshes while open, so the song playing now is counted as it plays. Counted off the window's thread.
     use_resource(move || { let r = *RANGE.read(); async move {
         loop {
             let d = bg(async move { compute(&db::plays(), r, db::now_ms()) }).await;
             if LAST.peek().get(&r).map_or(true, |old| **old != d) { LAST.write().insert(r, Arc::new(d)); }
-            sleep_ms(5000).await;
+            sleep_ms(700).await;
+            ahead().await;
+            sleep_ms(4300).await;
         }
     } });
+    // Another stretch of time does not jump in: what depends on it fades (.going), is changed while it is not seen, and comes back.
+    // One that has not been counted yet is waited for like that too.
+    let mut on_page = use_signal(|| *RANGE.peek());
+    use_effect(move || {
+        let r = *RANGE.read();
+        if r == *on_page.peek() { return }
+        spawn(async move {
+            sleep_ms(paced_ms(190)).await;
+            for _ in 0..300 { if LAST.peek().contains_key(&r) || *RANGE.peek() != r { break } sleep_ms(10).await }
+            if *RANGE.peek() == r { on_page.set(r) }
+        });
+    });
+    let range = *on_page.read();
+    let going = range != chosen;
+    let data = LAST.read().get(&range).cloned();
     let mut focus = use_signal(|| None::<(String, String)>);
     let mut all = use_signal(|| false);
     // The photos of the top artists, once they are fetched.
     let mut photos = use_signal(|| 0u32);
     let _ = photos.read();
-    let data = LAST.read().get(&range).cloned();
     let want: Vec<String> = data.iter().flat_map(|d| d.wrap.artists.iter().take(10)).filter_map(|a| a.id.clone()).filter(|i| i.starts_with("UC")).collect();
     use_effect(use_reactive!(|want| { spawn(async move { if super::wrapped::fetch_photos(want).await { *photos.write() += 1 } }); }));
-    let at = RANGES.iter().position(|r| *r == range).unwrap_or(2);
+    let at = RANGES.iter().position(|r| *r == chosen).unwrap_or(2);
     let cur = CURRENT.read().clone();
     let limit = if *all.read() { 30 } else { 8 };
     rsx! {
-        div { class: "page stats",
+        div { class: if going { "page stats going" } else { "page stats" },
             div { class: "st-top",
                 h1 { class: "page-title", {tr!("Статистика")} }
-                div { class: "seg", style: "--n:6;--i:{at}", for r in RANGES { button { key: "{r}", class: if r == range { "on" } else { "" }, onclick: move |_| { focus.set(None); *RANGE.write() = r }, "{range_name(r)}" } } }
-                if data.as_ref().is_some_and(|d| !d.wrap.songs.is_empty()) { button { class: "btn", onclick: { let d = data.clone(); move |_| if let Some(d) = &d { *super::wrapped::STORY.write() = Some((super::wrapped::with_photos(d.wrap.clone()), range_name(range))) } }, Icon { name: "play_arrow", fill: true } {tr!("Як історія")} } }
+                div { class: "seg", style: "--n:6;--i:{at}", for r in RANGES { button { key: "{r}", class: if r == chosen { "on" } else { "" }, onclick: move |_| { focus.set(None); *RANGE.write() = r }, "{range_name(r)}" } } }
+                // (Always there, or the row beside it would move when the first numbers come.)
+                { let some = data.as_ref().is_some_and(|d| !d.wrap.songs.is_empty()); rsx! { button { class: "btn", disabled: !some, onclick: { let d = data.clone(); move |_| if let Some(d) = &d { *super::wrapped::STORY.write() = Some((super::wrapped::with_photos(d.wrap.clone()), range_name(range))) } }, Icon { name: "play_arrow", fill: true } {tr!("Як історія")} } } }
             }
             if !SETTINGS.read().stats { p { class: "dim", {tr!("Збір статистики вимкнено в налаштуваннях.")} } }
             match data {
@@ -308,7 +321,7 @@ pub fn Stats() -> Element {
                                                 let p = (w.total_ms - b) * 100 / b;
                                                 rsx! { span { class: if p >= 0 { "st-delta up" } else { "st-delta" }, title: tr!("Попередній такий самий проміжок: {0}", pretty(b)), Icon { name: if p >= 0 { "trending_up" } else { "trending_down" }, size: 17 } "{p.abs().min(999)}%" } }
                                             }
-                                        }
+                                        } else { span { class: "st-delta none" } }
                                         if range != -1 { span { class: "st-cap", {tr!("у середньому {0} на день", pretty(w.total_ms / { let since = ((db::now_ms() - first_play(&d)) / 86_400_000 + 1).max(days); if range > 0 { since.min(range) } else { since } }))} } }
                                     }
                                 }

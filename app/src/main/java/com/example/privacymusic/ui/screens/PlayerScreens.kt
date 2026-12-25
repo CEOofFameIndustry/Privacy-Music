@@ -167,7 +167,7 @@ internal fun AboutView(song: Song) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 @Composable fun stat(icon: ImageVector, value: String, label: String) =
-                    Column(Modifier.weight(1f).drop(RoundedCornerShape(20.dp)).padding(14.dp)) {
+                    Column(Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).background(Pal.chip).padding(14.dp)) {
                         Icon(icon, null, Modifier.size(20.dp), tint = Pal.accent)
                         Text(value, Modifier.padding(top = 9.dp), style = title(16), maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(11.sp, 16.sp, .5.sp))
                         Text(label, Modifier.padding(top = 1.dp), color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -178,7 +178,7 @@ internal fun AboutView(song: Song) {
             }
         }
         if (i.description.isNotBlank()) item {
-            Column(Modifier.fillMaxWidth().drop(RoundedCornerShape(20.dp)).clickable { descOpen = !descOpen }.padding(16.dp)) {
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Pal.chip).clickable { descOpen = !descOpen }.padding(16.dp)) {
                 if (i.channel.isNotBlank()) Text(i.channel, style = title(15))
                 Text(i.description, Modifier.padding(top = 5.dp).animateContentSize(glide()), color = Color.White.copy(alpha = .72f), fontSize = 13.5.sp, maxLines = if (descOpen) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis)
                 Text(if (descOpen) T("Згорнути") else T("Більше"), Modifier.padding(top = 8.dp), color = Pal.accent, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
@@ -251,7 +251,7 @@ internal fun ExtrasSheet(song: Song, onDismiss: () -> Unit, openEq: () -> Unit) 
     fun pace(x: Float) { speed = x; Playback.setSpeed(x) }
     Sheet(onDismiss) {
         Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            @Composable fun card(icon: ImageVector, name: String, value: String, content: @Composable () -> Unit) = Column(Modifier.fillMaxWidth().drop(RoundedCornerShape(24.dp)).padding(16.dp)) {
+            @Composable fun card(icon: ImageVector, name: String, value: String, content: @Composable () -> Unit) = Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Pal.chip).padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(icon, null, Modifier.size(23.dp), tint = Pal.accent)
                     Text(name, Modifier.padding(start = 12.dp).weight(1f), style = title(17))
@@ -271,7 +271,7 @@ internal fun ExtrasSheet(song: Song, onDismiss: () -> Unit, openEq: () -> Unit) 
                 SoftSlider(speed, { pace(Math.round(it * 20) / 20f) }, Modifier.padding(vertical = 4.dp), 0.5f..2f)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { listOf(.75f, 1f, 1.25f, 1.5f).forEach { x -> Chip("%s×".format(if (x % 1f == 0f) "%.0f".format(x) else x.toString()), kotlin.math.abs(speed - x) < .01f) { pace(x) } } }
             }
-            Column(Modifier.drop(RoundedCornerShape(24.dp)).padding(vertical = 6.dp)) {
+            Column(Modifier.clip(RoundedCornerShape(24.dp)).background(Pal.chip).padding(vertical = 6.dp)) {
                 @Composable fun row(icon: ImageVector, name: String, onClick: () -> Unit, end: @Composable (() -> Unit)? = null) = Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(icon, null, Modifier.size(23.dp), tint = Pal.accent); Text(name, Modifier.padding(start = 12.dp).weight(1f), fontWeight = FontWeight.Medium); end?.invoke()
                 }
@@ -327,7 +327,7 @@ private fun CommentThread(c: SongInfo.Comments, m: SongInfo.Comment) {
 private fun CommentRow(m: SongInfo.Comment, size: androidx.compose.ui.unit.Dp) {
     Row {
         if (m.avatar != null) AsyncImage(m.avatar, null, Modifier.size(size).clip(CircleShape), contentScale = ContentScale.Crop)
-        else Box(Modifier.size(size).drop(CircleShape, 1.05f))
+        else Box(Modifier.size(size).clip(CircleShape).background(Color.White.copy(alpha = .12f)))
         Column(Modifier.padding(start = 10.dp).weight(1f)) {
             if (m.pinned) Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.PushPin, null, Modifier.size(12.dp), tint = Dim)

@@ -338,16 +338,6 @@ impl PartialEq for RowQueue {
 }
 
 /// The song the pointer rests on (its stream is resolved ahead after a moment).
-/// Where the glass things of the page lie (assets/glass.js), for the shader that bends the picture at their rims.
-#[component]
-pub fn GlassSink() -> Element {
-    rsx! { input { class: "glass-sink", r#type: "hidden", oninput: move |e| {
-        #[cfg(target_os = "linux")]
-        super::glass::set(&e.value());
-        #[cfg(not(target_os = "linux"))]
-        let _ = e;
-    } } }
-}
 /// A song the pointer rests on, or that is being pressed (`data-warm`): it is looked up, so that it starts at once. Told by
 /// assets/ui.js: a handler on every row would be called for each one that scrolls by under the pointer.
 #[component]

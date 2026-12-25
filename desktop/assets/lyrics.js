@@ -11,7 +11,7 @@
     // While music plays the lines ride to their places one after another: the view jumps, every line in sight starts where
     // it was seen and glides home, each a little later than the one above it. The sung line goes first and is on time.
     const RIDE = 640, STEP = 34;
-    let easing = 'cubic-bezier(.25,1.05,.4,1)', riding = [];
+    let easing = 'cubic-bezier(.36,0,.1,1)', riding = [];
     const calm = matchMedia('(prefers-reduced-motion: reduce)'), still = () => calm.matches || window.pmPace === 0;
 
     function upperBound(items, time, timestamp) {

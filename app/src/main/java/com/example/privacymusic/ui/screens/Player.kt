@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.layout
@@ -60,6 +61,7 @@ import com.example.privacymusic.i18n.T
 import com.example.privacymusic.playback.Downloads
 import com.example.privacymusic.playback.Playback
 import com.example.privacymusic.ui.AppController
+import com.example.privacymusic.ui.Finger
 import com.example.privacymusic.ui.LocalApp
 import com.example.privacymusic.ui.MINI
 import com.example.privacymusic.ui.components.*
@@ -116,13 +118,26 @@ private fun SongTitle(s: Song, modifier: Modifier = Modifier, content: @Composab
 // The dock's row
 // ---------------------------------------------------------------------------------------------
 
+/** The player follows the finger up and down. */
+@Composable
+internal fun Modifier.raises(): Modifier {
+    val app = LocalApp.current
+    val finger = remember { Finger() }
+    return pointerInput(finger) {
+        awaitEachGesture {
+            val d = awaitFirstDown(false, PointerEventPass.Initial); finger.down(d.position.y, d.uptimeMillis)
+            do { val e = awaitPointerEvent(PointerEventPass.Initial); e.changes.firstOrNull { it.id == d.id }?.let { finger.at(it.position.y, it.uptimeMillis) } } while (e.changes.any { it.pressed })
+        }
+    }.draggable(rememberDraggableState { app.dragSheet(it) }, Orientation.Vertical, onDragStarted = { app.startSheetDrag() }, onDragStopped = { app.releaseSheet(it, finger) })
+}
+
 /** What a song in the dock does under a finger, the phone's own and the computer's. Up: the player follows. Sideways: previous / next. */
 @Composable
 internal fun Modifier.dockRow(swipe: Animatable<Float, AnimationVector1D>, previous: () -> Unit, next: () -> Unit, open: () -> Unit): Modifier {
     val app = LocalApp.current
     val scope = rememberCoroutineScope()
     return clickable(remember { MutableInteractionSource() }, null, onClickLabel = T("Відкрити плеєр"), onClick = open)
-        .draggable(rememberDraggableState { app.dragSheet(it) }, Orientation.Vertical, onDragStarted = { app.startSheetDrag() }, onDragStopped = { app.releaseSheet(it) })
+        .raises()
         .draggable(rememberDraggableState { d -> scope.launch { swipe.snapTo(swipe.value + d) } }, Orientation.Horizontal, onDragStopped = { v ->
             if (swipe.value < -120 || v < -1500) next() else if (swipe.value > 120 || v > 1500) previous()
             swipe.animateTo(0f, glide())
@@ -198,7 +213,7 @@ fun PlayerSheet() {
     val whole by remember { derivedStateOf { app.sheet.value > .999f } }
     // How far a panel is open.
     val open = remember { Animatable(0f) }
-    LaunchedEffect(tab != null) { open.animateTo(if (tab != null) 1f else 0f, spring(.88f, 280f)) }
+    LaunchedEffect(tab != null) { open.animateTo(if (tab != null) 1f else 0f, glideFar()) }
     LaunchedEffect(shown) { if (!shown) { tab = null; open.snapTo(0f) } }
     val paneled by remember { derivedStateOf { open.value > .001f } }
     if (tab != null && app.playerOpen) BackHandler { tab = null }
@@ -209,7 +224,8 @@ fun PlayerSheet() {
     val close = { app.playerOpen = false }
 
     // A pull down anywhere takes the sheet along (lists and the time line keep their own gestures).
-    Box(Modifier.fillMaxSize().placedWhen { shown }.draggable(rememberDraggableState { app.dragSheet(it) }, Orientation.Vertical, onDragStarted = { app.startSheetDrag() }, onDragStopped = { app.releaseSheet(it) })) {
+    // (Laid down once, unseen, as soon as there is a song: so the cover knows from the first moment of the first opening where to fly.)
+    Box(Modifier.fillMaxSize().placedWhen { shown || app.bigCover.isEmpty }.raises()) {
         Box(Modifier.fillMaxSize().graphicsLayer {
             val p = app.sheet.value.coerceIn(0f, 1f)
             alpha = (p * 7f).coerceAtMost(1f); clip = p < .999f
@@ -305,10 +321,10 @@ private fun PlayerHeader(s: Song, open: () -> Float, modifier: Modifier, close: 
             }
         }
         if (paneled) { Heart(liked) { app.like(s, liked) }; RoundButton(close, Modifier.size(48.dp)) { Icon(Icons.Rounded.KeyboardArrowDown, T("Згорнути"), Modifier.size(32.dp)) } }
-        else BarGroup {
+        else {
             DevicesButton()
-            RoundButton(openExtras, Modifier.size(46.dp)) { Icon(Icons.Rounded.Tune, T("Додатково")) }
-            RoundButton({ app.menu = AppController.MenuRequest(s) }, Modifier.size(46.dp)) { Icon(Icons.Rounded.MoreVert, T("Більше")) }
+            RoundButton(openExtras, Modifier.size(48.dp)) { Icon(Icons.Rounded.Tune, T("Додатково")) }
+            RoundButton({ app.menu = AppController.MenuRequest(s) }, Modifier.size(48.dp)) { Icon(Icons.Rounded.MoreVert, T("Більше")) }
         }
     }
 }
@@ -339,7 +355,7 @@ private fun CoverAndTitle(s: Song, lively: Boolean, live: Boolean, modifier: Mod
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Box(Modifier.size(side).onGloballyPositioned { val b = it.boundsInRoot(); if (b != app.bigCover) app.bigCover = b })
                 HorizontalPager(pager, Modifier.fillMaxWidth().height(side).graphicsLayer { alpha = if (live) 1f else 0f }, contentPadding = PaddingValues(horizontal = (this@BoxWithConstraints.maxWidth - side) / 2), pageSpacing = 14.dp,
-                    beyondViewportPageCount = 1, userScrollEnabled = live, flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = glide(.5f))) { page ->
+                    beyondViewportPageCount = 1, userScrollEnabled = live, flingBehavior = PagerDefaults.flingBehavior(pager, snapAnimationSpec = glide())) { page ->
                     val one = queue.getOrNull(page) ?: s
                     Thumb(one.thumbnail, Modifier.fillMaxSize().graphicsLayer {
                         val off = (pager.currentPage - page) + pager.currentPageOffsetFraction; val a = abs(off).coerceAtMost(1f)
@@ -389,7 +405,7 @@ private fun CoverAndTitle(s: Song, lively: Boolean, live: Boolean, modifier: Mod
 
 @Composable
 private fun ActionChip(icon: ImageVector, label: String, onClick: () -> Unit) {
-    Row(Modifier.height(38.dp).press(.93f, onClick = onClick).drop(CircleShape, 1.15f).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.height(38.dp).press(.93f, onClick = onClick).clip(CircleShape).background(Color.White.copy(alpha = .13f)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(18.dp)); Spacer(Modifier.width(7.dp)); Text(label, fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
     }
 }
@@ -434,9 +450,9 @@ private fun Transport(playing: Boolean, buffering: Boolean, modifier: Modifier) 
 private fun PanelTabs(open: PlayerTab?, modifier: Modifier, onPick: (PlayerTab) -> Unit) =
     if (Pal.minimal) Segments(PlayerTab.entries.size, open?.ordinal ?: -1, { onPick(PlayerTab.entries[it]) }, modifier.padding(horizontal = 22.dp).fillMaxWidth(), 56.dp) { i, on ->
         val t = PlayerTab.entries[i]
-        Icon(when (t) { PlayerTab.QUEUE -> Icons.AutoMirrored.Rounded.QueueMusic; PlayerTab.LYRICS -> Icons.Rounded.Lyrics; PlayerTab.RELATED -> Icons.Rounded.AutoAwesome; PlayerTab.ABOUT -> Icons.Rounded.Info }, t.label, Modifier.size(25.dp), tint = if (on) Pal.picked else Color.White.copy(alpha = .84f))
+        Icon(when (t) { PlayerTab.QUEUE -> Icons.AutoMirrored.Rounded.QueueMusic; PlayerTab.LYRICS -> Icons.Rounded.Lyrics; PlayerTab.RELATED -> Icons.Rounded.AutoAwesome; PlayerTab.ABOUT -> Icons.Rounded.Info }, t.label, Modifier.size(25.dp), tint = if (on) Color(0xff14141a) else Color.White.copy(alpha = .84f))
     } else Segments(PlayerTab.entries.size, open?.ordinal ?: -1, { onPick(PlayerTab.entries[it]) }, modifier.fillMaxWidth(), 46.dp) { i, on ->
-        Text(PlayerTab.entries[i].label, color = if (on) Pal.picked else Color.White.copy(alpha = .84f), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(PlayerTab.entries[i].label, color = if (on) Color(0xff14141a) else Color.White.copy(alpha = .84f), fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 
 /**

@@ -119,7 +119,7 @@ fun RemotePlayer(device: Link.Device) {
     val still by animateFloatAsState(if (r.playing) 1f else .84f, bounce(), label = "cover")
     val close = { app.playerOpen = false }
 
-    Box(Modifier.fillMaxSize().placedWhen { shown }.draggable(rememberDraggableState { app.dragSheet(it) }, Orientation.Vertical, onDragStarted = { app.startSheetDrag() }, onDragStopped = { app.releaseSheet(it) })) {
+    Box(Modifier.fillMaxSize().placedWhen { shown || app.bigCover.isEmpty }.raises()) {
         Box(Modifier.fillMaxSize().graphicsLayer {
             val p = app.sheet.value.coerceIn(0f, 1f)
             alpha = (p * 7f).coerceAtMost(1f); clip = p < .999f
@@ -135,7 +135,7 @@ fun RemotePlayer(device: Link.Device) {
                         PlaysOn(device.name, 13, Color.White.copy(alpha = .78f))
                         r.title?.takeIf { it.isNotBlank() }?.let { Text(it, Modifier.padding(top = 1.dp), fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     }
-                    BarGroup { DevicesButton() }
+                    DevicesButton()
                 }
             }
             val cover: @Composable (Modifier) -> Unit = { m ->
@@ -179,7 +179,7 @@ fun RemotePlayer(device: Link.Device) {
             } else Column(Modifier.fillMaxSize()) { header(); cover(Modifier.weight(1f).fillMaxWidth()); controls() }
         }
         // The one cover there is: from the dock to its place, and with the finger to the sides.
-        if (shown && !app.bigCover.isEmpty) {
+        if (!app.bigCover.isEmpty) {
             val big = app.bigCover
             Crossfade(s.thumbnail, Modifier.size(with(density) { big.width.toDp() }).graphicsLayer {
                 val p = app.sheet.value.coerceIn(0f, 1.05f)

@@ -89,8 +89,8 @@
         for (const [ch, dy] of moved) { ch.style.transition = 'none'; ch.style.transform = `translateY(${dy}px)`; }
         void c.offsetHeight;
         requestAnimationFrame(() => {
-            for (const [ch] of moved) { ch.style.transition = `transform ${pace(480)}ms cubic-bezier(.2,.8,.2,1)`; ch.style.transform = ''; }
-            setTimeout(() => { for (const [ch] of moved) ch.style.transition = ''; }, pace(480) + 40);
+            for (const [ch] of moved) { ch.style.transition = `transform ${pace(520)}ms cubic-bezier(.36,0,.1,1)`; ch.style.transform = ''; }
+            setTimeout(() => { for (const [ch] of moved) ch.style.transition = ''; }, pace(520) + 40);
         });
     }
     new MutationObserver(muts => {
@@ -189,10 +189,15 @@
     function jump(l) {
         const n = l.dataset.jump, sc = n && jumped.get(l) !== n && l.closest('.q-scroll');
         if (!sc || !sc.clientHeight) return;
+        const seen = jumped.has(l), was = sc.scrollTop;
         jumped.set(l, n);
         const row = l.querySelector(':scope > .current'), h = +l.dataset.h || 58;
         const at = row ? row.getBoundingClientRect().top : l.getBoundingClientRect().top + l.dataset.current * h;
         sc.scrollTop = Math.max(0, sc.scrollTop + at - sc.getBoundingClientRect().top - h - 6);
+        // The next song while the list is looked at: the rows glide up to their new places.
+        const by = sc.scrollTop - was, box = sc.getBoundingClientRect();
+        if (!seen || !pace(1) || Math.abs(by) < 2 || Math.abs(by) > sc.clientHeight) return;
+        for (const r of l.children) { const b = r.getBoundingClientRect(); if (b.bottom + Math.max(by, 0) > box.top && b.top + Math.min(by, 0) < box.bottom) r.animate([{translate: `0 ${by}px`}, {translate: '0 0'}], {duration: pace(640), easing: 'cubic-bezier(.36,0,.1,1)'}); }
     }
     window.pmJump = () => watchLists();
     document.addEventListener('scroll', e => { if (e.target.querySelectorAll) for (const l of e.target.querySelectorAll('[data-rows]')) checkRows(l); }, {capture: true, passive: true});

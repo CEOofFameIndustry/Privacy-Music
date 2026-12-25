@@ -22,12 +22,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.boundsInParent
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
@@ -69,13 +67,8 @@ val DockShape = RoundedCornerShape(28.dp)
 @Composable
 fun dockSize(song: Boolean, low: Boolean): Dp = 8.dp + when { low -> MINI.dp; !song -> TABS.dp; Pal.minimal -> (TABS + GAP + MINI).dp; else -> (TABS + MINI).dp }
 
-/** The page fades away under the dock and the system's buttons. (It is part of the page: the glass sees it too.) */
-@Composable
-fun BoxScope.DockShade() = Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(LocalDock.current + 20.dp)
-    .background(if (liquid) Brush.verticalGradient(0f to Color.Transparent, .5f to Pal.bg.copy(alpha = .26f), .8f to Pal.bg.copy(alpha = .62f), 1f to Pal.bg) else Brush.verticalGradient(0f to Color.Transparent, .55f to Pal.bg.copy(alpha = .72f), 1f to Pal.bg)))
-
 /**
- * Glass over the page: the song that plays, and the tabs under it. The dense style has both on one sheet, and the tabs
+ * Matte glass over the page: the song that plays, and the tabs under it. The dense style has both on one sheet, and the tabs
  * fold away while a page is scrolled down (the song stays). The airy one has them floating apart (see [Floating]).
  */
 @Composable
@@ -84,6 +77,9 @@ fun BoxScope.Dock(glass: Glass, currentTab: String, playing: Boolean, remote: Li
     val layout by Settings.layoutTabs.state.collectAsState()
     // Tab order is the user's (pencil on a main page).
     val order = Layouts.arrange(layout, defaultTabs()).mapNotNull { (id, _) -> tabs.firstOrNull { it.route == id } }
+    // The page fades away under the dock and the system's buttons.
+    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(LocalDock.current + 20.dp)
+        .background(Brush.verticalGradient(0f to Color.Transparent, .55f to Pal.bg.copy(alpha = .72f), 1f to Pal.bg)))
     val low = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < LOW
     val song = playing || remote != null
     val place = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)).navigationBarsPadding().padding(start = 10.dp, end = 10.dp, bottom = 8.dp).widthIn(max = if (low) 860.dp else 560.dp)
@@ -92,8 +88,7 @@ fun BoxScope.Dock(glass: Glass, currentTab: String, playing: Boolean, remote: Li
     val mini: @Composable (Boolean) -> Unit = { small -> if (remote != null) RemoteMiniPlayer(remote, small) else MiniPlayer(small) { app.playerOpen = true } }
     if (Pal.minimal && !low) { Floating(glass, order, currentTab, song, place, onTab, mini); return }
     SideEffect { app.dockRound = 28f }
-    val touch = rememberTouch()
-    val frame = place.onGloballyPositioned { app.dock = it.boundsInRoot() }.touched(touch).glass(glass, DockShape, touch = touch).clip(DockShape)
+    val frame = place.onGloballyPositioned { app.dock = it.boundsInRoot() }.glass(glass, DockShape).clip(DockShape)
     if (low) Row(frame.height(MINI.dp), verticalAlignment = Alignment.CenterVertically) {
         if (song) Box(Modifier.weight(1f)) { mini(false) }
         TabStrip(order, currentTab, Modifier.width(300.dp), onTab)
@@ -116,10 +111,9 @@ private fun Floating(glass: Glass, order: List<Tab>, currentTab: String, song: B
     SideEffect { app.dockRound = MINI / 2f }
     val round = CircleShape
     val main = order.filter { it.route != "search" }; val search = tabs.first { it.route == "search" }
-    val touch = rememberTouch(); val onSong = rememberTouch()
     androidx.compose.ui.layout.Layout(modifier = modifier, content = {
-        Box(Modifier.graphicsLayer { alpha = there.coerceIn(0f, 1f) }.then(if (song) Modifier.onGloballyPositioned { app.dock = it.boundsInRoot() } else Modifier).touched(onSong).glass(glass, round, touch = onSong).clip(round)) { if (song || there > .01f) mini(folded) }
-        Box(Modifier.touched(touch).glass(glass, round, touch = touch).clip(round)) {
+        Box(Modifier.graphicsLayer { alpha = there.coerceIn(0f, 1f) }.then(if (song) Modifier.onGloballyPositioned { app.dock = it.boundsInRoot() } else Modifier).glass(glass, round).clip(round)) { if (song || there > .01f) mini(folded) }
+        Box(Modifier.glass(glass, round).clip(round)) {
             // Folded, the button brings the tabs back.
             val shown = main.firstOrNull { it.route == currentTab } ?: main.first()
             if (fold < .98f) TabStrip(main, currentTab, Modifier.fillMaxSize().graphicsLayer { alpha = 1f - (fold * 2f).coerceIn(0f, 1f) }, onTab)
@@ -141,29 +135,20 @@ private fun Floating(glass: Glass, order: List<Tab>, currentTab: String, song: B
     }
 }
 
-/** The tabs of a dock. One drop of glass flows to the open one. */
+/** The tabs of a dock. */
 @Composable
-private fun TabStrip(order: List<Tab>, current: String, modifier: Modifier, onTab: (String) -> Unit) {
-    val at = remember { mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>() }
-    val here = order.indexOfFirst { it.route == current }
-    val drop = at[current]?.takeIf { here >= 0 }?.let { flowing(it.left, it.right, here) }
-    Row(modifier.height(TABS.dp).padding(7.dp).drawBehind {
-        val (l, r) = drop ?: return@drawBehind
-        val o = androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(l.value, 0f, r.value.coerceAtLeast(l.value + 1f), size.height, androidx.compose.ui.geometry.CornerRadius(size.height / 2)))
-        dropOf(o, if (liquid) 1.25f else 1.18f)
-    }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        order.forEach { tab -> key(tab.route) { TabButton(tab, tab.route == current, Modifier.onGloballyPositioned { at[tab.route] = it.boundsInParent() }) { onTab(tab.route) } } }
-    }
+private fun TabStrip(order: List<Tab>, current: String, modifier: Modifier, onTab: (String) -> Unit) = Row(modifier.height(TABS.dp).padding(7.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    order.forEach { tab -> key(tab.route) { TabButton(tab, tab.route == current) { onTab(tab.route) } } }
 }
 
 /** A tab: the open one is wider and says its name. */
 @Composable
-private fun RowScope.TabButton(tab: Tab, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun RowScope.TabButton(tab: Tab, on: Boolean, onClick: () -> Unit) {
     val open by animateFloatAsState(if (on) 1f else 0f, glide(), label = "tab")
     val source = remember { MutableInteractionSource() }
-    Row(Modifier.weight(1f + .75f * open).fillMaxHeight().then(modifier).gives(source, .93f).clip(CircleShape)
+    Row(Modifier.weight(1f + .75f * open).fillMaxHeight().gives(source, .93f).clip(CircleShape).background(Color.White.copy(alpha = .13f * open.coerceIn(0f, 1f)))
         .clickable(source, null, role = Role.Tab, onClick = onClick).semantics { selected = on }, horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-        Icon(if (on) tab.selectedIcon else tab.icon, T(tab.label), Modifier.size(25.dp), tint = if (on) Pal.accent else Color.White.copy(alpha = .8f))
+        Icon(if (on) tab.selectedIcon else tab.icon, T(tab.label), Modifier.size(25.dp), tint = if (on) Pal.accent else Color.White.copy(alpha = .72f))
         AnimatedVisibility(on, enter = expandHorizontally(glide()) + fadeIn(tween(220, 80)), exit = shrinkHorizontally(glide()) + fadeOut(tween(80))) {
             Text(T(tab.label), Modifier.padding(start = 9.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
         }

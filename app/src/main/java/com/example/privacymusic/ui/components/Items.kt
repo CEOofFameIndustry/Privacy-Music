@@ -1,7 +1,6 @@
 package com.example.privacymusic.ui.components
 
 import com.example.privacymusic.ui.theme.*
-import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.gestures.animateScrollBy
@@ -72,17 +71,15 @@ fun Thumb(url: String?, modifier: Modifier = Modifier, size: Int = 226, shape: a
     }
 }
 
-/** A segmented control: a drop glides to the chosen part, its front edge first ([selected] −1 = none is). */
+/** A segmented control: the light patch glides to the chosen part ([selected] −1 = none is). */
 @Composable
 fun Segments(count: Int, selected: Int, onPick: (Int) -> Unit, modifier: Modifier = Modifier, height: Dp = 42.dp, patch: Color = Color.White, enabled: (Int) -> Boolean = { true }, content: @Composable (Int, Boolean) -> Unit) {
-    val (left, right) = flowing(selected.coerceAtLeast(0).toFloat(), selected.coerceAtLeast(0) + 1f, selected)
+    val at by androidx.compose.animation.core.animateFloatAsState(selected.coerceAtLeast(0).toFloat(), glide(), label = "at")
     val lit by androidx.compose.animation.core.animateFloatAsState(if (selected >= 0) 1f else 0f, androidx.compose.animation.core.tween(180), label = "lit")
     val shape = RoundedCornerShape(height * .42f)
-    Row(modifier.height(height).groove(shape).drawBehind {
-        val pad = 3.5.dp.toPx(); val w = (size.width - pad * 2) / count; val r = androidx.compose.ui.geometry.CornerRadius(height.toPx() * .42f - pad)
-        val box = androidx.compose.ui.geometry.Rect(pad + w * left.value, pad, pad + w * right.value, size.height - pad)
-        if (liquid) { if (lit > 0f) dropOf(androidx.compose.ui.graphics.Outline.Rounded(androidx.compose.ui.geometry.RoundRect(box, r)), 2.1f * lit, if (patch == Color.White) null else patch.copy(alpha = .86f * lit)) }
-        else drawRoundRect(patch.copy(alpha = patch.alpha * lit * .94f), box.topLeft, box.size, r)
+    Row(modifier.height(height).clip(shape).background(Color.White.copy(alpha = .12f)).drawBehind {
+        val pad = 3.5.dp.toPx(); val w = (size.width - pad * 2) / count
+        drawRoundRect(patch.copy(alpha = patch.alpha * lit * .94f), androidx.compose.ui.geometry.Offset(pad + w * at, pad), androidx.compose.ui.geometry.Size(w, size.height - pad * 2), androidx.compose.ui.geometry.CornerRadius(height.toPx() * .42f - pad))
     }) {
         repeat(count) { i ->
             Box(Modifier.weight(1f).fillMaxHeight().press(.94f, enabled(i)) { onPick(i) }, contentAlignment = Alignment.Center) { content(i, i == selected) }
@@ -98,12 +95,7 @@ fun SoftSlider(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Mod
     val held by source.collectIsDraggedAsState(); val down by source.collectIsPressedAsState()
     val k by androidx.compose.animation.core.animateFloatAsState(if (held || down) 1f else 0f, bounce(), label = "knob")
     Slider(value, onChange, modifier.height(40.dp), onValueChangeFinished = onDone, valueRange = range, interactionSource = source,
-        // Held, the knob turns into a drop of clear glass with the line seen through it.
-        thumb = { Box(Modifier.size(if (liquid) 30.dp else 22.dp, 22.dp).graphicsLayer { val s = 1f + .3f * k; scaleX = s; scaleY = s }.drawBehind {
-            val o = CircleShape.createOutline(size, layoutDirection, this)
-            if (!liquid) drawOutline(o, Color.White)
-            else { drawOutline(o, Color.White.copy(alpha = 1f - .74f * k.coerceIn(0f, 1f))); if (k > 0f) dropOf(o, 1.4f * k.coerceIn(0f, 1f)) }
-        }) },
+        thumb = { Box(Modifier.size(22.dp).graphicsLayer { val s = 1f + .3f * k; scaleX = s; scaleY = s }.background(Color.White, CircleShape)) },
         track = { s ->
             Canvas(Modifier.fillMaxWidth().height(22.dp)) {
                 val part = ((s.value - range.start) / (range.endInclusive - range.start)).coerceIn(0f, 1f); val h = (5f + 2f * k.coerceIn(0f, 1f)).dp.toPx(); val y = (size.height - h) / 2
@@ -185,7 +177,7 @@ fun ItemRow(item: YTItem, onClick: () -> Unit, onMenu: (() -> Unit)?, modifier: 
 @Composable
 fun PillButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, enabled: Boolean = true, main: Boolean = false, onClick: () -> Unit) {
     val on = if (main) Pal.onAccent else Color.White
-    Row(modifier.height(50.dp).press(.96f, enabled, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else .4f }.drop(RoundedCornerShape(25.dp), color = if (main) Pal.accent else null).padding(horizontal = 16.dp),
+    Row(modifier.height(50.dp).press(.96f, enabled, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else .4f }.clip(RoundedCornerShape(25.dp)).background(if (main) Pal.accent else Pal.chip).padding(horizontal = 16.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(22.dp), tint = on); Spacer(Modifier.width(7.dp))
         Text(label, color = on, fontWeight = FontWeight.SemiBold, fontSize = 15.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -195,7 +187,7 @@ fun PillButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, 
 /** A small button with words only: what can be done with one row or line. */
 @Composable
 fun SmallButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, main: Boolean = false, onClick: () -> Unit) =
-    Box(modifier.height(38.dp).press(.94f, enabled, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else .4f }.drop(CircleShape, 1.15f, if (main) Pal.accent else null).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+    Box(modifier.height(38.dp).press(.94f, enabled, onClick = onClick).graphicsLayer { alpha = if (enabled) 1f else .4f }.clip(CircleShape).background(if (main) Pal.accent else Color.White.copy(alpha = .13f)).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
         Text(label, color = if (main) Pal.onAccent else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 
@@ -207,7 +199,7 @@ fun Field(value: String, onChange: (String) -> Unit, hint: String, modifier: Mod
     val shape = RoundedCornerShape(if (lines > 1) 20.dp else 25.dp)
     androidx.compose.foundation.text.BasicTextField(value, onChange, modifier.onFocusChanged { focused = it.isFocused }, singleLine = lines == 1, minLines = lines, textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 16.sp, lineHeight = 22.sp),
         cursorBrush = androidx.compose.ui.graphics.SolidColor(Pal.accent), keyboardOptions = keyboard, keyboardActions = if (onDone != null) androidx.compose.foundation.text.KeyboardActions(onAny = { onDone() }) else androidx.compose.foundation.text.KeyboardActions.Default) { inner ->
-        Box(Modifier.fillMaxWidth().heightIn(min = 50.dp).drop(shape, .8f).border(1.5.dp, edge, shape).padding(horizontal = 18.dp, vertical = 13.dp), contentAlignment = if (lines > 1) Alignment.TopStart else Alignment.CenterStart) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 50.dp).clip(shape).background(Color.White.copy(alpha = .1f)).border(1.5.dp, edge, shape).padding(horizontal = 18.dp, vertical = 13.dp), contentAlignment = if (lines > 1) Alignment.TopStart else Alignment.CenterStart) {
             if (value.isEmpty()) Text(hint, color = Dim, fontSize = 16.sp, maxLines = lines, overflow = TextOverflow.Ellipsis)
             inner()
         }
@@ -245,7 +237,7 @@ fun ItemTile(item: YTItem, onClick: () -> Unit, onMenu: () -> Unit, modifier: Mo
     val app = LocalApp.current
     val key = remember(item) { "tile:" + item.key }
     val shape = if (item is ArtistItem) CircleShape else RoundedCornerShape(11.dp)
-    Row(modifier.height(64.dp).press(.96f, onLongClick = onMenu) { if (item !is Song) app.flight = key; onClick() }.drop(RoundedCornerShape(18.dp)).padding(7.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.height(64.dp).press(.96f, onLongClick = onMenu) { if (item !is Song) app.flight = key; onClick() }.clip(RoundedCornerShape(18.dp)).background(Pal.chip).padding(7.dp), verticalAlignment = Alignment.CenterVertically) {
         Thumb(item.thumbnail, Modifier.flies(if (app.flight == key) "cover" else null, shape).size(50.dp), 160, shape, if (item is ArtistItem) Icons.Rounded.Person else Icons.Rounded.Album)
         Text(item.title, Modifier.padding(start = 11.dp, end = 6.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, lineHeight = 16.5.sp)
     }
@@ -259,7 +251,7 @@ fun Poster(item: YTItem, onClick: () -> Unit, onMenu: () -> Unit, modifier: Modi
     val shape = RoundedCornerShape(28.dp)
     Box(modifier.size(168.dp, 212.dp).press(.96f, onLongClick = onMenu) { if (item !is Song) app.flight = key; onClick() }.clip(shape)) {
         Thumb(item.thumbnail, Modifier.flies(if (app.flight == key) "cover" else null, shape).fillMaxSize(), 544, androidx.compose.ui.graphics.RectangleShape, if (item is ArtistItem) Icons.Rounded.Person else Icons.Rounded.Album)
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.42f to Color.Transparent, .74f to Color.Black.copy(alpha = .62f), 1f to Color.Black.copy(alpha = .8f))).drawBehind { rimOf(shape.createOutline(size, layoutDirection, this), .8f, 2.dp) })
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.42f to Color.Transparent, .74f to Color.Black.copy(alpha = .62f), 1f to Color.Black.copy(alpha = .8f))).border(1.dp, Color.White.copy(alpha = .08f), shape))
         Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 15.dp)) {
             Text(item.title, style = title(17), maxLines = 2, overflow = TextOverflow.Ellipsis)
             val sub = if (item is ArtistItem) T("Виконавець") else item.subtitleText()
@@ -325,7 +317,7 @@ fun ShelfView(shelf: Shelf, actions: ItemActions, startIndex: Int = 0, numbered:
             val pager = rememberPagerState { pages.size }
             // The airy style lays them on cards of glass.
             if (Pal.minimal) HorizontalPager(pager, contentPadding = PaddingValues(start = Look.side, end = Look.side + 18.dp), pageSpacing = 12.dp, verticalAlignment = Alignment.Top) { p ->
-                Column(Modifier.graphicsLayer { val off = kotlin.math.abs((pager.currentPage - p) + pager.currentPageOffsetFraction).coerceAtMost(1f); val k = 1f - .05f * off; scaleX = k; scaleY = k; alpha = 1f - .35f * off }.drop(RoundedCornerShape(30.dp), .8f).padding(vertical = 9.dp)) {
+                Column(Modifier.graphicsLayer { val off = kotlin.math.abs((pager.currentPage - p) + pager.currentPageOffsetFraction).coerceAtMost(1f); val k = 1f - .05f * off; scaleX = k; scaleY = k; alpha = 1f - .35f * off }.clip(RoundedCornerShape(30.dp)).background(Color.White.copy(alpha = .09f)).padding(vertical = 9.dp)) {
                     pages[p].forEach { item -> ItemRow(item, { actions.open(item, shelf.items) }, { actions.menu(item) }) }
                 }
             } else
@@ -366,7 +358,7 @@ fun ShelfView(shelf: Shelf, actions: ItemActions, startIndex: Int = 0, numbered:
         ShelfStyle.TOP_RESULT -> {
             ShelfHeader(shelf.title ?: T("Найкращий результат"))
             val main = shelf.items.firstOrNull() ?: return
-            Column(Modifier.fillMaxWidth().padding(horizontal = Look.side).drop(RoundedCornerShape(24.dp))) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = Look.side).clip(RoundedCornerShape(24.dp)).background(Pal.chip)) {
                 Row(Modifier.fillMaxWidth().clickable { actions.open(main, shelf.items) }.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                     Thumb(main.thumbnail, Modifier.size(84.dp), 300, if (main is ArtistItem) CircleShape else RoundedCornerShape(16.dp))
                     Column(Modifier.padding(start = 16.dp).weight(1f)) {
@@ -424,9 +416,11 @@ fun ChipsRow(chips: List<Pair<String, Boolean>>, onClick: (Int) -> Unit, modifie
 @Composable
 fun Chip(label: String, selected: Boolean, trailing: @Composable (() -> Unit)? = null, onClick: () -> Unit) {
     val on by androidx.compose.animation.core.animateFloatAsState(if (selected) 1f else 0f, androidx.compose.animation.core.tween(180), label = "chip")
-    Row(Modifier.height(38.dp).press(.93f, onClick = onClick).drop(CircleShape).drawBehind { if (on > 0f) drawRect(Color.White.copy(alpha = on)) }.padding(start = 16.dp, end = if (trailing != null) 10.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, color = if (selected) Color(0xff14141a) else Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-        if (trailing != null) CompositionLocalProvider(LocalContentColor provides if (selected) Color(0xff14141a) else Color.White) { trailing() }
+    Row(Modifier.height(38.dp).press(.93f, onClick = onClick).clip(CircleShape).background(Pal.chip).drawBehind { if (on > 0f) drawRect(Color.White.copy(alpha = on)) }.padding(start = 16.dp, end = if (trailing != null) 10.dp else 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        // The words turn dark as the patch under them turns white, not before it.
+        val ink = androidx.compose.ui.graphics.lerp(Color.White, Color(0xff14141a), on)
+        Text(label, color = ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (trailing != null) CompositionLocalProvider(LocalContentColor provides ink) { trailing() }
     }
 }
 
@@ -469,7 +463,7 @@ fun SkeletonShelf() {
 @Composable
 fun ErrorBox(message: String, retry: (() -> Unit)?, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(76.dp).drop(CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.CloudOff, null, Modifier.size(34.dp), tint = Dim) }
+        Box(Modifier.size(76.dp).clip(CircleShape).background(Pal.chip), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.CloudOff, null, Modifier.size(34.dp), tint = Dim) }
         Spacer(Modifier.height(16.dp))
         Text(message, color = Dim, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         if (retry != null) PillButton(Icons.Rounded.Refresh, T("Повторити"), Modifier.padding(top = 16.dp), onClick = retry)
@@ -479,7 +473,7 @@ fun ErrorBox(message: String, retry: (() -> Unit)?, modifier: Modifier = Modifie
 @Composable
 fun EmptyState(icon: ImageVector, title: String, text: String, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().padding(40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(84.dp).drop(CircleShape), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(38.dp), tint = Pal.accent) }
+        Box(Modifier.size(84.dp).clip(CircleShape).background(Pal.chip), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(38.dp), tint = Pal.accent) }
         Spacer(Modifier.height(18.dp))
         Text(title, style = title(19), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Spacer(Modifier.height(6.dp))

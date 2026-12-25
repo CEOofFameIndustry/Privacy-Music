@@ -1,6 +1,5 @@
 package com.example.privacymusic.ui.screens
 
-import com.example.privacymusic.ui.components.AlertDialog
 import com.example.privacymusic.i18n.T
 
 import com.example.privacymusic.ui.theme.Pal
@@ -114,7 +113,7 @@ private val LibTab.icon: ImageVector get() = when (this) {
     LibTab.DEVICE -> Icons.Rounded.PhoneAndroid; LibTab.ACCOUNT -> Icons.Rounded.AccountCircle
 }
 
-/** A part of the library as a tile of coloured glass. */
+/** A part of the library as a tile of its own colour. */
 @Composable
 private fun Section(t: LibTab, modifier: Modifier, onClick: () -> Unit) {
     val own = when (t) {
@@ -122,7 +121,7 @@ private fun Section(t: LibTab, modifier: Modifier, onClick: () -> Unit) {
         LibTab.DOWNLOADS -> Color(0xff21a897); LibTab.HISTORY -> Color(0xff5f6bf0); LibTab.DEVICE -> Color(0xff4aa84f); LibTab.ACCOUNT -> Color(0xff8a8a99)
     }
     val shape = RoundedCornerShape(28.dp)
-    Box(modifier.height(112.dp).press(.95f, onClick = onClick).drop(shape, 1f).background(Brush.linearGradient(listOf(own.copy(alpha = .62f), own.copy(alpha = .26f))))) {
+    Box(modifier.height(112.dp).press(.95f, onClick = onClick).clip(shape).background(Pal.chip).background(Brush.linearGradient(listOf(own.copy(alpha = .62f), own.copy(alpha = .26f))))) {
         Icon(t.icon, null, Modifier.padding(16.dp).size(30.dp), tint = Color.White)
         Text(t.label, Modifier.align(Alignment.BottomStart).padding(horizontal = 16.dp, vertical = 14.dp), style = title(17), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
@@ -219,7 +218,7 @@ private val LIKED = listOf(Color(0xffff7a5c), Color(0xffe0245e), Color(0xffa1156
 private val SAVED = listOf(Color(0xff35d0ba), Color(0xff1682a8), Color(0xff1b4f8f))
 
 /** Pages that lie over one shared background: the old one is gone before the new one is more than a hint. */
-internal fun pageIn(way: Int) = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240, 70)) + androidx.compose.animation.slideInHorizontally(glide(androidx.compose.ui.unit.IntOffset(1, 1))) { it / 7 * way }
+internal fun pageIn(way: Int) = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(240, 70)) + androidx.compose.animation.slideInHorizontally(glide()) { it / 7 * way }
 internal fun pageOut(way: Int) = androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(90)) + androidx.compose.animation.slideOutHorizontally(androidx.compose.animation.core.tween(170)) { -it / 14 * way }
 
 @Composable
@@ -376,7 +375,7 @@ private fun HistoryTab() {
     }
     PageList {
         if (!enabled) item {
-            Column(Modifier.fillMaxWidth().padding(horizontal = Look.side, vertical = 8.dp).drop(RoundedCornerShape(24.dp)).padding(18.dp)) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = Look.side, vertical = 8.dp).clip(RoundedCornerShape(24.dp)).background(Pal.chip).padding(18.dp)) {
                 Text(T("Історію прослуховування вимкнено"), style = title(16))
                 Text(T("Нові прослуховування не записуються. Увімкнути можна в налаштуваннях приватності."), Modifier.padding(top = 4.dp), color = Dim, fontSize = 13.sp)
             }

@@ -129,7 +129,7 @@ fun TopBar(title: String?, onBack: (() -> Unit)? = null, globalActions: Boolean 
         val big = if (onBack != null) 21 else if (Pal.minimal) 37 else 29
         // On a narrow screen a long title gets smaller instead of losing its end.
         Text(title.orEmpty(), Modifier.weight(1f).padding(end = 12.dp), style = title(big), maxLines = 1, overflow = TextOverflow.Ellipsis, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased((big * .62f).sp, big.sp, .5.sp))
-        BarGroup {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             actions()
             // Settings only on the main tabs (search has its own tab right below); inner screens just have Back.
             if (globalActions) RoundButton({ app.nav.navigate("settings") { launchSingleTop = true } }, Modifier.size(44.dp)) {
@@ -139,15 +139,8 @@ fun TopBar(title: String?, onBack: (() -> Unit)? = null, globalActions: Boolean 
     }
 }
 
-/** The actions in the row above a page lie together on one piece of glass (nothing is drawn if there are none). */
 @Composable
-fun BarGroup(content: @Composable RowScope.() -> Unit) {
-    val shape = RoundedCornerShape(22.dp)
-    Row(Modifier.then(if (liquid) Modifier.padding(end = 8.dp).floating(shape) else Modifier), verticalAlignment = Alignment.CenterVertically, content = content)
-}
-
-@Composable
-fun BackButton(onBack: () -> Unit) = RoundButton(onBack, Modifier.size(44.dp), color = Color.White.copy(alpha = .13f), glass = liquid) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, T("Назад"), Modifier.size(23.dp)) }
+fun BackButton(onBack: () -> Unit) = RoundButton(onBack, Modifier.size(42.dp), color = Color.White.copy(alpha = .13f)) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, T("Назад"), Modifier.size(23.dp)) }
 
 /** An action in the row above a page. */
 @Composable
@@ -170,8 +163,7 @@ fun HeadedPage(title: String?, light: CoverLight?, list: androidx.compose.founda
     val app = LocalApp.current
     val past by remember { derivedStateOf { list.firstVisibleItemIndex > 0 || list.firstVisibleItemScrollOffset > 330 * app.scale } }
     val bar by androidx.compose.animation.core.animateFloatAsState(if (past) 1f else 0f, androidx.compose.animation.core.tween(220), label = "bar")
-    val under = rememberGlass()
-    Box(Modifier.fillMaxSize()) { Box(Modifier.fillMaxSize().then(if (liquid) Modifier.underGlass(under) else Modifier)) {
+    Box(Modifier.fillMaxSize()) {
         if (Settings.themeAura.value) androidx.compose.animation.Crossfade(light, Modifier.fillMaxWidth().height(520.dp).graphicsLayer {
             // It goes up with the page and fades out downwards.
             translationY = -(if (list.firstVisibleItemIndex > 0) size.height else list.firstVisibleItemScrollOffset.toFloat()); compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen
@@ -180,13 +172,12 @@ fun HeadedPage(title: String?, light: CoverLight?, list: androidx.compose.founda
             if (l != null) androidx.compose.foundation.Image(l.picture, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds, filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium)
         }
         LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = dockPadding(), content = content)
-        }
-        CompositionLocalProvider(LocalPageGlass provides under.takeIf { liquid }) { Row(Modifier.fillMaxWidth().drawBehind { if (bar > 0f) drawRect(Brush.verticalGradient(0f to Pal.bg.copy(alpha = .98f * bar), .7f to Pal.bg.copy(alpha = (if (liquid) .84f else .96f) * bar), .84f to Pal.bg.copy(alpha = .62f * bar), 1f to Color.Transparent), size = size.copy(height = size.height + 30.dp.toPx())) }
+        Row(Modifier.fillMaxWidth().drawBehind { if (bar > 0f) drawRect(Brush.verticalGradient(0f to Pal.bg.copy(alpha = .98f * bar), .7f to Pal.bg.copy(alpha = .96f * bar), .84f to Pal.bg.copy(alpha = .62f * bar), 1f to Color.Transparent), size = size.copy(height = size.height + 30.dp.toPx())) }
             .statusBarsPadding().height(60.dp).padding(start = 10.dp, end = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             BackButton { app.nav.popBackStack() }
             Text(title.orEmpty(), Modifier.weight(1f).padding(horizontal = 12.dp).graphicsLayer { alpha = bar; translationY = (1 - bar) * 14.dp.toPx() }, style = title(18), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            BarGroup(actions)
-        } }
+            actions()
+        }
     }
 }
 
@@ -241,7 +232,7 @@ fun HomeScreen() {
                 when (block) {
                     "greeting" -> {
                         if (personal.empty) item("welcome") {
-                            Column(Modifier.fillMaxWidth().padding(horizontal = Look.side, vertical = 16.dp).drop(RoundedCornerShape(24.dp))) {
+                            Column(Modifier.fillMaxWidth().padding(horizontal = Look.side, vertical = 16.dp).clip(RoundedCornerShape(24.dp)).background(Pal.chip)) {
                                 Column(Modifier.padding(20.dp)) {
                                     Text(T("Ваші добірки з'являться тут"), Modifier.padding(bottom = 6.dp), style = title(18))
                                     Text(T("Слухайте й ставте лайки — і тут з'являться «Швидкий вибір», мікси й новинки ваших виконавців. ") +
@@ -392,8 +383,8 @@ fun PlayRow(ready: Boolean, onPlay: () -> Unit, onShuffle: () -> Unit) {
     } else Row(Modifier.fillMaxWidth().padding(top = 24.dp).graphicsLayer { alpha = if (ready) 1f else .4f }, horizontalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
         // As wide as the button on the other side, so the large one stays in the middle.
         Spacer(Modifier.size(56.dp))
-        Box(Modifier.size(78.dp).press(.9f, ready, onClick = onPlay).drop(androidx.compose.foundation.shape.CircleShape, color = Pal.accent), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.PlayArrow, T("Відтворити"), Modifier.size(46.dp), tint = Pal.onAccent) }
-        Box(Modifier.size(56.dp).press(.9f, ready, onClick = onShuffle).drop(androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Shuffle, T("Перемішати"), Modifier.size(26.dp)) }
+        Box(Modifier.size(78.dp).press(.9f, ready, onClick = onPlay).clip(androidx.compose.foundation.shape.CircleShape).background(Pal.accent), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.PlayArrow, T("Відтворити"), Modifier.size(46.dp), tint = Pal.onAccent) }
+        Box(Modifier.size(56.dp).press(.9f, ready, onClick = onShuffle).clip(androidx.compose.foundation.shape.CircleShape).background(Pal.chip), contentAlignment = Alignment.Center) { Icon(Icons.Rounded.Shuffle, T("Перемішати"), Modifier.size(26.dp)) }
     }
 }
 

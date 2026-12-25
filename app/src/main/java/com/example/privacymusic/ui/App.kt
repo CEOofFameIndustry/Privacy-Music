@@ -8,7 +8,6 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -48,6 +47,16 @@ sealed interface PlayContext {
     data class Remote(val playlistId: String, val title: String?) : PlayContext
     /** Local list (likes, history, downloads, local playlist): play exactly these songs. */
     data class Local(val songs: List<Song>, val title: String?) : PlayContext
+}
+
+/** Where a finger went down and where it is, whatever the gesture under it was told. */
+class Finger {
+    private var y0 = 0f; private var t0 = 0L; private var y = 0f; private var t = 0L
+    fun down(at: Float, time: Long) { y0 = at; t0 = time; y = at; t = time }
+    fun at(at: Float, time: Long) { y = at; t = time }
+    /** Pixels, positive = down. */
+    val way get() = y - y0
+    val seconds get() = ((t - t0) / 1000f).coerceAtLeast(.05f)
 }
 
 class AppController(val nav: NavHostController, val scope: CoroutineScope, val snackbar: SnackbarHostState, opened: Boolean = false) {
@@ -116,7 +125,7 @@ class AppController(val nav: NavHostController, val scope: CoroutineScope, val s
 
     fun settle(expand: Boolean, velocity: Float = 0f) {
         open = expand
-        scope.launch { sheet.animateTo(if (expand) 1f else 0f, spring(dampingRatio = if (expand) .88f else 1f, stiffness = if (expand) 300f else 380f), initialVelocity = velocity) }
+        scope.launch { sheet.animateTo(if (expand) 1f else 0f, if (expand) glideFar() else glide(), initialVelocity = velocity) }
     }
     // Position is tracked synchronously with the finger (the Animatable is only told about it), so a release
     // always sees exactly where the finger was.
@@ -133,8 +142,11 @@ class AppController(val nav: NavHostController, val scope: CoroutineScope, val s
     }
     /** Finger lifted with [velocity] px/s (positive = down). A fling decides; otherwise moving a quarter of the
      *  screen away from where the drag started is enough (direction-aware, like YouTube Music). */
-    fun releaseSheet(velocity: Float) {
-        val v = -velocity / sheetHeight
+    fun releaseSheet(velocity: Float, finger: Finger) {
+        var v = -velocity / sheetHeight
+        // A frame that takes too long (the very first opening) swallows the moves under it: what counts is where the finger came up.
+        val went = -finger.way / sheetHeight
+        if (kotlin.math.abs(dragFrom + went - dragPos) > .06f) { dragPos = (dragFrom + went).coerceIn(0f, 1f); if (kotlin.math.abs(v) < .3f) v = went / finger.seconds }
         val open = when {
             v > 1.0f -> true
             v < -1.0f -> false
@@ -245,13 +257,13 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
     // tabs from the front.
     val tabSwitch = { System.currentTimeMillis() - app.tabSwitchAt < 600 }
     val enter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-        fadeIn(tween(260, delayMillis = 70, easing = LinearOutSlowInEasing)) + if (tabSwitch()) scaleIn(glide(), initialScale = .965f) else slideInHorizontally(glide(androidx.compose.ui.unit.IntOffset(1, 1))) { it / 7 }
+        fadeIn(tween(280, delayMillis = 60, easing = Gentle)) + if (tabSwitch()) scaleIn(glide(), initialScale = .965f) else slideInHorizontally(glide()) { it / 7 }
     }
     val exit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
         fadeOut(tween(90, easing = FastOutLinearInEasing)) + if (tabSwitch()) ExitTransition.None else slideOutHorizontally(tween(180)) { -it / 14 }
     }
     val popEnter: AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
-        fadeIn(tween(260, delayMillis = 70, easing = LinearOutSlowInEasing)) + if (tabSwitch()) scaleIn(glide(), initialScale = .965f) else slideInHorizontally(glide(androidx.compose.ui.unit.IntOffset(1, 1))) { -it / 7 }
+        fadeIn(tween(280, delayMillis = 60, easing = Gentle)) + if (tabSwitch()) scaleIn(glide(), initialScale = .965f) else slideInHorizontally(glide()) { -it / 7 }
     }
     val popExit: AnimatedContentTransitionScope<NavBackStackEntry>.() -> ExitTransition = {
         fadeOut(tween(90, easing = FastOutLinearInEasing)) + if (tabSwitch()) ExitTransition.None else slideOutHorizontally(tween(180)) { it / 14 }
@@ -268,8 +280,7 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
         slideOutHorizontally(tween(200, easing = LinearEasing)) { it }
     }
 
-    // The dock looks at the page; menus and dialogs (windows of their own) at all there is: the page, the dock, the player.
-    val glass = rememberGlass(); val all = rememberGlass()
+    val glass = rememberGlass()
     val density = androidx.compose.ui.platform.LocalDensity.current
     app.scale = density.density
     val songOn = current != null || remoteDevice != null
@@ -291,8 +302,8 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
     }
     LaunchedEffect(backStack?.id) { app.tabsFolded = false; folding.way = 0f }
 
-    CompositionLocalProvider(LocalApp provides app, LocalDock provides dockHeight, LocalGlass provides all) {
-        Surface(Modifier.fillMaxSize(), color = Pal.bg, contentColor = Color.White) { Box(Modifier.fillMaxSize().underGlass(all).onSizeChanged { app.sheetHeight = it.height.toFloat().coerceAtLeast(1f) }) {
+    CompositionLocalProvider(LocalApp provides app, LocalDock provides dockHeight) {
+        Surface(Modifier.fillMaxSize(), color = Pal.bg, contentColor = Color.White) { Box(Modifier.fillMaxSize().onSizeChanged { app.sheetHeight = it.height.toFloat().coerceAtLeast(1f) }) {
             Box(Modifier.fillMaxSize().underGlass(glass).graphicsLayer { val k = 1f - .05f * app.sheet.value.coerceIn(0f, 1f); scaleX = k; scaleY = k }) {
                 AppBackground()
                 SharedTransitionLayout(Modifier.nestedScroll(folding)) { CompositionLocalProvider(LocalShared provides this) {
@@ -329,7 +340,6 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
                       }
   }
                 } }
-                DockShade()
             }
             fun onTab(route: String) {
                 // A screen belongs to the tab whose root is below it in the back stack (Settings opened from
@@ -343,7 +353,7 @@ fun MusicApp(pendingLink: Endpoint?, consumeLink: () -> Unit) {
             if (remoteDevice != null) com.example.privacymusic.ui.screens.RemotePlayer(remoteDevice) else PlayerSheet()
             // Messages: over the dock, or under the player's top row while it is open (its buttons are at the bottom).
             SnackbarHost(snackbar, if (app.playerOpen) Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 68.dp, start = 14.dp, end = 14.dp)
-                else Modifier.align(Alignment.BottomCenter).padding(bottom = dockHeight + 10.dp, start = 14.dp, end = 14.dp)) { Note(it, glass) }
+                else Modifier.align(Alignment.BottomCenter).padding(bottom = dockHeight + 10.dp, start = 14.dp, end = 14.dp)) { Note(it) }
             // Registered AFTER the NavHost, so Back / the back gesture closes the player instead of popping the page
             // underneath it. With predictive back the player follows the gesture down.
             // Composed only while the player is open, so its callback is added at that moment and is always the newest
@@ -371,12 +381,10 @@ private fun AnimatedVisibilityScope.Page(content: @Composable () -> Unit) { Comp
 
 /** A short message over the dock. */
 @Composable
-private fun Note(data: SnackbarData, page: Glass) {
+private fun Note(data: SnackbarData) {
     val shape = RoundedCornerShape(24.dp)
-    // Clear glass over the page; over the player (which is not what the glass looks at) and with the glass off, white.
-    val clear = liquid && !LocalApp.current.playerOpen
-    Row(Modifier.then(if (clear) Modifier.glass(page, shape, tint = .5f).clip(shape) else Modifier.shadow(18.dp, shape).clip(shape).background(Color.White)).padding(start = 20.dp, end = if (data.visuals.actionLabel != null) 8.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(data.visuals.message, Modifier.weight(1f, fill = false).padding(vertical = 13.dp), color = if (clear) Color.White else Color(0xff14141a), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-        data.visuals.actionLabel?.let { TextButton(onClick = data::performAction) { Text(it, color = if (clear) Pal.accent else Color(0xffc03028), fontWeight = FontWeight.Bold) } }
+    Row(Modifier.shadow(18.dp, shape).clip(shape).background(Color.White).padding(start = 20.dp, end = if (data.visuals.actionLabel != null) 8.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(data.visuals.message, Modifier.weight(1f, fill = false).padding(vertical = 13.dp), color = Color(0xff14141a), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        data.visuals.actionLabel?.let { TextButton(onClick = data::performAction) { Text(it, color = Color(0xffc03028), fontWeight = FontWeight.Bold) } }
     }
 }
