@@ -169,14 +169,11 @@ pub fn Sidebar() -> Element {
     let searching = search.read().is_some();
     rsx! {
         nav { class: if collapsed { "sidebar folded" } else { "sidebar" }, "data-view": "{view}",
-            div { class: "brand",
-                img { src: "{super::brand()}", alt: "", draggable: "false" }
-                button { class: "icon-btn", title: tr!("Згорнути медіатеку"), onclick: move |_| set(|s| s.library_collapsed = true), Icon { name: "dock_to_right", size: 20 } }
-            }
             SideTabs {}
             div { class: "yl-head",
-                button { class: "yl-name", title: if collapsed { tr!("Розгорнути медіатеку") } else { String::new() }, onclick: move |_| if collapsed { set(|s| s.library_collapsed = false) },
-                    Icon { name: "dock_to_left", size: 22 } span { {tr!("Медіатека")} } }
+                // Its name folds the panel to covers and opens it again.
+                button { class: "yl-name", title: if collapsed { tr!("Розгорнути медіатеку") } else { tr!("Згорнути медіатеку") }, onclick: move |_| set(move |s| s.library_collapsed = !collapsed),
+                    Icon { name: if collapsed { "dock_to_left" } else { "dock_to_right" }, size: 20 } span { {tr!("Медіатека")} } }
                 div { class: "yl-actions",
                     button { class: if searching { "icon-btn on" } else { "icon-btn" }, title: tr!("Шукати в медіатеці"), onclick: move |_| { let v = if search.peek().is_some() { None } else { Some(String::new()) }; search.set(v) }, Icon { name: "search", size: 19 } }
                     button { class: "icon-btn", title: tr!("Сортування й подання"), onclick: move |_| { let v = if menu.peek().is_some() { None } else { Some("sort") }; menu.set(v) }, Icon { name: view_icon, size: 19 } }
@@ -937,10 +934,10 @@ fn UpdateCard(rel: crate::update::Release) -> Element {
     let (url, ver) = (rel.url.clone(), rel.version.clone());
     rsx! {
         div { class: "update-card",
-            div { class: "update-title", Icon { name: "upgrade", size: 18 } span { {tr!("Доступна версія {0}", rel.version)} } }
+            div { class: "update-title", title: tr!("Доступна версія {0}", rel.version), Icon { name: "upgrade", size: 18 } span { {tr!("Версія {0}", rel.version)} } }
             div { class: "update-btns",
                 button { class: "btn small accent", onclick: move |_| open.set(true), {tr!("Оновити")} }
-                button { class: "btn small", title: tr!("Не нагадувати про цю версію"), onclick: move |_| { let v = ver.clone(); set(move |s| s.update_skipped = v); *UPDATE.write() = None }, {tr!("Пропустити")} }
+                button { class: "icon-btn", title: tr!("Не нагадувати про цю версію"), onclick: move |_| { let v = ver.clone(); set(move |s| s.update_skipped = v); *UPDATE.write() = None }, Icon { name: "close", size: 18 } }
             }
         }
         if *open.read() {

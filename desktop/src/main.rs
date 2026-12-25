@@ -168,7 +168,6 @@ fn tiling_wm() -> bool {
 pub(crate) async fn image(encoded: &str) -> Option<(Vec<u8>, &'static str)> {
     use sha2::Digest;
     // The app's mark at the top of the side panel.
-    if encoded == "__brand" { return Some((include_bytes!("../assets/icon-256.png").to_vec(), "image/png")) }
     // The user's own background picture (local file, never fetched).
     if encoded.starts_with("__bg") {
         // "__bg<version>b<blur px>": the blurred copy is made once here and cached (a CSS blur filter would be

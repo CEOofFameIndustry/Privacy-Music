@@ -44,8 +44,6 @@ pub fn img_small(url: Option<&str>, px: u32) -> String {
     match url { Some(u) if u.starts_with("https://") => format!("{IMAGE_ORIGIN}/s{px}/{}", urlencoding::encode(u)), _ => img(url) }
 }
 
-/// The app's mark (the icon's picture).
-pub fn brand() -> String { format!("{IMAGE_ORIGIN}/__brand") }
 /// The soft light of a cover, as a CSS background ("" = no cover).
 pub fn light_of(url: Option<&str>) -> String {
     match url { Some(u) if !u.is_empty() => format!("background-image:url('{IMAGE_ORIGIN}/aura/{}')", urlencoding::encode(u)), _ => String::new() }
@@ -125,9 +123,6 @@ fn zoom_step(dir: i32) {
     let v = if dir == 0 { 100 } else { STEPS[(i + dir).clamp(0, STEPS.len() as i32 - 1) as usize] };
     set(move |s| s.ui_scale = v);
     toast(tr!("Масштаб інтерфейсу: {0}%", v));
-}
-pub fn current_tab() -> Route {
-    match STACK.read().first().cloned().unwrap_or(Route::Home) { Route::Search | Route::Results(_) => Route::Search, Route::Library => Route::Library, _ => Route::Home }
 }
 
 // ---------- global UI state ----------
